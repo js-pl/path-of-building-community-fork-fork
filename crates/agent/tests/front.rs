@@ -261,6 +261,84 @@ fn anoint_fronts(d: &'static TypedData) {
     check_rows(d, &r, &keys, 2);
 }
 
+/// The best 24 crafts of a body armour, bench mods and enchantments: the
+/// front of life and the number of moves equals an exhaustive evaluation of
+/// them and of every pair of one of each; two bench mods never combine
+fn craft_fronts(d: &'static TypedData) {
+    let mut a = agent(d, corpus(BUILD));
+    let g = grant();
+    let best = ok(
+        &mut a,
+        &g,
+        json!({
+            "verb": "best", "generator": "crafts", "slot": "Body Armour", "objective": "Life",
+            "candidates": 24, "limit": 24,
+        }),
+    );
+    let of = |source: &str| -> Vec<J> {
+        best["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["apply"][0].clone())
+            .filter(|m| m["source"] == source)
+            .collect()
+    };
+    let (bench, enchant) = (of("bench"), of("enchant"));
+    assert_eq!(bench.len() + enchant.len(), 24, "{best}");
+    assert!(!bench.is_empty() && !enchant.is_empty(), "{best}");
+    let mut variants: Vec<Vec<J>> = bench
+        .iter()
+        .chain(&enchant)
+        .map(|m| vec![m.clone()])
+        .collect();
+    for b in &bench {
+        variants.extend(enchant.iter().map(|e| vec![b.clone(), e.clone()]));
+    }
+    let r = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "eval", "variants": variants, "stats": ["Life"] }),
+    );
+    let points: Vec<Vec<f64>> = r["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(&variants)
+        .map(|(row, v)| vec![values(row, 1)[0], -(v.len() as f64)])
+        .collect();
+    let r = ok(
+        &mut a,
+        &g,
+        json!({
+            "verb": "front", "generators": ["crafts"], "slot": "Body Armour",
+            "objectives": ["Life", "moves"], "candidates": 24, "combine": 2, "beam": 100,
+            "limit": 50, "seconds": 300, "wait": 120,
+        }),
+    );
+    // The generator left moves out, and says so; of those kept all pairs
+    assert_eq!(r["search"]["complete"], false, "{r}");
+    assert_eq!(r["search"]["candidates"], variants.len(), "{r}");
+    let base = vec![values(&json!({ "values": r["base"] }), 1)[0], 0.0];
+    let sorted = |mut v: Vec<Vec<f64>>| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v.dedup();
+        v
+    };
+    let want = points
+        .iter()
+        .filter(|p| !dominates(&base, p) && !points.iter().any(|q| dominates(q, p)))
+        .cloned()
+        .collect();
+    let got = r["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| vec![values(row, 1)[0], -row["moves"].as_f64().unwrap()])
+        .collect();
+    assert_eq!(sorted(got), sorted(want), "{r}");
+}
+
 fn dominating_beats_the_build(d: &'static TypedData) {
     let mut a = agent(d, corpus(BUILD));
     let g = grant();
@@ -543,6 +621,11 @@ fn respec() {
     let d = data();
     respec_swaps(d);
     keystone_constraints(d);
+}
+
+#[test]
+fn crafts() {
+    craft_fronts(data());
 }
 
 #[test]

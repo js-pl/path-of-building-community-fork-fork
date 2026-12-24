@@ -1260,7 +1260,8 @@ changes as `apply` takes them.
 
 ```
 {"verb": "best", "build"?, "generator": "tree" | "tree_remove" | "masteries" | "supports"
-   | "gem_levels" | "items_remove" | "anoints" | "uniques", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
+   | "gem_levels" | "items_remove" | "anoints" | "crafts"
+   | "corruptions" | "uniques", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
  "depth"?: 3, "candidates"?: 40, "group"?, "gem"?, "slot"?}
 → {"objective", "constraints", "stats", "base", "base_breaks", "rows": [{"apply": [...],
    "changes": "label", "values", "change", "gain", "points"?, "estimate"?, "breaks"?}],
@@ -1311,8 +1312,21 @@ changes as `apply` takes them.
   Measured on 4 threads, `gen-0003`: all 459 anoints evaluated exactly in
   3.5 s, or ranked with the best 40 evaluated in 1 s; the uniques of one
   slot in about 1.5 s, of all 19 slots (5198 moves) in 13 s, which is why
-  `uniques` is no default of `front` and `dominating`. Not yet: other
-  crafts and rares.
+  `uniques` is no default of `front` and `dominating`. Not yet: rares.
+- **`crafts`** makes, on each equipped item that isn't corrupted or
+  mirrored, the bench mods it has room for (its own crafted mod counts as
+  free, since the new one replaces it), the eldritch implicits and the
+  enchantments (a helmet's of the skills the build uses), each in its
+  highest tier. Room: an item the engine's editor crafted says its
+  affixes and their groups; a pasted one's are told by its lines, each
+  counted as a mod, an unknown one as a prefix and a suffix, so room is
+  rather missed than made up. Which implicit or lab enchantment comes is
+  chance in game, and the answer says so. **`corruptions`** is apart,
+  since a corruption is a gamble that can ruin the item. The mods that
+  need the item rolled again (essences, fossils, veiled) are no moves on
+  an item; `craft` still takes them. On `gen-0003` all slots' crafts take
+  4.4 s, one slot's under 2 s. A front combines one craft per source on
+  an item, and none with a corruption or a replacement of it.
 - **`uniques`** makes the templates the unique list shows by default (not
   those that no longer drop) whose level and attribute requirements the
   character meets now; the `requirements` constraint checks the build as
@@ -1641,10 +1655,10 @@ Each one a PR, as usual:
 7. `ui_context` and several open builds. Done
    ([below](#built-several-open-builds)).
 8. `eval`, `assumptions`, objectives, constraints, the generators, `best`
-   and `improve`. Done (#204, #208), except the craft and rare generators.
+   and `improve`. Done (#204, #208), except the rare generator.
 9. `dominating` and `front` with the combination and respec search; jobs
-   with progress and cancelling. Done (#212, #222), except the craft
-   and rare generators.
+   with progress and cancelling. Done (#212, #222), except the
+   rare generator.
 10. The port of the mod weights with its oracle test; `evaluate_item`.
     Done (#189, #195).
 11. Later: trade and prices, cloud sessions, an agent in the browser, a
