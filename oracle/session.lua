@@ -30,6 +30,10 @@ function io.open(path, mode)
 end
 
 headless.start()
+-- Upstream's `Launch.lua` lets the heap grow to four times the live data
+-- before it collects: gigabytes in a process that has loaded many tree
+-- versions, several of which the tests run at once. LuaJIT's default
+collectgarbage("setpause", 200)
 
 local api = dofile(oracleDir .. "/api.lua")
 local first = api.handle('{"cmd":"newBuild"}')
