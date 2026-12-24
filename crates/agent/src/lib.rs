@@ -38,6 +38,7 @@ pub mod schema;
 mod search;
 pub mod store;
 pub mod text;
+mod trade;
 pub mod ui;
 mod uniques;
 mod version;
@@ -89,6 +90,10 @@ pub const VERBS: &[(&str, &str)] = &[
     (
         "evaluate_item",
         "an item (pasted text or an id from `items`) in a slot, evaluated exactly on a copy of the build, and the mod weights of the slot; changes nothing",
+    ),
+    (
+        "trade_link",
+        "a link to the official trade site with a weighted search for a better item for a slot, for the user to open; what it searches for, as estimates; searches, opens and buys nothing itself",
     ),
     (
         "eval",
@@ -420,6 +425,11 @@ impl<'d, S: Store> Agent<'d, S> {
                 let id = grant.resolve(build)?;
                 let name = grant.api_name(&id);
                 self.evaluate_item(&id, name, req)
+            }
+            "trade_link" => {
+                let id = grant.resolve(build)?;
+                let name = grant.api_name(&id);
+                self.trade_link(&id, name, req)
             }
             "eval" | "assumptions" | "best" | "improve" => {
                 let id = grant.resolve(build)?;

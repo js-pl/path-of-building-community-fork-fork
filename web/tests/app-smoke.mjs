@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, extname, join, normalize } from "node:path";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { gunzipSync } from "node:zlib";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -249,6 +250,47 @@ async function tooltips(page) {
   await gone();
 }
 
+// The trade dialog: a link to the official trade site that opens in a tab of
+// its own, with the league typed and remembered. The page itself asks
+// nothing but this server, and the link is not opened
+async function trade(page, name) {
+  const asked = [];
+  page.on("request", (r) => r.url().startsWith(url) || r.url().startsWith("blob:") || asked.push(r.url()));
+  await page.getByRole("tab", { name: "Items" }).click();
+  await page.getByRole("button", { name: "Trade for these items" }).click();
+  const dialog = page.getByRole("dialog");
+  assert.equal(await dialog.getByLabel("League:").inputValue(), "Standard");
+  await dialog.getByLabel("Slot:").selectOption("Helmet");
+  await dialog.getByLabel("League:").fill("Some League");
+  await dialog.getByLabel("Max price").fill("5");
+  await dialog.getByRole("button", { name: "Make the link" }).click();
+  const link = dialog.getByRole("link");
+  await link.waitFor({ timeout: 120_000 });
+  const href = await link.getAttribute("href");
+  const id = href.match(/^https:\/\/www\.pathofexile\.com\/trade\/search\/Some%20League\/([\w=-]+)$/)[1];
+  const query = JSON.parse(gunzipSync(Buffer.from(id, "base64url")));
+  assert.equal(query.filters.type_filters.filters.category.option, "armour.helmet");
+  assert.deepEqual(query.filters.trade_filters.filters.price, { max: 5 });
+  assert.ok(query.stats[0].filters.length > 0);
+  assert.equal(await link.getAttribute("target"), "_blank");
+  assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+  await link.scrollIntoViewIfNeeded();
+  const wide = await dialog.evaluate((d) => d.scrollWidth > d.clientWidth + 1);
+  assert.ok(!wide, "the trade dialog is wider than its box");
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `trade-link-${name}.png`) });
+  // Another option makes it an old link
+  await dialog.getByLabel("Max level:").fill("60");
+  await link.waitFor({ state: "detached" });
+  await dialog.getByLabel("Slot:").scrollIntoViewIfNeeded();
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `trade-${name}.png`) });
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Trade for these items" }).click();
+  assert.equal(await dialog.getByLabel("League:").inputValue(), "Some League");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(asked, []);
+}
+
 // A second build beside this one: every view fits, the differences show, and
 // the build itself stays as it was until something is copied to it
 async function compare(page, width) {
@@ -460,6 +502,7 @@ try {
       await keyboard(page);
       await tree(page, false);
       await tooltips(page);
+      await trade(page, "desk");
       await states(page);
       await loadouts(page, false);
       await spectres(page, false);
@@ -475,6 +518,7 @@ try {
       await page.getByRole("button", { name: /Life/ }).click();
       await level.waitFor();
       await page.getByRole("button", { name: /Life/ }).click();
+      await trade(page, "phone");
       await tree(page, true);
       await loadouts(page, true);
       await spectres(page, true);

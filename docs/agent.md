@@ -1433,7 +1433,54 @@ changes nothing and makes no commit:
   options. A slot alone gives only the weights; Megalomaniac needs no
   slot.
 - Not ported: Pearl of Tsoatha's weights (answered as `not_ported`), the
-  talisman and scourge options, the trade query itself.
+  talisman and scourge options (`trade_link` has them).
+
+### Built: `trade_link`
+
+A reading verb of `crates/agent` (`trade.rs`): a link to the official
+trade site with upstream's weighted search for a better item for a slot.
+
+```
+{"verb": "trade_link", "build"?, "slot", "league"?: "Standard", "realm"?: "pc" | "xbox" | "sony",
+ "stat_weights"?, "corrupted"?, "eldritch"?, "talisman"?, "scourge"?, "jewel"?, "special"?,
+ "all_watchers_eye_mods"?, "listed"?: "securable" | "available" | "onlineleague" | "online" | "any",
+ "max_price"?, "currency"?, "max_level"?, "sockets"?, "links"?, "mirrored"?: true,
+ "required"?: [{"trade_id", "min"?}], "blocked"?: [...], "limit"?: 15}
+→ {"url", "how", "slot", "league", "realm", "listed", "category", "test_base",
+   "stat_weights", "min_weight", "stats": [{"mod", "per_point", "gain", "trade_id"}],
+   "stats_searched", "left_out"?, "estimate"}
+```
+
+- **Only a link.** The agent gives it to the user, who opens it in their
+  browser and searches, looks and buys there. Nothing in PoB opens it or
+  asks the trade site anything, tests included (why:
+  [below](#deferred-the-rest-of-trade)). So leagues can't be
+  listed or checked: the league is the user's word.
+- **The search** (`engine::trade_query`) is `FinishQuery`'s on the mod
+  weights: the weighted sum, at least half of what the item now in the
+  slot gives; single resistances and attributes as the item's total; the
+  required and blocked stats; price, level, sockets, links and mirrored.
+  `crates/equivalence/tests/mod_weights.rs` compares its JSON with
+  upstream's, byte for byte, for the slots, special items and options that
+  test weighs. Upstream fails on a slot whose item has variant groups
+  (Ralakesh's Impatience); here its chosen lines count.
+- **The link** is upstream's: `trade/search/[<realm>/]<league>/<query>`,
+  the query's JSON gzipped, in URL-safe base64. Whether the live site
+  takes it is for a person to check in a browser.
+- **Limits.** A search holds a complexity of 200 on the trade site, which
+  leaves room for about 32 stats: those that can add the most, as
+  upstream picks them. A link is at most 2000 characters
+  (`trade_link::MAX_LINK`), well within what browsers and servers
+  commonly take; a longer one loses the stats that add the least. Over the
+  corpus most are 500 to 1000 characters and the longest 1150, so that is
+  a guard. `left_out` counts
+  the stats left out for either.
+- **Estimates.** The weights are linear, and the answer says so: a listing
+  the user copies is evaluated exactly with `evaluate_item`.
+- The session answers it as `tradeLink` (and `tradeOptions`, the choices)
+  for the web app's "Trade for these items" on the Items tab, in the
+  browser alone too. That dialog keeps the league and the other choices in
+  the browser, not in the build.
 
 ### Built: `eval` and `assumptions`
 
@@ -1828,7 +1875,8 @@ mean here:
 - **Only the documented API.** The trade site's own API
   (`api/trade/...`) and `character-window/...` are internal: using them is
   against the terms (7i), though upstream does. Nothing here asks for them,
-  so there is no trade search and there are no prices of ordinary items.
+  so trade search is a link the user opens ([`trade_link`](#built-trade_link))
+  and there are no prices of ordinary items.
 - **poe.ninja is left out**: it refuses automated requests, and we have no
   permission.
 - Never a `POESESSID`, no automated buying, no key in the code.
@@ -1889,10 +1937,14 @@ Tests run against a fake server on this machine
 (`crates/online/tests/fake`). Its address goes in through
 `Endpoints::fake`, which no setting, flag or variable reaches.
 
-### Deferred
+### Deferred: the rest of trade
 
-Trade search (upstream's `TradeQueryGenerator.FinishQuery`) and the prices
-of real listings: GGG documents no API for them.
+- **Searching from PoB** (results, listings evaluated one after another,
+  prices of items): GGG documents no API for it. The trade site's own,
+  which upstream uses, is internal to the website: requests for access to
+  it are denied, and using it is against the terms. That goes for its list
+  of leagues and of stats too.
+- **Build links.**
 
 ## Testing
 
@@ -1984,8 +2036,9 @@ Each one a PR, as usual:
    with progress and cancelling. Done (#212, #222).
 10. The port of the mod weights with its oracle test; `evaluate_item`.
     Done (#189, #195).
-11. Currency prices. Done ([above](#built-currency-prices)).
-12. Later: trade search, cloud sessions, an agent in the browser, a
+11. The trade link and currency prices. Done ([above](#built-trade_link),
+    [above](#built-currency-prices)). Later: the rest of trade, cloud
+    sessions, an agent in the browser, a
     desktop app.
 
 ## Decided
@@ -2004,9 +2057,9 @@ Each one a PR, as usual:
 - PoB embeds no terminal and no chat.
 - The build lives in a native host; the browser renders from it.
 - `core.bin` is never published.
-- Prices come from GGG's documented Currency Exchange API only, off until
-  the user turns them on; trade search is deferred, as GGG documents no API
-  for it.
+- Trade is a link the user opens; the rest of it is deferred, as GGG
+  documents no API for it. Prices come from GGG's documented Currency
+  Exchange API only, off until the user turns them on.
 - `pob agent` uses the default container, with Podman where it is there; `--no-container` is the
   explicit override. Its token is for the run alone, revoked when it ends.
 - The default container's allowlists add PyPI to the harness's own hosts;

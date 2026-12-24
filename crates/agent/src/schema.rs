@@ -3,6 +3,7 @@
 //! schemas say the same.
 
 use crate::craft_mods::SOURCES;
+use engine::trade_query::{CURRENCIES, LISTED, REALMS};
 use serde_json::{Value as J, json};
 
 /// The reading verbs: they change no build
@@ -21,6 +22,7 @@ pub const READING: &[&str] = &[
     "ui_context",
     "prices",
     "evaluate_item",
+    "trade_link",
     "eval",
     "assumptions",
     "best",
@@ -74,6 +76,24 @@ fn objective() -> J {
             { "type": "object", "required": ["stat"], "additionalProperties": false, "properties": { "stat": { "type": "string" }, "weight": { "type": "number" } } },
             { "type": "array", "minItems": 1, "maxItems": 10, "items": { "type": "object", "required": ["stat"], "additionalProperties": false, "properties": { "stat": { "type": "string" }, "weight": { "type": "number" } } } },
         ],
+    })
+}
+
+fn stat_weights() -> J {
+    json!({
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "description": "the stats the weights are worth, as power stats; default Full DPS 1, EHP 0.5",
+        "items": {
+            "type": "object",
+            "required": ["stat"],
+            "additionalProperties": false,
+            "properties": {
+                "stat": { "type": "string", "description": "a power stat (FullDPS, TotalEHP, Life, FireResist, ...)" },
+                "weight": { "type": "number", "description": "default 1" },
+            },
+        },
     })
 }
 
@@ -324,21 +344,7 @@ pub fn input_schema(verb: &str) -> Option<J> {
                 "text": { "type": "string", "description": "an item's text, as copied in game or from the trade site" },
                 "item": { "type": "integer", "minimum": 0, "description": "an item of the build by its id as `items` gives it, instead of text" },
                 "weights": { "type": "boolean", "description": "whether to add the slot's mod weights; default true" },
-                "stat_weights": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 20,
-                    "description": "the stats the weights are worth, as power stats; default Full DPS 1, EHP 0.5",
-                    "items": {
-                        "type": "object",
-                        "required": ["stat"],
-                        "additionalProperties": false,
-                        "properties": {
-                            "stat": { "type": "string", "description": "a power stat (FullDPS, TotalEHP, Life, FireResist, ...)" },
-                            "weight": { "type": "number", "description": "default 1" },
-                        },
-                    },
-                },
+                "stat_weights": stat_weights(),
                 "corrupted": { "type": "boolean", "description": "weigh corrupted implicits too" },
                 "eldritch": { "type": "string", "enum": ["none", "regular", "presence"], "description": "eldritch implicits to weigh" },
                 "jewel": { "type": "string", "enum": ["base", "abyss"], "description": "the jewel type for a jewel socket" },
@@ -347,6 +353,57 @@ pub fn input_schema(verb: &str) -> Option<J> {
             }),
             &[],
         ),
+        "trade_link" => {
+            let ids = |l: &[(&str, &str)]| l.iter().map(|(i, _)| i.to_string()).collect::<Vec<_>>();
+            let named = |l: &[(&str, &str)]| {
+                let named: Vec<String> = l.iter().map(|(i, n)| format!("{i}: {n}")).collect();
+                named.join("; ")
+            };
+            let above_0 = |max: u32, d: &str| json!({ "type": "number", "exclusiveMinimum": 0, "maximum": max, "description": d });
+            let limits = |d: &str| {
+                json!({
+                    "type": "array",
+                    "maxItems": 10,
+                    "description": d,
+                    "items": {
+                        "type": "object",
+                        "required": ["trade_id"],
+                        "additionalProperties": false,
+                        "properties": {
+                            "trade_id": { "type": "string", "description": "as evaluate_item's weights and this verb's `stats` give it (explicit.stat_3299347043)" },
+                            "min": { "type": "number" },
+                        },
+                    },
+                })
+            };
+            (
+                json!({
+                    "build": build(),
+                    "slot": { "type": "string", "description": "the slot to find an item for; only special megalomaniac needs none" },
+                    "league": { "type": "string", "maxLength": 100, "description": "the league's name as the trade site writes it; ask the user if you don't know it. Default Standard" },
+                    "realm": { "type": "string", "enum": ids(REALMS), "description": "default pc" },
+                    "stat_weights": stat_weights(),
+                    "listed": { "type": "string", "enum": ids(LISTED), "description": format!("which listings; default {}. {}", LISTED[0].0, named(LISTED)) },
+                    "max_price": above_0(1_000_000, "in `currency`"),
+                    "currency": { "type": "string", "enum": ids(CURRENCIES), "description": "of max_price: only listings in this currency are found; default the trade site's chaos equivalent, of any currency" },
+                    "max_level": above_0(100, "the most level an item may require"),
+                    "sockets": above_0(6, "exactly this many sockets"),
+                    "links": above_0(6, "exactly this many linked sockets"),
+                    "mirrored": { "type": "boolean", "description": "whether mirrored items are found too; default true" },
+                    "required": limits("stats an item must have; each leaves room for one stat less in the weighted sum"),
+                    "blocked": limits("stats an item must not have"),
+                    "corrupted": { "type": "boolean", "description": "weigh corrupted implicits too; default false" },
+                    "eldritch": { "type": "string", "enum": ["none", "regular", "presence"], "description": "eldritch implicits to weigh" },
+                    "talisman": { "type": "boolean", "description": "amulets: weigh talisman mods too" },
+                    "scourge": { "type": "boolean", "description": "weigh scourge mods too (Standard and Hardcore)" },
+                    "jewel": { "type": "string", "enum": ["base", "abyss"], "description": "the jewel type for a jewel socket" },
+                    "special": { "type": "string", "enum": ["megalomaniac", "watchers_eye", "pearl_of_tsoatha"], "description": "search for this unique instead; watchers_eye goes in a jewel socket" },
+                    "all_watchers_eye_mods": { "type": "boolean", "description": "watchers_eye: add the mods of the build's auras that got no weight, at weight 0" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "how many of the search's stats to list; default 15" },
+                }),
+                &[],
+            )
+        }
         "eval" => (
             json!({
                 "build": build(),
@@ -557,7 +614,9 @@ mod tests {
         props.sort();
         fields.sort();
         assert_eq!(props, fields);
+        let trade = crate::trade::fields();
         for (v, fields) in [
+            ("trade_link", trade.as_slice()),
             ("eval", crate::eval::FIELDS),
             ("assumptions", crate::assume::FIELDS),
             ("best", crate::search::BEST_FIELDS),
