@@ -262,13 +262,12 @@ impl TradeQuery {
 fn murmur_hash2(key: &[u8], seed: u32) -> u32 {
     const M: u32 = 0x5bd1_e995;
     let mut h = seed ^ key.len() as u32;
-    let mut chunks = key.chunks_exact(4);
-    for c in &mut chunks {
-        let mut k = u32::from_le_bytes([c[0], c[1], c[2], c[3]]).wrapping_mul(M);
+    let (chunks, rest) = key.as_chunks::<4>();
+    for c in chunks {
+        let mut k = u32::from_le_bytes(*c).wrapping_mul(M);
         k = (k ^ (k >> 24)).wrapping_mul(M);
         h = h.wrapping_mul(M) ^ k;
     }
-    let rest = chunks.remainder();
     if !rest.is_empty() {
         let mut k = [0; 4];
         k[..rest.len()].copy_from_slice(rest);
