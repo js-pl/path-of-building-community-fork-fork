@@ -30,7 +30,8 @@ install.
   },
   "online": {
     "prices": false,
-    "contact": ""
+    "contact": "",
+    "clientId": ""
   }
 }
 ```
@@ -54,6 +55,7 @@ install.
 | `history.backup` | empty | the private repository the host pushes every build's versions to, an address or a folder's full path ([history.md](history.md#backup)); empty for none. One with a password or token in it is refused |
 | `online.prices` | `false` | ask GGG's public API for currency prices, once an hour at most and only when someone looks at them ([agent.md](agent.md#built-currency-prices)) |
 | `online.contact` | empty | an email address or link of yours, sent to GGG with every request as it asks for; without one nothing is asked for |
+| `online.clientId` | empty | the client id of an application you registered with GGG yourself, for logging in to import a character ([agent.md](agent.md#built-the-login-and-a-character)); there is no default, as GGG takes no new applications now |
 
 `POB_GIT` overrides `history.enabled` and `history.git` (a path, or `off`).
 

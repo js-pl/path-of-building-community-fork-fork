@@ -146,7 +146,7 @@ export function App() {
       setUnkept(engine.hosted!.historyError);
       if (e.event === "history") return setRev((r) => r + 1);
       // Only the version's name: the build is the same
-      if (e.event === "commit" || e.event === "prices") return;
+      if (e.event === "commit" || e.event === "prices" || e.event === "login") return;
       if (e.event === "change" && e.build !== engine.hosted?.build) return;
       if (e.event === "change" && e.source === "outside") setNotice(`This build was ${e.label}.`);
       void refresh().catch((err) => setError(String(err instanceof Error ? err.message : err)));

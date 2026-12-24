@@ -128,6 +128,8 @@ export type HostEvent =
   | { event: "backupTry"; error: string | null }
   // Newer currency prices came, or a request for them failed
   | { event: "prices" }
+  // The login with GGG began, ended or failed
+  | { event: "login" }
   // The connection is gone, from this end
   | { event: "closed" };
 
