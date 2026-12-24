@@ -100,6 +100,7 @@ impl Ui {
             grant: Grant::new("claude", "claude-1").with_build("RF"),
             line: req.to_string(),
             progress: false,
+            cancel: Default::default(),
             reply: tx,
         }));
         serde_json::from_str(&rx.recv().unwrap()).unwrap()

@@ -6,7 +6,7 @@
 
 import { Fragment } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { reportContext } from "./context";
+import { hoverable, reportContext } from "./context";
 import type { TabProps } from "../app";
 import { engine } from "../app";
 import { sinceNow } from "../engine/edits";
@@ -120,7 +120,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
                         <th colSpan={2}>Wickerman:</th>
                       </tr>
                     ) : null}
-                    <tr {...(s.item ? tips.on(`${s.name}:${s.item}`, itemTip(s.item, s.name)) : {})}>
+                    <tr {...(s.item ? { ...hoverable({ slot: s.name }), ...tips.on(`${s.name}:${s.item}`, itemTip(s.item, s.name)) } : {})}>
                       <th>{s.label}</th>
                       <td>
                         <Select
@@ -151,7 +151,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
           <h3>All items</h3>
           <ul onKeyDown={listKeys}>
             {items.items.map((i, n) => (
-              <li key={i.id} class={selected === i.id ? "selected" : ""}>
+              <li key={i.id} class={selected === i.id ? "selected" : ""} {...hoverable({ item: i.id })}>
                 <button
                   class="row"
                   aria-pressed={selected === i.id}

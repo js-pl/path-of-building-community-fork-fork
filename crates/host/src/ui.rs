@@ -85,9 +85,11 @@ pub fn forward(calls: mpsc::Receiver<Call>, to: mpsc::Sender<Msg>) {
 struct Client {
     out: mpsc::Sender<Out>,
     build: Option<BuildId>,
-    /// The tab and selection it last reported (`context`)
+    /// The tab, selection and what the pointer is over, as it last
+    /// reported them (`context`)
     tab: Option<String>,
     selection: Option<J>,
+    hovered: Option<J>,
     /// When it last sent anything
     seen: Instant,
 }
@@ -358,7 +360,7 @@ impl<'d> Host<'d> {
                     }) as Box<dyn FnMut(J)>
                 });
                 self.agent
-                    .submit_with(&c.grant, &c.line, progress, move |a| {
+                    .submit_with(&c.grant, &c.line, progress, c.cancel, move |a| {
                         let _ = reply.send(a);
                     });
             }
@@ -370,6 +372,7 @@ impl<'d> Host<'d> {
                         build: None,
                         tab: None,
                         selection: None,
+                        hovered: None,
                         seen: Instant::now(),
                     },
                 );
@@ -484,8 +487,8 @@ impl<'d> Host<'d> {
         Ok(done)
     }
 
-    /// What the UI shows: the build, tab and selection of the client used
-    /// last, else of the one heard from last
+    /// What the UI shows: the build, tab, selection and what the pointer
+    /// is over, of the client used last, else of the one heard from last
     pub fn ui_view(&self) -> Option<agent::ui::UiView> {
         let (_, c) = self
             .active
@@ -501,6 +504,7 @@ impl<'d> Host<'d> {
             build: c.build.clone()?,
             tab: c.tab.clone(),
             selection: c.selection.clone(),
+            hovered: c.hovered.clone(),
             age: c.seen.elapsed().as_secs(),
             clients: self.clients.len(),
         })
@@ -613,7 +617,9 @@ impl<'d> Host<'d> {
             Err(e) => return Some(json!({ "error": format!("not JSON: {e}") })),
         };
         // The user uses this client, unless it only looks again on a timer
+        // or tells that the pointer left it, maybe for another page
         if !msg["host"].as_str().is_some_and(|h| POLLED.contains(&h))
+            && !self.pointer_left(client, &msg)
             && let Some(c) = self.clients.get_mut(&client)
         {
             c.seen = Instant::now();
@@ -651,6 +657,18 @@ impl<'d> Host<'d> {
             })()),
             _ => None,
         }
+    }
+
+    /// Whether a message only tells that the pointer is over nothing now
+    fn pointer_left(&self, client: u64, msg: &J) -> bool {
+        let args = &msg["args"];
+        msg["host"] == "context"
+            && self.clients.get(&client).is_some_and(|c| {
+                c.hovered.is_some()
+                    && agent::ui::hovered(&args["hovered"]).is_none()
+                    && c.tab.as_deref() == args["tab"].as_str()
+                    && c.selection == agent::ui::selection(&args["selection"])
+            })
     }
 
     fn ui_answer(&mut self, client: u64, msg: &J) -> R<J> {
@@ -693,9 +711,11 @@ impl<'d> Host<'d> {
                     .filter(|t| agent::ui::TABS.contains(t))
                     .map(String::from);
                 let selection = agent::ui::selection(&req["selection"]);
+                let hovered = agent::ui::hovered(&req["hovered"]);
                 if let Some(c) = self.clients.get_mut(&client) {
                     c.tab = tab;
                     c.selection = selection;
+                    c.hovered = hovered;
                 }
                 json!({})
             }
@@ -1025,6 +1045,7 @@ impl<'d> Host<'d> {
         if let Some(c) = self.clients.get_mut(&client) {
             if c.build.as_ref() != Some(&id) {
                 c.selection = None;
+                c.hovered = None;
             }
             c.build = Some(id.clone());
         }

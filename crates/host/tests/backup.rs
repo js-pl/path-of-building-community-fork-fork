@@ -143,6 +143,7 @@ impl Run {
                 line: json!({ "verb": "set_level", "level": level }).to_string(),
                 reply,
                 progress: false,
+                cancel: Default::default(),
             }))
             .unwrap();
         serde_json::from_str(&answer.recv().unwrap()).unwrap()
@@ -170,6 +171,7 @@ fn versions_are_backed_up() {
         line,
         reply,
         progress: false,
+        cancel: Default::default(),
     };
     r.msgs.send(Msg::Agent(call)).unwrap();
     assert!(answer.recv().unwrap().contains("ok"));
