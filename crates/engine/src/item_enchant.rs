@@ -6,6 +6,7 @@
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::item::{Item, ModLine};
+use lua::ljtab::LjMap;
 
 /// `data.enchantmentSource`: name and label
 pub const ENCHANTMENT_SOURCES: [(&str, &str); 10] = [
@@ -30,13 +31,23 @@ fn crafted(line: &str) -> ModLine {
     m
 }
 
-/// `table.insert(t, pos, v)` as LuaJIT does it
-fn insert_at<T>(t: &mut Vec<T>, pos: usize, v: T) -> Result<(), String> {
-    if pos == 0 || pos > t.len() + 1 {
-        return Err("not ported: an enchantment slot past the item's enchantments".into());
+impl Item {
+    /// `t_insert(item.enchantModLines, slot, line)`: past the list's end the
+    /// line is lost to `ipairs`, but `#enchantModLines` may count to it,
+    /// which depends on LuaJIT's table layout
+    pub fn insert_enchant_line(&mut self, slot: usize, line: ModLine) {
+        let lines = &mut self.enchant_mod_lines;
+        let n = lines.len();
+        if slot <= n + 1 {
+            lines.insert(slot.max(1) - 1, line);
+            return;
+        }
+        let mut table = LjMap::default();
+        for i in (1..=n).chain([slot]) {
+            table.insert(i as u32, ());
+        }
+        self.lost_enchant_lines = table.border() as usize - n;
     }
-    t.insert(pos - 1, v);
-    Ok(())
 }
 
 /// The enchantment lines of `enchantItem`: `line` (two lines when
@@ -70,5 +81,6 @@ pub fn enchant(
     if lines.len() >= slot {
         lines.remove(slot - 1);
     }
-    insert_at(lines, slot, crafted(line))
+    item.insert_enchant_line(slot, crafted(line));
+    Ok(())
 }

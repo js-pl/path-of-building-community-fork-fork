@@ -4930,8 +4930,8 @@ fn shared_lists_survive_a_fallback() {
     }
     let mut out = Vec::new();
     compare_views(&mut d, &["sharedLists"], "before the fallback", &mut out);
-    // A key the typed session does not have: the oracle holds the build
-    let r = json!({"cmd": "control", "path": "items.sharedItemList", "key": "F2"});
+    // Trade is not ported: the oracle holds the build
+    let r = json!({"cmd": "control", "path": "items.displayItemBuySimilar", "click": true});
     answer(d.request(&r.to_string()), "fallback");
     assert!(!d.typed_active());
     load(&mut d, &builds[1]);
@@ -5064,30 +5064,6 @@ fn tree_links_import_and_export() {
         compare_saves(&mut d, &id, &mut out);
     }
     assert!(out.is_empty(), "{}", out.join("\n"));
-    // A mastery on a node the link's tree does not have: upstream fails,
-    // the typed session hands it over
-    let mut d = Dispatcher::new(session(), data);
-    let (_, path) = corpus().into_iter().next().unwrap();
-    let xml = std::fs::read_to_string(path).unwrap();
-    answer(
-        d.request(&json!({"cmd": "loadXml", "xml": xml}).to_string()),
-        "load",
-    );
-    let link = format!(
-        "https://www.pathofexile.com/passive-skill-tree/3.15.0/{}",
-        base64(&[0, 0, 0, 6, 2, 0, 0, 0, 1, 0, 1, 0, 1])
-    );
-    for r in [
-        json!({"cmd": "control", "path": "items.specButton", "click": true}),
-        json!({"cmd": "control", "path": "popup.2", "click": true}),
-        json!({"cmd": "control", "path": "popup.edit", "text": link}),
-        json!({"cmd": "popupButton", "name": "import"}),
-    ] {
-        answer(d.request(&r.to_string()), "request");
-    }
-    assert!(!d.typed_active());
-    let e = d.typed_error.clone().unwrap_or_default();
-    assert!(e.contains("(upstream fails)"), "{e}");
 }
 
 /// Items dropped on the item slots and on the minion drop-down while it
@@ -7609,4 +7585,90 @@ fn tab_controls_behind_a_popup_fail() {
     }
     assert!(class_popups > 0, "no class change popup opened");
     assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
+/// The scenarios of `tests/parity.txt`, each on a typed session and an
+/// oracle of its own which get every request, failing ones too
+#[test]
+fn parity_scenarios_match() {
+    let text = include_str!("parity.txt");
+    let mut builds = std::collections::HashMap::new();
+    let mut scenarios: Vec<(&str, Vec<J>)> = Vec::new();
+    for l in text
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with("//"))
+    {
+        if let Some(b) = l.strip_prefix("= ") {
+            let (name, xml) = b.split_at(b.find('"').unwrap());
+            let xml: String = serde_json::from_str(xml).unwrap();
+            builds.insert(name.trim(), xml);
+        } else if let Some(name) = l.strip_prefix("# ") {
+            scenarios.push((name, Vec::new()));
+        } else {
+            let mut r: J = serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"));
+            if r["cmd"] == "loadXml" {
+                let name = r["xml"].as_str().unwrap();
+                r["xml"] = J::from(builds.get(name).cloned().unwrap_or_else(|| {
+                    let p = root().join(format!("corpus/generated/{name}.xml"));
+                    std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{name}: {e}"))
+                }));
+            }
+            scenarios.last_mut().unwrap().1.push(r);
+        }
+    }
+    let filter = std::env::var("PARITY_FILTER").unwrap_or_default();
+    scenarios.retain(|(n, _)| n.contains(&filter));
+    let data = data();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let run = || {
+        let mut out = Vec::new();
+        while let Some((name, requests)) =
+            scenarios.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+        {
+            let (mut typed, oracle) = (session::Dispatcher::typed(data), session());
+            answer(typed.request(r#"{"cmd":"newBuild"}"#), "new build");
+            for (i, r) in requests.iter().enumerate() {
+                let text = r.to_string();
+                let mut t = answer(typed.request(&text), "typed");
+                let o = answer(oracle.request(&text), "oracle");
+                // The typed session's own errors start with the command
+                let own = t["error"].as_str().and_then(|e| {
+                    let e = e.strip_prefix(r["cmd"].as_str()?)?.strip_prefix(": ")?;
+                    Some(e.trim_end_matches(" with this input").to_string())
+                });
+                if let Some(e) = own {
+                    t["error"] = J::from(match e.as_str() {
+                        "no item in the editor" => "attempt to index a nil value",
+                        e => e,
+                    });
+                }
+                // Upstream shows some in an error popup around the text
+                if let (Some(e), Some(u)) = (t["error"].as_str(), o["error"].as_str())
+                    && u.contains(&format!(": {e}\n^8v"))
+                {
+                    continue;
+                }
+                diff(
+                    &t,
+                    &o,
+                    &format!("{name}, {}: {}", i + 1, truncate(&text)),
+                    &mut out,
+                );
+            }
+        }
+        out
+    };
+    let out: Vec<String> = std::thread::scope(|s| {
+        let threads: Vec<_> = (0..3).map(|_| s.spawn(run)).collect();
+        threads
+            .into_iter()
+            .flat_map(|t| t.join().unwrap())
+            .collect()
+    });
+    assert!(
+        out.is_empty(),
+        "{} differences:\n{}",
+        out.len(),
+        out.join("\n")
+    );
 }

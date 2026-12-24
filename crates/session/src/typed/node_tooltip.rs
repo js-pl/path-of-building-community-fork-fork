@@ -11,7 +11,7 @@ use engine::tree::{NodeType, StatLine};
 use serde_json::Value as J;
 
 /// `data.goldRespecPrices`, by character level
-fn gold_respec_price(level: f64) -> Option<f64> {
+pub(super) fn gold_respec_price(level: f64) -> Option<f64> {
     static PRICES: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
     let prices = PRICES.get_or_init(|| {
         let text = include_str!(concat!(env!("OUT_DIR"), "/gold_respec_prices.json"));
