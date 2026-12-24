@@ -28,6 +28,7 @@ mod generate;
 mod goal;
 pub mod grant;
 pub mod jobs;
+mod outside;
 mod rares;
 mod read;
 mod respec;
@@ -40,7 +41,7 @@ mod uniques;
 mod write;
 
 pub use grant::{AGENT_PREFIX, Grant, agent_dir_name};
-pub use store::{BuildId, Entry, MemStore, Owner, Step, Store};
+pub use store::{BuildId, Entry, MemStore, Outside, Owner, Step, Store};
 
 use serde_json::{Value as J, json};
 use session::Dispatcher;
@@ -183,6 +184,8 @@ struct Open<'d> {
 /// What is kept of a build closed while idle: its version and changes go
 /// on when it opens again; its session and undo list are gone
 struct Parked {
+    /// The XML last saved
+    xml: String,
     version: u64,
     changes: Vec<Change>,
 }
@@ -394,10 +397,12 @@ impl<'d, S: Store> Agent<'d, S> {
     /// client shows ([`Agent::set_max_open`]).
     fn open(&mut self, id: &BuildId) -> R<&mut Open<'d>> {
         self.clock += 1;
-        if !self.open.contains_key(id) {
+        if self.open.contains_key(id) {
+            self.look(id);
+        } else {
             let xml = self
                 .store
-                .read(id)?
+                .open(id)?
                 .ok_or_else(|| format!("no build {}", id.name))?;
             let mut session = Dispatcher::typed(self.data);
             cmd(
@@ -411,18 +416,20 @@ impl<'d, S: Store> Agent<'d, S> {
                 .map(String::from)
                 .unwrap_or(xml);
             let parked = self.parked.remove(id);
-            self.open.insert(
-                id.clone(),
-                Open {
-                    session,
-                    xml,
-                    version: parked.as_ref().map_or(0, |p| p.version),
-                    undo: Vec::new(),
-                    redo: Vec::new(),
-                    changes: parked.map(|p| p.changes).unwrap_or_default(),
-                    used: self.clock,
-                },
-            );
+            let changed = parked.as_ref().is_some_and(|p| p.xml != xml);
+            let mut o = Open {
+                session,
+                xml,
+                version: parked.as_ref().map_or(0, |p| p.version),
+                undo: Vec::new(),
+                redo: Vec::new(),
+                changes: parked.map(|p| p.changes).unwrap_or_default(),
+                used: self.clock,
+            };
+            if changed {
+                self.changed_outside(id, &mut o, outside::WHILE_CLOSED.into(), None);
+            }
+            self.open.insert(id.clone(), o);
             self.close_idle(Some(id));
         }
         let o = self.open.get_mut(id).unwrap();
@@ -449,6 +456,7 @@ impl<'d, S: Store> Agent<'d, S> {
             self.parked.insert(
                 idle.clone(),
                 Parked {
+                    xml: o.xml,
                     version: o.version,
                     changes: o.changes,
                 },

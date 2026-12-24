@@ -117,10 +117,22 @@ test("a page the host served uses its WebSocket", async () => {
   assert.equal(events[0].source, "agent claude");
   assert.equal(e.hosted.version, 2);
 
+  // One made outside PoB is found while a request is answered, so it can
+  // be older than the answer, and is passed on all the same
+  const level = e.call("setLevel");
+  await tick();
+  ws.push({ id: 2, ok: {}, version: 4 });
+  await level;
+  ws.push({ event: "change", build: "RF", version: 3, label: "changed outside PoB", source: "outside" });
+  ws.push({ event: "change", build: "RF", version: 4, label: "level 91", source: "user" });
+  assert.equal(events.length, 2);
+  assert.equal(events[1].source, "outside");
+  assert.equal(e.hosted.version, 4);
+
   // Errors are the engine's
   const bad = e.call("nope");
   await tick();
-  ws.push({ id: 2, error: "not ported: nope" });
+  ws.push({ id: 3, error: "not ported: nope" });
   await assert.rejects(bad, (err) => err instanceof EngineError && err.message === "not ported: nope");
   assert.equal(e.ported("nope"), false);
 
@@ -128,10 +140,10 @@ test("a page the host served uses its WebSocket", async () => {
   const b = e.hosted.host("builds");
   const p = e.nodePower({ index: 1 });
   await tick();
-  assert.deepEqual(ws.sent[2], { id: 3, host: "builds", args: {} });
-  assert.deepEqual(ws.sent[3], { id: 4, req: { cmd: "nodePower", index: 1 } });
-  ws.push({ id: 4, ok: [1] });
-  ws.push({ id: 3, ok: { builds: ["RF"] } });
+  assert.deepEqual(ws.sent[3], { id: 4, host: "builds", args: {} });
+  assert.deepEqual(ws.sent[4], { id: 5, req: { cmd: "nodePower", index: 1 } });
+  ws.push({ id: 5, ok: [1] });
+  ws.push({ id: 4, ok: { builds: ["RF"] } });
   assert.deepEqual(await b, { builds: ["RF"] });
   assert.deepEqual(await p, [1]);
 

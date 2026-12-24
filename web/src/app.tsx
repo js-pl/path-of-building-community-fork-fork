@@ -138,6 +138,7 @@ export function App() {
     engine.hosted?.onEvent((e) => {
       if (e.event === "closed") return setGone(true);
       if (e.event === "change" && e.build !== engine.hosted?.build) return;
+      if (e.event === "change" && e.source === "outside") setNotice(`This build was ${e.label}.`);
       void refresh().catch((err) => setError(String(err instanceof Error ? err.message : err)));
     });
   }, [refresh]);
