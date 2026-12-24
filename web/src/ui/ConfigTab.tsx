@@ -5,7 +5,7 @@ import { engine } from "../app";
 import type { Config } from "../engine/types";
 import { ColorText, stripColors } from "./ColorText";
 import { ControlView } from "./Control";
-import { ControlTip } from "./ControlTip";
+import { controlTip } from "./ControlTip";
 import { Answer, Select } from "./Field";
 import { Empty, Loading, useLoad } from "./load";
 
@@ -42,9 +42,7 @@ export function ConfigTab({ rev, act, setControl }: TabProps) {
                   <ColorText text={sec.label} />
                 </h3>
                 {vars.map((v) => (
-                  <ControlTip key={v.var} path={`config.${v.var}`} index={v.sel} rev={rev}>
-                    <ControlView path={`config.${v.var}`} c={v.label ? { ...v, tooltip: undefined } : v} set={setControl} />
-                  </ControlTip>
+                  <ControlView key={v.var} path={`config.${v.var}`} c={v} set={setControl} tip={controlTip(`config.${v.var}`, v.sel)} rev={rev} />
                 ))}
               </section>
             );
