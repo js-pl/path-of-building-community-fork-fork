@@ -632,6 +632,14 @@ above was silent:
   the build's last step, whoever made it. `loadXml`, `loadCode` and
   `newBuild` open a new user build (`RF (2)` when the name is taken),
   never replacing one; a `#build=` link does the same once.
+- **Importing into a build.** The import tab has upstream's modes
+  (`importCodeMode`). "Import to a new build" is `loadCode`/`loadXml`
+  above. "Import to this build" asks first, then sends the host request
+  `import` (`code` or `xml`): the build as it is, with the edits still
+  waiting, is committed, then the import on top at once (`Source: user`,
+  label `import`). It is one step, which undo takes back; without a
+  history the dialog warns as upstream does. "Import as comparison"
+  comes with the Compare tab.
 - **Change events.** `{"event": "change", "build", "version", "label",
   "source", "commit"}`, `source` being `user` or `agent <connection>`,
   sent to every client after each message the engine thread handles, so
@@ -639,7 +647,7 @@ above was silent:
   made them (the answer carries the build's `version`, so a client skips
   its own). They are the entries of `changes_since`. The UI re-renders on
   a change it didn't make. Host requests (`{"id", "host", "args"}`):
-  `builds`, `open`, `steps`, `history`, `restore`, `agents`, `keep`,
+  `builds`, `open`, `steps`, `history`, `restore`, `import`, `agents`, `keep`,
   `clean`, `connections`, `disconnect`, `revoke`.
 - **The History tab** (on the host only): every change since the host
   opened the build, newest first, with who made it (`you`, the agent's

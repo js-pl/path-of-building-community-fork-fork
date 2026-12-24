@@ -485,6 +485,17 @@ input[type="search"] {
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
   animation: modal-in 0.18s var(--ease);
 }
+dialog.modal {
+  color: inherit;
+  padding: 0;
+}
+dialog.modal::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(2px);
+}
+.modal-body {
+  padding: 16px 20px;
+}
 .modal h3 {
   margin: 0 0 4px;
   color: var(--accent);
@@ -806,7 +817,20 @@ label.inline {
   max-width: 900px;
 }
 .import-tab .file input {
-  display: none;
+  position: absolute;
+  opacity: 0;
+  width: 0;
+}
+.import-tab .file:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.import-state {
+  min-height: 1.4em;
+  margin: 4px 0;
+}
+.good {
+  color: #33ff77;
 }
 .import-tab .file {
   border: 1px solid var(--border);
