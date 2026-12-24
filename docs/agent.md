@@ -697,6 +697,12 @@ step and commit, taken by `apply` and `eval`.
   `localhost`, `[::1]`); no CORS headers. A hand-rolled RFC 6455 server
   (`host::ws`: text, ping, close, fragments, messages capped like control
   socket lines), on the thread-per-connection HTTP code of `host::http`.
+- **Build links.** A page may not read most sites that hold build codes, so
+  the host downloads them for its own: `/download?<raw link>`
+  (`host::download`), behind the key like every file, on the asking
+  connection's thread. It asks only for raw links of builds on the sites of
+  upstream's `BuildSiteTools.lua`, and follows redirects only among them,
+  with a limit on time and size. Agents have no way to it.
 - **One build, one owner.** The host's session is the only copy: the
   UI's engine API requests (`{"id", "req": {"cmd", ...}}`) run on the same
   open session as the agents' verbs (`Agent::engine`), on the one engine
