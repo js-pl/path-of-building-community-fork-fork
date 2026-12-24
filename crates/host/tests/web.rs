@@ -18,7 +18,7 @@ use std::io::{BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn data() -> &'static TypedData {
     let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../upstream/PathOfBuilding/src");
@@ -226,8 +226,13 @@ fn ui_client(port: u16, key: String, msgs: mpsc::Sender<Msg>, xml: String, build
 
     // The history: the build as found, the user's edit committed before
     // the agent's step, the step, and the undo once the user was quiet
-    std::thread::sleep(Duration::from_millis(1200));
-    let log = git_log(&builds.join("RF"));
+    // (waited for: starting git several times can take seconds on Windows)
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut log = git_log(&builds.join("RF"));
+    while log.len() < 4 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+        log = git_log(&builds.join("RF"));
+    }
     assert_eq!(log.len(), 4, "{log:?}");
     assert!(
         log[0].starts_with("undo level 90") && log[0].ends_with("|user"),
