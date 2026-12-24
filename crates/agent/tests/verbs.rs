@@ -1238,6 +1238,7 @@ fn view(build: BuildId, tab: &str, selection: Option<J>) -> agent::ui::UiView {
         build,
         tab: Some(tab.into()),
         selection,
+        hovered: None,
         age: 1,
         clients: 1,
     }
@@ -1301,6 +1302,51 @@ fn ui_context(d: &'static TypedData) {
     assert_eq!(r["selection"]["group"], 1, "{r}");
     assert!(r["selection"]["gems"].is_array(), "{r}");
     assert!(!trusted(&r).contains(MARK), "{r}");
+    // What the pointer is over is named by the same rule, beside the
+    // selection
+    assert_eq!(r["hovered"], J::Null, "{r}");
+    let over = |a: &mut Agent<MemStore>, selection: J, hovered: J| {
+        let mut v = view(BuildId::user("RF"), "Items", Some(selection));
+        v.hovered = Some(agent::ui::hovered(&hovered).unwrap());
+        a.set_ui(Some(v));
+        ok(a, &g, json!({ "verb": "ui_context" }))
+    };
+    for h in [json!({ "item": bow["id"] }), json!({ "slot": "Weapon 1" })] {
+        let picked = over(&mut a, h.clone(), h);
+        assert_eq!(picked["hovered"], picked["selection"], "{picked}");
+        assert_eq!(picked["hovered"]["item"], bow["item"], "{picked}");
+        let text = &picked["untrusted"];
+        assert!(text["item_name"].as_str().unwrap().contains(MARK));
+        assert_eq!(text["hovered"]["item_name"], text["item_name"], "{picked}");
+        assert!(!trusted(&picked).contains(MARK), "{picked}");
+    }
+    let r = over(
+        &mut a,
+        json!({ "item": bow["id"] }),
+        json!({ "group": 1, "gem": 1 }),
+    );
+    assert_eq!(r["selection"]["item"], bow["item"], "{r}");
+    assert_eq!(r["hovered"]["hovered_gem"], "Siege Ballista 20/0", "{r}");
+    assert_eq!(r["hovered"]["group"], 1, "{r}");
+    assert!(r["untrusted"]["hovered"]["group_label"].is_string(), "{r}");
+    assert!(!trusted(&r).contains(MARK), "{r}");
+    let r = over(
+        &mut a,
+        json!({ "group": 1 }),
+        json!({ "group": 99, "gem": 9 }),
+    );
+    assert!(r["hovered"]["note"].is_string(), "{r}");
+    let r = over(&mut a, json!({ "group": 1 }), json!({ "item": 9999 }));
+    assert!(r["hovered"]["note"].is_string(), "{r}");
+    for v in [
+        json!({ "node": 36634 }),
+        json!({ "option": "enemyIsBoss" }),
+        json!({ "item": "x" }),
+        json!({ "text": MARK }),
+        json!(null),
+    ] {
+        assert_eq!(agent::ui::hovered(&v), None, "{v}");
+    }
     // An option of the Config tab, as `config` names it
     let on = |a: &mut Agent<MemStore>, tab: &str, sel: J| {
         let sel = agent::ui::selection(&sel).unwrap();
@@ -1350,15 +1396,17 @@ fn ui_context(d: &'static TypedData) {
     assert_eq!(r["selection"]["calc"], J::Null, "{r}");
     // A build outside the grant: not even its name, and requests naming
     // no build stay on the grant's first
-    a.set_ui(Some(view(
+    let mut other = view(
         BuildId::user("Other"),
         "Tree",
         Some(json!({ "node": 36634 })),
-    )));
+    );
+    other.hovered = Some(json!({ "group": 1 }));
+    a.set_ui(Some(other));
     let r = ok(&mut a, &g, json!({ "verb": "ui_context" }));
     assert_eq!(r["build"], J::Null, "{r}");
     assert!(
-        r.get("selection").is_none() && r.get("tab").is_none(),
+        r.get("selection").is_none() && r.get("hovered").is_none() && r.get("tab").is_none(),
         "{r}"
     );
     assert_eq!(ok(&mut a, &g, json!({ "verb": "summary" }))["build"], "RF");

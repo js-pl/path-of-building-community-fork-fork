@@ -6,8 +6,9 @@
 //! The local transport is the control socket: a Unix socket (mode 0600 in
 //! a directory made 0700, [`unix`]) or, on Windows, a named pipe whose DACL
 //! lets only the current user in ([`pipe`]). Both give the same API:
-//! [`listen`] and [`Listener::accept`], [`serve`], [`answers`], [`admin`]
-//! and [`Client`], over the lines of [`crate::control`].
+//! [`listen`] and [`Listener::accept`], [`serve`] and [`connect`]; over
+//! them, and the lines of [`crate::control`], are [`answers`], [`admin`] and
+//! [`Client`].
 
 #[cfg(windows)]
 pub mod pipe;
@@ -19,10 +20,101 @@ use pipe as imp;
 #[cfg(unix)]
 use unix as imp;
 
-pub use imp::{Client, Listener, Stream, admin, answers, listen, serve};
+pub use imp::{Listener, Stream, connect, listen, serve};
 
+use crate::control::{ask, read_line};
+use agent::Cancel;
+use serde_json::{Value as J, json};
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Whether a host answers on `path`
+pub fn answers(path: &Path) -> bool {
+    connect(path).is_ok()
+}
+
+/// An `admin` request to the host on `path`
+pub fn admin(path: &Path, req: J) -> Result<J, String> {
+    let mut s = connect(path)?;
+    writeln!(s, "{}", json!({ "admin": req })).map_err(|e| e.to_string())?;
+    let line = read_line(&mut BufReader::new(s))
+        .map_err(|e| e.to_string())?
+        .ok_or("the host closed the connection")?;
+    let v: J = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+    match v.get("error") {
+        Some(e) => Err(e.as_str().unwrap_or_default().to_string()),
+        None => Ok(v["ok"].clone()),
+    }
+}
+
+/// A client of the control socket
+pub struct Client {
+    reader: BufReader<Stream>,
+    writer: Stream,
+    path: PathBuf,
+    /// The hello's answer
+    pub hello: J,
+    /// The number of the last request that could be cancelled
+    seq: u64,
+}
+
+impl Client {
+    /// Connects and says hello
+    pub fn connect(path: &Path, hello: &J) -> Result<Client, String> {
+        let s = connect(path).map_err(|e| format!("{e} (start one with `pob host --headless`)"))?;
+        let writer = s.try_clone().map_err(|e| e.to_string())?;
+        let mut c = Client {
+            reader: BufReader::new(s),
+            writer,
+            path: path.to_path_buf(),
+            hello: J::Null,
+            seq: 0,
+        };
+        let h = c.call(hello)?;
+        if let Some(e) = h.get("error") {
+            return Err(e.as_str().unwrap_or_default().to_string());
+        }
+        c.hello = h["ok"].clone();
+        Ok(c)
+    }
+
+    /// One request's answer, `{"ok": ...}` or `{"error": ...}`
+    pub fn call(&mut self, req: &J) -> Result<J, String> {
+        ask(&mut self.reader, &mut self.writer, req, None, None)
+    }
+
+    /// [`Client::call`], with the state of a search job the request waits
+    /// for given to `progress`, by a host that sends it, and `cancel` to
+    /// cancel it from another thread, on a host that can; a cancelled one
+    /// answers `{"cancelled": true}`
+    pub fn call_with(
+        &mut self,
+        req: &J,
+        progress: Option<&mut dyn FnMut(&J)>,
+        cancel: &Cancel,
+    ) -> Result<J, String> {
+        if cancel.cancelled() {
+            return Ok(agent::jobs::cancelled_answer());
+        }
+        let progress = progress.filter(|_| self.hello["progress"] == true);
+        let mut seq = None;
+        if let Some(key) = self.hello["cancel"].as_str() {
+            self.seq += 1;
+            seq = Some(self.seq);
+            let tell = json!({ "cancel": { "key": key, "seq": self.seq } });
+            let path = self.path.clone();
+            // A host that is gone cancels nothing, and the call says so
+            let open = cancel.on_cancel(move || {
+                let _ = admin(&path, tell);
+            });
+            if !open {
+                return Ok(agent::jobs::cancelled_answer());
+            }
+        }
+        ask(&mut self.reader, &mut self.writer, req, progress, seq)
+    }
+}
 
 /// The base of the app's data directory: `%LOCALAPPDATA%` on Windows,
 /// `~/Library/Application Support` on macOS, `$XDG_DATA_HOME` or

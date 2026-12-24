@@ -140,6 +140,95 @@ impl Job {
     }
 }
 
+/// What a cancelled call answers: no verb's answer, so a transport can
+/// tell them apart
+pub fn cancelled_answer() -> J {
+    json!({ "cancelled": true })
+}
+
+/// Whether an answer is [`cancelled_answer`]
+pub fn is_cancelled_answer(answer: &J) -> bool {
+    answer["cancelled"] == true
+}
+
+enum CancelState {
+    /// Not answered, with what passes a cancel on
+    Open(Option<Box<dyn FnOnce() + Send>>),
+    Cancelled,
+    Answered,
+}
+
+impl Default for CancelState {
+    fn default() -> Self {
+        CancelState::Open(None)
+    }
+}
+
+impl CancelState {
+    fn is_open(&self) -> bool {
+        matches!(self, CancelState::Open(_))
+    }
+}
+
+/// Lets another thread cancel a call until it is answered. Whichever comes
+/// first, the cancel or the answer, decides; the other changes nothing, so
+/// a search is never both stopped and answered for as if it ran, nor left
+/// running without an answer that names it.
+#[derive(Default)]
+pub struct Cancel(Mutex<CancelState>);
+
+impl std::fmt::Debug for Cancel {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let s = match &*self.0.lock().unwrap() {
+            CancelState::Open(_) => "open",
+            CancelState::Cancelled => "cancelled",
+            CancelState::Answered => "answered",
+        };
+        write!(f, "Cancel({s})")
+    }
+}
+
+impl Cancel {
+    /// Cancels the call; whether it was still to be answered
+    pub fn cancel(&self) -> bool {
+        let pass_on = {
+            let mut s = self.0.lock().unwrap();
+            if !s.is_open() {
+                return false;
+            }
+            std::mem::replace(&mut *s, CancelState::Cancelled)
+        };
+        if let CancelState::Open(Some(f)) = pass_on {
+            f();
+        }
+        true
+    }
+
+    pub fn cancelled(&self) -> bool {
+        matches!(*self.0.lock().unwrap(), CancelState::Cancelled)
+    }
+
+    /// Passes a cancel on through `f`, for a call answered elsewhere;
+    /// false when the call isn't open any more
+    pub fn on_cancel(&self, f: impl FnOnce() + Send + 'static) -> bool {
+        let mut s = self.0.lock().unwrap();
+        let open = s.is_open();
+        if open {
+            *s = CancelState::Open(Some(Box::new(f)));
+        }
+        open
+    }
+
+    /// Marks the call answered; false when it was cancelled first
+    fn answer(&self) -> bool {
+        let mut s = self.0.lock().unwrap();
+        if s.is_open() {
+            *s = CancelState::Answered;
+        }
+        !matches!(*s, CancelState::Cancelled)
+    }
+}
+
 fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
@@ -147,6 +236,9 @@ fn round2(x: f64) -> f64 {
 /// A call waiting for a job's answer
 struct Waiter {
     job: Arc<Job>,
+    /// Whether this call started the job, so cancelling it stops the job
+    started: bool,
+    cancel: Arc<Cancel>,
     until: Instant,
     reply: Box<dyn FnOnce(String)>,
     /// Takes the job's state while the call waits, when it was asked for
@@ -168,7 +260,12 @@ pub(crate) struct Jobs {
 /// What a call answers: at once, or once a job finishes or the wait is up
 pub(crate) enum Reply {
     Now(J),
-    Wait(Arc<Job>, Instant),
+    Wait {
+        job: Arc<Job>,
+        until: Instant,
+        /// Whether the call started the job
+        started: bool,
+    },
 }
 
 /// What a job runs: the search on a copy of the build
@@ -227,22 +324,37 @@ impl<'d, S: Store> Agent<'d, S> {
     /// that waits for a job, once the job finishes or the wait is up;
     /// [`Agent::poll`] sends those. A host calls this on its engine thread.
     pub fn submit(&mut self, grant: &Grant, request: &str, reply: impl FnOnce(String) + 'static) {
-        self.submit_with(grant, request, None, reply)
+        self.submit_with(grant, request, None, Arc::default(), reply)
     }
 
     /// [`Agent::submit`], with the job's state (as `job` lists it) given to
-    /// `progress` about every second while the call waits for one
+    /// `progress` about every second while the call waits for one, and
+    /// `cancel` to cancel the call from another thread. A cancelled call
+    /// answers [`cancelled_answer`]: one not begun does nothing, one that
+    /// started a job stops it, one that waits for a job another call
+    /// started (`job`) only stops waiting.
     pub fn submit_with(
         &mut self,
         grant: &Grant,
         request: &str,
         progress: Option<Box<dyn FnMut(J)>>,
+        cancel: Arc<Cancel>,
         reply: impl FnOnce(String) + 'static,
     ) {
+        if cancel.cancelled() {
+            return reply(cancelled_answer().to_string());
+        }
         match self.respond_str(grant, request) {
-            Reply::Now(v) => reply(v.to_string()),
-            Reply::Wait(job, until) => self.jobs.waiters.push(Waiter {
+            Reply::Now(v) if cancel.answer() => reply(v.to_string()),
+            Reply::Now(_) => reply(cancelled_answer().to_string()),
+            Reply::Wait {
                 job,
+                until,
+                started,
+            } => self.jobs.waiters.push(Waiter {
+                job,
+                started,
+                cancel,
                 until,
                 reply: Box::new(reply),
                 progress,
@@ -251,13 +363,13 @@ impl<'d, S: Store> Agent<'d, S> {
         }
     }
 
-    /// Sends the answers of the calls whose job finished or whose wait is
-    /// up, and the others' progress
+    /// Sends the answers of the calls whose job finished, whose wait is up
+    /// or which were cancelled, and the others' progress
     pub fn poll(&mut self) {
         let now = Instant::now();
         let (ready, waiting): (Vec<Waiter>, Vec<Waiter>) = std::mem::take(&mut self.jobs.waiters)
             .into_iter()
-            .partition(|w| w.job.done() || now >= w.until);
+            .partition(|w| w.job.done() || now >= w.until || w.cancel.cancelled());
         self.jobs.waiters = waiting;
         for w in &mut self.jobs.waiters {
             if let Some(p) = &mut w.progress
@@ -268,7 +380,14 @@ impl<'d, S: Store> Agent<'d, S> {
             }
         }
         for w in ready {
-            (w.reply)(finish_answer(&w.job).to_string());
+            if w.cancel.answer() {
+                (w.reply)(finish_answer(&w.job).to_string());
+            } else {
+                if w.started {
+                    w.job.budget.cancel();
+                }
+                (w.reply)(cancelled_answer().to_string());
+            }
         }
     }
 
@@ -281,7 +400,7 @@ impl<'d, S: Store> Agent<'d, S> {
     pub(crate) fn block(&mut self, r: Reply) -> J {
         match r {
             Reply::Now(v) => v,
-            Reply::Wait(job, until) => {
+            Reply::Wait { job, until, .. } => {
                 while !job.done() && Instant::now() < until {
                     std::thread::sleep(Duration::from_millis(10));
                 }
@@ -340,7 +459,11 @@ impl<'d, S: Store> Agent<'d, S> {
             }
             None => run(self.data, &job),
         }
-        Ok(Reply::Wait(job, until))
+        Ok(Reply::Wait {
+            job,
+            until,
+            started: true,
+        })
     }
 
     /// `job`: a job's answer, waited for up to `wait` seconds; without
@@ -362,10 +485,11 @@ impl<'d, S: Store> Agent<'d, S> {
             None | Some(J::Null) => 0.0,
             _ => wait_of(req)?,
         };
-        Ok(Reply::Wait(
+        Ok(Reply::Wait {
             job,
-            Instant::now() + Duration::from_secs_f64(wait),
-        ))
+            until: Instant::now() + Duration::from_secs_f64(wait),
+            started: false,
+        })
     }
 
     /// `cancel`: stops a job; its answer is the best found so far
@@ -381,10 +505,11 @@ impl<'d, S: Store> Agent<'d, S> {
             None | Some(J::Null) => 10.0,
             _ => wait_of(req)?,
         };
-        Ok(Reply::Wait(
+        Ok(Reply::Wait {
             job,
-            Instant::now() + Duration::from_secs_f64(wait),
-        ))
+            until: Instant::now() + Duration::from_secs_f64(wait),
+            started: false,
+        })
     }
 
     fn find(&self, grant: &Grant, id: &str) -> R<Arc<Job>> {
@@ -433,4 +558,28 @@ fn finish_answer(job: &Job) -> J {
         ok.insert("job".into(), job.json());
     }
     a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The cancel or the answer, whichever comes first
+    #[test]
+    fn cancel_or_answer() {
+        let told = Arc::new(Mutex::new(0));
+        let tell = |c: &Cancel| {
+            let t = told.clone();
+            c.on_cancel(move || *t.lock().unwrap() += 1)
+        };
+        let c = Cancel::default();
+        assert!(tell(&c));
+        assert!(c.cancel() && c.cancelled());
+        assert!(!c.cancel() && !c.answer() && !tell(&c));
+        assert_eq!(*told.lock().unwrap(), 1);
+        let c = Cancel::default();
+        assert!(tell(&c) && c.answer());
+        assert!(!c.cancel() && !c.cancelled());
+        assert_eq!(*told.lock().unwrap(), 1);
+    }
 }

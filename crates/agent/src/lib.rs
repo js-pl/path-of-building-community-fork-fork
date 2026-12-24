@@ -44,6 +44,7 @@ mod version;
 mod write;
 
 pub use grant::{AGENT_PREFIX, Grant, agent_dir_name};
+pub use jobs::Cancel;
 pub use store::{BuildId, Edit, Entry, MemStore, Outside, Owner, Step, Store};
 pub use version::content_hash;
 pub use write::{LOADOUT, totals};
@@ -127,7 +128,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ),
     (
         "ui_context",
-        "what the user is looking at in the UI: the build, the tab and the node, item, socket group, calcs cell or config option selected or hovered",
+        "what the user is looking at in the UI: the build, the tab and the node, item, socket group, calcs cell or config option selected, and the item, gem or socket group the pointer is over (`hovered`)",
     ),
     (
         "history",

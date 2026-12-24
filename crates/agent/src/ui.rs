@@ -1,5 +1,6 @@
 //! What the user is looking at in the UI, as a host reports it: the build
-//! a client shows, its tab and what is selected or hovered there. The
+//! a client shows, its tab, what is selected there and what the pointer is
+//! over. The
 //! `ui_context` verb answers it within the caller's grant (docs/agent.md,
 //! "Live sync"). It never widens or moves a grant: a request that names no
 //! build goes to the grant's first build, whatever the UI shows.
@@ -40,6 +41,9 @@ pub struct UiView {
     /// subsection, row, column]}` (a Calcs tab's cell, as `breakdown` takes
     /// it), `{"option": var}` (a Config tab's), checked by [`selection`]
     pub selection: Option<J>,
+    /// What the pointer is over: an item, a slot, a gem or a socket group,
+    /// in the same form, checked by [`hovered`]
+    pub hovered: Option<J>,
     /// Seconds since the client last reported
     pub age: u64,
     /// How many UI clients are connected
@@ -77,6 +81,13 @@ pub fn selection(v: &J) -> Option<J> {
         }
     };
     Some(sel)
+}
+
+/// What the pointer is over, from a client's report: a [`selection`], of
+/// an item, a slot, a gem or a socket group only (the Tree tab's node is
+/// the selection)
+pub fn hovered(v: &J) -> Option<J> {
+    selection(v).filter(|s| ["item", "slot", "group"].iter().any(|k| s.get(k).is_some()))
 }
 
 impl Grant {
@@ -129,6 +140,22 @@ impl<'d, S: Store> Agent<'d, S> {
         } else {
             out.insert("selection".into(), J::Null);
         }
+        let mut over = J::Null;
+        if let Some(h) = &view.hovered {
+            // Named by the same rule, its author's text beside the
+            // selection's
+            let mut hovered_text = Map::new();
+            over = self.describe_selection(&view.build, h, &mut hovered_text)?;
+            if let Some(o) = over.as_object_mut()
+                && let Some(gem) = o.remove("selected_gem")
+            {
+                o.insert("hovered_gem".into(), gem);
+            }
+            if !hovered_text.is_empty() {
+                text.insert("hovered".into(), J::Object(hovered_text));
+            }
+        }
+        out.insert("hovered".into(), over);
         if !text.is_empty() {
             let (k, v) = untrusted(text);
             out.insert(k, v);
