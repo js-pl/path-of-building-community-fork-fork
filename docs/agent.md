@@ -551,7 +551,7 @@ above was silent:
 step and commit, taken by `apply` and `eval`.
 
 ```
-{"verb": "craft", "slot" | "item", "anoint": notable | null, "index"?: 1}
+{"verb": "craft", "slot" | "item", "anoint": notable | null, "index"?}
 ```
 
 - **The item** is the one in `slot`, or `item`, an id `items` gives. It
@@ -565,8 +565,8 @@ step and commit, taken by `apply` and `eval`.
 - **Anoints**: any notable with oils, by name, `#id` or `Name #id`;
   `search` with kind `anoints` finds them with their stats and oils.
   `null` removes the anoint. An amulet, or an item that says it can be
-  anointed; `index` picks among the anoints of one that takes several
-  (Stranglegasp). A notable already anointed on the item changes nothing.
+  anointed. On one that takes several (Stranglegasp) the anoint is added
+  beside those it has; `index` changes one of them. A notable already anointed on the item changes nothing.
   The label names the anoint replaced (`(was Herbalism)`), or
   "an enchantment" for a line that is no anoint, which could be the
   author's text.
@@ -1224,7 +1224,7 @@ changes as `apply` takes them.
 
 ```
 {"verb": "best", "build"?, "generator": "tree" | "tree_remove" | "masteries" | "supports"
-   | "gem_levels" | "items_remove", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
+   | "gem_levels" | "items_remove" | "anoints", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
  "depth"?: 3, "candidates"?: 40, "group"?, "gem"?}
 → {"objective", "constraints", "stats", "base", "base_breaks", "rows": [{"apply": [...],
    "changes": "label", "values", "change", "gain", "points"?, "estimate"?, "breaks"?}],
@@ -1261,11 +1261,19 @@ changes as `apply` takes them.
   knows in place of each support of a group), `gem_levels` (each gem a
   level higher, or at 20 quality), `items_remove` (each equipped slot of
   the active item set emptied: what each item adds, so the first rows are
-  the weakest items, or one that costs more than it gives). The
-  tree's two rank by node power (`engine::power`, the misc calculator) and
-  keep the best `candidates`; the others keep all, up to `candidates` for
-  `supports`. Every move kept is evaluated exactly. Not yet: anoints,
-  uniques, crafts and rares.
+  the weakest items, or one that costs more than it gives), `anoints`
+  (each notable not allocated or anointed yet on each equipped item that
+  takes an anoint: in place of each anoint it has, and beside them while
+  there is room). The tree's two rank by node power (`engine::power`, the
+  misc calculator) and keep the best `candidates`. The generators of item
+  changes, when they make more than `candidates`, rank by the misc
+  calculator with the changed item in its slot, scored by the objective
+  (`front` and `dominating`: by each stat objective, the best of each kept
+  in turn); that estimate is close to the exact gain. The others keep all,
+  up to `candidates` for `supports`. Every move kept is evaluated exactly.
+  Measured on 4 threads, `gen-0003`: all 459 anoints evaluated exactly in
+  3.5 s, or ranked with the best 40 evaluated in 1 s. Not yet: uniques,
+  crafts and rares.
 - **The configuration is never a move** (decided by the owner). It sets
   up the conditions the numbers assume (the enemy, buffs, charges,
   bandit, pantheon), and any build can be made to look overpowered by
@@ -1324,8 +1332,9 @@ changes as `apply` takes them.
   of the beam's candidates (`beam`, the best of the last round by
   non-dominated sorting, ties by the sum of the stat objectives' relative
   changes) by one of the best `2 × beam` single moves (the pool, 8 to 40)
-  that touches nothing it touches (a mastery, a gem's field, a config
-  option, a node removed), up to `combine` moves; every new combination is
+  that touches nothing it touches (a mastery, a gem's field, a slot's
+  item, a node removed; an item takes as many anoints as it has room for),
+  up to `combine` moves; every new combination is
   evaluated exactly as a whole build, never added up from its moves. Only
   candidates that hold the constraints are extended.
 - **Repair.** Up to 6 candidates that break a constraint and that no
@@ -1375,7 +1384,8 @@ changes as `apply` takes them.
   friendlier one. Asked for, it is refused; `assumptions` shows what the
   configuration changes.
 - Measured on 4 threads, `gen-0003`: the default `front` (135 single
-  moves of tree, masteries, supports and gem_levels, combinations of up to
+  moves of tree, masteries, supports and gem_levels, before anoints joined
+  the default, combinations of up to
   3 by a beam of 12, 562 candidates) in 14 s, as is `dominating` (38 of
   them dominate the build); `items_remove` alone, exhaustive at 2 moves
   (153 combinations of 17), in 2 s.
@@ -1412,11 +1422,9 @@ changes as `apply` takes them.
   nodes and keystones.
 - Not yet: MCP progress notifications (the HTTP endpoint has no SSE
   stream), the UI's view of jobs, flags as constraints (an ailment
-  immunity), repairs by crafts. The anoint generator needs a verb that
-  anoints an item (`craft`, not built) so its moves are changes `apply`
-  takes; uniques, crafts and rares need item moves of the same kind
+  immunity), repairs by crafts; the unique, craft and rare generators
   (`add_item` with an item's text would quote the author's text in a
-  search's answer), so they wait for `craft` too.
+  search's answer, so they need changes of their own).
 
 ### Answers sized for an LLM
 
@@ -1585,11 +1593,11 @@ Each one a PR, as usual:
 7. `ui_context` and several open builds. Done
    ([below](#built-several-open-builds)).
 8. `eval`, `assumptions`, objectives, constraints, the generators, `best`
-   and `improve`. Done (#204, #208), except the anoint, unique, craft and
-   rare generators.
+   and `improve`. Done (#204, #208), except the unique, craft and rare
+   generators.
 9. `dominating` and `front` with the combination and respec search; jobs
-   with progress and cancelling. Done (#212, #222), except the anoint,
-   unique, craft and rare generators, which need `craft`.
+   with progress and cancelling. Done (#212, #222), except the unique,
+   craft and rare generators.
 10. The port of the mod weights with its oracle test; `evaluate_item`.
     Done (#189, #195).
 11. Later: trade and prices, cloud sessions, an agent in the browser, a
