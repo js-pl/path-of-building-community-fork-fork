@@ -422,6 +422,44 @@ fn constraints_hold(d: &'static TypedData) {
     }
 }
 
+/// Constraints only a craft holds: the bench repairs candidates of
+/// generators that make no crafts, on the items they put on too
+fn crafts_repair(d: &'static TypedData) {
+    let mut a = agent(d, corpus(BUILD));
+    let g = grant();
+    let now = applied(d, &json!([]));
+    let min = now["ColdResist"].as_f64().unwrap() + 25.0;
+    for (generator, extra) in [
+        ("tree", json!({ "depth": 1 })),
+        ("rares", json!({ "slot": "Belt", "affixes": 1 })),
+    ] {
+        let mut req = json!({
+            "verb": "front", "generators": [generator], "candidates": 6,
+            "objectives": ["FullDPS", "Life"], "stats": ["ColdResist"], "combine": 1,
+            "constraints": [{ "stat": "ColdResist", "min": min }], "limit": 50, "wait": 120,
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            req[k] = v.clone();
+        }
+        let r = ok(&mut a, &g, req);
+        assert_eq!(r["search"]["failed"], json!([]), "{r}");
+        assert!(r["search"]["repaired"].as_u64().unwrap() > 0, "{r}");
+        let rows = r["rows"].as_array().unwrap();
+        let mut crafted = 0;
+        for row in rows {
+            let player = applied(d, &row["apply"]);
+            assert!(player["ColdResist"].as_f64().unwrap() >= min, "{row}");
+            let last = &row["apply"].as_array().unwrap()[1..];
+            if last.iter().any(|c| c["source"] == "bench") {
+                crafted += 1;
+                let by = row["repaired"].as_str().unwrap();
+                assert!(by.starts_with("by craft "), "{row}");
+            }
+        }
+        assert!(crafted > 0, "{r}");
+    }
+}
+
 fn jobs_cancel_and_budget(d: &'static TypedData) {
     let mut a = agent(d, corpus(BUILD));
     a.background_jobs();
@@ -661,6 +699,11 @@ fn immunity_constraints(d: &'static TypedData) {
         &json!({ "verb": "eval", "variants": [[]], "constraints": [{ "immune": "Taxes" }] }),
     );
     assert!(r["error"].as_str().unwrap().contains("no immunity"), "{r}");
+}
+
+#[test]
+fn repairs() {
+    crafts_repair(data());
 }
 
 #[test]
