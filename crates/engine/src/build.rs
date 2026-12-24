@@ -156,10 +156,10 @@ impl Build<'_> {
         parser: &ModParser,
     ) -> Result<()> {
         self.info.character_level = level;
+        let mut state = self.config_state.next();
         let config = Arc::make_mut(&mut self.config);
         let set = config.active_mut();
         let custom = set.custom_mods.clone();
-        let mut state = ConfigState::default();
         let (mods, enemy) = config::build_mod_list(
             config_data,
             parser,
@@ -207,11 +207,7 @@ impl<'t> Build<'t> {
         data: &crate::config::ConfigData,
         parser: &ModParser,
     ) -> Result<()> {
-        // A boss skill preset taken back unlocks the damage type it locked
-        let mut state = ConfigState {
-            damage_type_locked: self.config_state.damage_type_locked,
-            ..ConfigState::default()
-        };
+        let mut state = self.config_state.next();
         let config = Arc::make_mut(&mut self.config);
         let set = config.active_mut();
         let (mods, enemy_mods) = config::build_mod_list(

@@ -6,6 +6,7 @@ use session::typed::{TypedData, TypedSession};
 // The typed engine with its reference kept in step, under the name the
 // tests were written with
 use session::{Paired as Dispatcher, Session};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -217,13 +218,16 @@ fn unordered(v: &mut J) {
                     }
                 }
                 // A weapon that uses both hand slots compared in a weapon
-                // slot while the other holds one too: each disables the
-                // other, and `calcs.initEnv` breaks the cycle starting from
+                // slot while the other holds one too, or a ring that forbids
+                // other rings in a ring slot: each disables the other, and `calcs.initEnv` breaks the cycle starting from
                 // the slot `pairs(itemDisablers)` gives first
                 if k == "lines"
                     && let J::Array(a) = x
-                    && a.iter()
-                        .any(|l| l["text"] == "^x8888FFUses both hand slots")
+                    && let Some(slots) = a.iter().find_map(|l| match l["text"].as_str()? {
+                        "^x8888FFUses both hand slots" => Some(" Weapon "),
+                        "^x8888FFCan't use other Rings" => Some(" Ring "),
+                        _ => None,
+                    })
                 {
                     let text = |l: &J| l["text"].as_str().unwrap_or("").to_string();
                     let header = |t: &str| {
@@ -235,7 +239,7 @@ fn unordered(v: &mut J) {
                     for l in a.drain(..) {
                         let t = text(&l);
                         if header(&t) || l.get("separator").is_some() {
-                            dropping = header(&t) && t.contains(" Weapon ");
+                            dropping = header(&t) && t.contains(slots);
                         }
                         if !dropping {
                             keep.push(l);
@@ -552,7 +556,7 @@ fn typed_session_matches_oracle() {
         "specs" => tree_edits_match(&mut d, spec_variants()),
         "skills" => skills_edits_match(&mut d),
         "save" => saves_match(&mut d),
-        "items" => items_edits_match(&mut d),
+        "items" => items_edits_match(data, &mut d),
         "config" => config_edits_match(&mut d),
         "tooltips" => tooltips_match(data, &mut d),
         "overlays" => overlays_match(data, &mut d),
@@ -2120,6 +2124,9 @@ fn config_edits_match(d: &mut Dispatcher) {
                     skipped.push(format!("{id}: {e}"));
                     break;
                 }
+                if std::env::var("SESSION_DUMP").is_ok() {
+                    eprintln!("{id} {label} {log:?}");
+                }
                 answer(d.reference_request(r#"{"cmd":"treeState"}"#), "replay");
                 compare_views(d, &CONFIG_VIEWS, &label, &mut out);
                 steps += 1;
@@ -2253,16 +2260,55 @@ fn mine<T>(builds: Vec<T>) -> Vec<T> {
         .collect()
 }
 
+/// The corruption popup's mods by their label, with the levels of the mods
+/// of that label
+fn corruption_levels(data: &TypedData) -> HashMap<String, Vec<f64>> {
+    let mut out: HashMap<String, Vec<f64>> = HashMap::new();
+    for m in data.game.items.item_mods.values().flat_map(|s| &s.list) {
+        let corrupts = m.id.starts_with("UniqueSpecialCorruption")
+            || matches!(
+                m.typ.as_deref(),
+                Some("Corrupted" | "ScourgeUpside" | "ScourgeDownside")
+            );
+        if corrupts && let Some(level) = m.level {
+            out.entry(m.lines.join("/")).or_default().push(level);
+        }
+    }
+    out
+}
+
+/// Whether the entry at `i` of the corruption popup's implicit list ties
+/// with another on both of its sort's keys, the name and the level: `pairs`
+/// decides which comes first, so one index picks either mod
+fn corruption_tied(levels: &HashMap<String, Vec<f64>>, c: &J, list: &[J], i: usize) -> bool {
+    if !c["path"]
+        .as_str()
+        .is_some_and(|p| p.starts_with("popup.implicit"))
+    {
+        return false;
+    }
+    let of = |l: &J| l.as_str().and_then(|l| levels.get(l));
+    let Some(mine) = list.get(i).and_then(of) else {
+        return false;
+    };
+    list.iter().enumerate().any(|(j, l)| {
+        j != i
+            && mod_list_key(l) == mod_list_key(&list[i])
+            && of(l).is_some_and(|o| o.iter().any(|x| mine.contains(x)))
+    })
+}
+
 /// Random sequences of item, set, spec, config set, level and socket
 /// group copy edits, items added, edited and saved from the editor give
 /// the oracle's items, skills, sidebar, outputs and specs after each
 /// step, and its file at the end
-fn items_edits_match(d: &mut Dispatcher) {
+fn items_edits_match(typed_data: &TypedData, d: &mut Dispatcher) {
     let (mut failures, mut steps, mut times) = (Vec::new(), 0, [Duration::ZERO; 2]);
     let mut skipped = Vec::new();
     let mut weapon_skips = 0;
     let mut popups = 0;
     let mut popup_inputs: std::collections::BTreeMap<String, usize> = Default::default();
+    let levels = corruption_levels(typed_data);
     let steps_per_build: usize = std::env::var("SESSION_STEPS")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -2567,8 +2613,15 @@ fn items_edits_match(d: &mut Dispatcher) {
                                         json!({"cmd": "control", "path": c["path"], "text": text})
                                     }
                                     _ => {
-                                        let n = c["list"].as_array().map_or(1, Vec::len);
-                                        json!({"cmd": "control", "path": c["path"], "sel": rng.below(n) + 1})
+                                        let list = c["list"].as_array().cloned().unwrap_or_default();
+                                        let i = rng.below(list.len().max(1));
+                                        if corruption_tied(&levels, &c, &list, i) {
+                                            *popup_inputs
+                                                .entry("tied implicit left out".into())
+                                                .or_default() += 1;
+                                            continue;
+                                        }
+                                        json!({"cmd": "control", "path": c["path"], "sel": i + 1})
                                     }
                                 }
                                 .to_string();
