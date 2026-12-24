@@ -8,6 +8,7 @@ import { engine } from "../app";
 import type { Engine } from "../engine/client";
 import { type BuildLink, CannotDownload, downloadBuild } from "../engine/buildSites";
 import { type Import, readImport } from "../engine/importCode";
+import { AccountImport } from "./AccountImport";
 import { BuildLinkNote } from "./BuildLinkNote";
 import { CharacterImport } from "./CharacterImport";
 import { CopyButton, Empty } from "./load";
@@ -247,6 +248,7 @@ export function ImportTab({ act, state, rev, openTab }: TabProps) {
         </div>
       </section>
       <CharacterImport leaving={leaving} changed={() => void act("state")} />
+      {engine.hosted ? <AccountImport host={engine.hosted} changed={() => void act("state")} /> : null}
       <section>
         <h3>Export</h3>
         <div class="buttons">

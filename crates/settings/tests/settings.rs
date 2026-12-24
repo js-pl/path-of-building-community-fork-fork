@@ -20,7 +20,7 @@ fn a_missing_file_reads_as_the_defaults() {
     let s = Settings::load(&scratch("missing").join("settings.json")).unwrap();
     assert_eq!(s, Settings::default());
     assert!(s.history.enabled);
-    assert!(!s.online.prices, "nothing is asked for unless turned on");
+    assert!(!s.online.wanted(), "nothing is asked for unless turned on");
     assert_eq!(s.history.git_options(), history::GitOptions::default());
 }
 
@@ -105,6 +105,13 @@ fn every_key_reads_and_writes_and_others_are_refused() {
         s.set("online.contact", "me\r\nCookie: x"),
         Err(Error::Invalid(_))
     ));
+    // Upstream's client id is upstream's
+    s.set("online.clientId", "my-app").unwrap();
+    assert!(matches!(
+        s.set("online.clientId", "pob"),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(s.get("online.clientId").unwrap(), "my-app");
     assert!(matches!(s.get("nope"), Err(Error::UnknownKey(_))));
     assert!(matches!(
         s.set("history.enabled", "maybe"),

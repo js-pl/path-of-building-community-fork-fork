@@ -12,7 +12,8 @@
 //!   },
 //!   "online": {
 //!     "prices": false,
-//!     "contact": ""
+//!     "contact": "",
+//!     "clientId": ""
 //!   },
 //!   "agent": {
 //!     "engine": "auto",
@@ -67,6 +68,10 @@ pub const KEYS: &[(&str, &str)] = &[
     (
         "online.contact",
         "your email address or a link, sent to GGG with every request, as it asks for",
+    ),
+    (
+        "online.clientId",
+        "the client id of an application you registered with GGG, to log in and import characters; empty for none",
     ),
     (
         "agent.engine",
@@ -176,9 +181,19 @@ pub struct OnlineSettings {
     /// Who GGG can reach about the requests; empty for nobody, which turns
     /// everything here off
     pub contact: String,
+    /// The user's own application registered with GGG, for logging in to
+    /// import characters; empty for none, as there is no default
+    pub client_id: String,
     /// Keys this version doesn't know, kept
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+impl OnlineSettings {
+    /// Whether anything here is turned on
+    pub fn wanted(&self) -> bool {
+        self.prices || !self.client_id.is_empty()
+    }
 }
 
 impl HistorySettings {
@@ -401,6 +416,7 @@ impl Settings {
             "history.backup" => h.backup.clone(),
             "online.prices" => self.online.prices.to_string(),
             "online.contact" => self.online.contact.clone(),
+            "online.clientId" => self.online.client_id.clone(),
             "agent.engine" => a.engine.clone(),
             "agent.allow" => a.allow.join(" "),
             "agent.memory" => a.memory.clone(),
@@ -436,6 +452,13 @@ impl Settings {
                     online::ggg::check_contact(value).map_err(Error::Invalid)?;
                 }
                 self.online.contact = value.to_string();
+            }
+            "online.clientId" => {
+                let value = value.trim();
+                if !value.is_empty() {
+                    online::ggg::check_client_id(value).map_err(Error::Invalid)?;
+                }
+                self.online.client_id = value.to_string();
             }
             "agent.engine" => {
                 let name = if lower.is_empty() { "auto" } else { &lower };

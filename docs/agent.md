@@ -1942,6 +1942,59 @@ Tests run against a fake server on this machine
 (`crates/online/tests/fake`). Its address goes in through
 `Endpoints::fake`, which no setting, flag or variable reaches.
 
+### Built: the login and a character
+
+The user logs in with their Path of Exile account and picks a character,
+which goes into the build shown. OAuth 2.1 as GGG documents it for a
+public client (`online::login`), on the host only.
+
+- **No client id comes with the app.** It takes an application registered
+  with GGG, and GGG processes no new ones now. `online.clientId` has no
+  default, and upstream's id is refused: it is upstream's. Without one, the
+  Import tab says why there is no login. With one, the `User-Agent` is
+  GGG's form: `OAuth <client id>/<version> (contact: <contact>) ...`.
+- **The flow:** the authorization code grant with PKCE (S256), scopes
+  `account:profile account:characters`. The page asks the host to begin and
+  shows a link to pathofexile.com, where the user logs in; GGG sends the
+  browser back to `http://127.0.0.1:8732/callback`, which must be the
+  redirect address the application is registered with. The host listens
+  there only while a login is under way, for 10 minutes at most, and trades
+  the code for the access at once.
+- **Then** `GET /character` and `GET /character/<name>`, each when the user
+  asks, for a name of that list only.
+- **Not there:** PoE 2 and the consoles' realms.
+
+The host's requests are `loginState`, `login`, `logOut`, `characters` and
+`importCharacter` (`name`, `options`: the engine API's, but for `new`), the
+event `login`. The host hands the
+character, GGG's documented `character` object as JSON text, to the session
+command `importCharacter` in one place, `Host::import_character`.
+
+**Security of the login**
+
+- *Another page can't begin one:* the request comes over the WebSocket,
+  which takes the host's own origin and the launch's key.
+- *Nor finish one:* the way back counts only with the login's `state` (32
+  random bytes, compared in constant time, each parameter once) and with
+  `127.0.0.1:8732` as its `Host`. Anything else is a 400 and changes
+  nothing, so a page can't end a login either. A code someone else caught
+  is worth nothing without the verifier, which never leaves the host but
+  for GGG.
+- *The access is in the host's memory only*: in no file, log, message, page
+  or history. It is forgotten after its ten hours, when GGG answers 401, on
+  logging out, with another contact or client id, and when the host stops.
+  The refresh token is dropped unread, so there is nothing to keep safe
+  beyond that; the user logs in again.
+- *Logging out forgets, it doesn't revoke:* GGG's revoke endpoint takes the
+  scope `oauth:revoke`, which we don't ask for. The page points to the
+  applications page of the user's profile.
+- *Agents have none of it:* no verb and no request on the control socket or
+  MCP reaches the login, the account's name or its characters. What was
+  imported they see as any build.
+- *What is left:* a program that runs as the user can read the host's
+  memory or drive its page, as it can the browser's. GGG says as much when
+  it warns that a public client can't be verified.
+
 ### Deferred: the rest of trade
 
 - **Searching from PoB** (results, listings evaluated one after another,
@@ -2041,9 +2094,10 @@ Each one a PR, as usual:
    with progress and cancelling. Done (#212, #222).
 10. The port of the mod weights with its oracle test; `evaluate_item`.
     Done (#189, #195).
-11. The trade link and currency prices. Done ([above](#built-trade_link),
-    [above](#built-currency-prices)). Later: the rest of trade, cloud
-    sessions, an agent in the browser, a
+11. The trade link, currency prices, and the login for character import.
+    Done ([above](#built-trade_link), [above](#online-gggs-api)); the login
+    waits for a client id. Later: the rest of trade, cloud sessions, an
+    agent in the browser, a
     desktop app.
 
 ## Decided

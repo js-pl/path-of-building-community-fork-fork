@@ -522,6 +522,29 @@ try {
   assert.equal(rates.chaos_per_divine, 150, JSON.stringify(rates));
   assert.equal(rates.fetching, false);
 
+  // Importing a character: not without a client id; with one, the way to
+  // GGG, which nobody follows here, and only its own way back counts
+  const section = page.locator(".account-import");
+  await page.getByRole("tab", { name: "Import/Export" }).click();
+  await section.getByText("GGG isn't taking new ones now").waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "character-off.png") });
+  await page.getByRole("button", { name: "Options" }).click();
+  await dialog.getByLabel("Client id for logging in:").fill("made-up");
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "options-online.png") });
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await section.getByRole("button", { name: "Log in" }).click();
+  const way = section.getByRole("link", { name: "Continue at pathofexile.com" });
+  const to = new URL(await way.getAttribute("href"));
+  assert.equal(to.origin + to.pathname, "https://www.pathofexile.com/oauth/authorize");
+  assert.equal(to.searchParams.get("scope"), "account:profile account:characters");
+  assert.equal(to.searchParams.get("redirect_uri"), "http://127.0.0.1:8732/callback");
+  assert.equal((await fetch(`${to.searchParams.get("redirect_uri")}?code=x&state=guess`)).status, 400);
+  await section.getByText("Waiting for you to log in").waitFor();
+  if (process.env.SHOTS) await section.screenshot({ path: join(process.env.SHOTS, "character-login.png") });
+  await section.getByRole("button", { name: "Cancel" }).click();
+  await section.getByRole("button", { name: "Log in" }).waitFor();
+
   // The host gone: the page says so
   host.kill();
   await page.getByText("The connection to pob host closed.").waitFor({ timeout: 30_000 });

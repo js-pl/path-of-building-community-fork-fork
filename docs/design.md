@@ -34,7 +34,9 @@ Where it falls short, and where this project has to be better:
   accessibility, deep links or native mobile layout.
 
 Lessons to take over: one shared CORS proxy IP gets rate limited; `POESESSID`
-must never be used; OAuth character import works from the browser.
+must never be used; OAuth character import works from the browser for an app
+with its own site and client id, which we have neither of: ours runs on the
+host, with a client id the user has ([agent.md](agent.md#built-the-login-and-a-character)).
 
 ## Why upstream is slow
 
@@ -412,9 +414,10 @@ each optimisation's numbers are in `docs/progress.md`.
    config, notes, party, tree (with upstream's art for trees from 3.20,
    copied from the submodule at build time), skill and config sets, export
    (code, link, XML) and builds saved in the browser. Compare
-   (another build beside this one). The trade search as a link to the official site.
-   Character import from the JSON of GGG's documented API (`importCharacter`,
-   pasted or from a file). Open: the login that downloads characters.
+   (another build beside this one). The trade search as a link to the official
+   site. Character import from the JSON of GGG's documented API
+   (`importCharacter`), pasted, from a file or, on the host, after an OAuth
+   login (it needs a registered client id). On the host, currency prices.
 6. **Sync.** With the `sync` skill (`.claude/skills/sync/SKILL.md`), on
    request, against the oracle.
 7. **Typed engine.** Done for everything the engine API serves: the typed
@@ -542,6 +545,7 @@ each optimisation's numbers are in `docs/progress.md`.
   and passive tree art, as PoB and pob.cool do. It stays unofficial and
   non-commercial, shows a GGG disclaimer and complies with takedown requests.
 - The site and packages do not use the Path of Building name as their own.
-- GGG API access: identifiable User-Agent with the user's contact, documented
+- GGG API access: OAuth only with an application the user registered, never
+  another app's client id; identifiable User-Agent with the user's contact, documented
   endpoints only, respect rate limits, never `POESESSID`; off until the user
   turns it on, and only from the host ([agent.md](agent.md#online-gggs-api)).

@@ -19,6 +19,8 @@ type Settings = {
   // Whether to ask GGG for currency prices, and the contact it wants
   prices: boolean;
   contact: string;
+  // The user's own application registered with GGG
+  clientId: string;
   // What git the settings give: its path and version, "off", or why none
   found: { ok?: string; error?: string };
   // Whether the running host keeps a history
@@ -34,6 +36,7 @@ export function OptionsDialog({ onClose }: { onClose: () => void }) {
   const [backup, setBackup] = useState("");
   const [prices, setPrices] = useState(false);
   const [contact, setContact] = useState("");
+  const [clientId, setClientId] = useState("");
   // How trying the address above went; `null` while it isn't known
   const [tried, setTried] = useState<{ error: string | null } | "running" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +49,7 @@ export function OptionsDialog({ onClose }: { onClose: () => void }) {
     setBackup(s.backup);
     setPrices(s.prices);
     setContact(s.contact);
+    setClientId(s.clientId);
   };
   useEffect(() => {
     host?.host<Settings>("settings").then(show, (e) => setError(String(e.message ?? e)));
@@ -57,7 +61,7 @@ export function OptionsDialog({ onClose }: { onClose: () => void }) {
   };
   const save = async () => {
     try {
-      show(await host!.host<Settings>("setSettings", { enabled, git, gitConfig, backup, prices, contact }));
+      show(await host!.host<Settings>("setSettings", { enabled, git, gitConfig, backup, prices, contact, clientId }));
       setError(null);
       onClose();
     } catch (e) {
@@ -65,7 +69,7 @@ export function OptionsDialog({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const now = { enabled, git, gitConfig, backup, prices, contact };
+  const now = { enabled, git, gitConfig, backup, prices, contact, clientId };
   const changed = saved && (Object.keys(now) as (keyof typeof now)[]).some((k) => saved[k] !== now[k]);
   return (
     <Dialog title="Options" class="options" onClose={onClose}>
@@ -135,6 +139,15 @@ export function OptionsDialog({ onClose }: { onClose: () => void }) {
             Prices come from Grinding Gear Games' public API, asked once an hour at most and only when you or an agent look at them. GGG wants to
             know whom to reach about the requests, so your contact is sent to it with each one; without it nothing is asked for. Agents see the
             prices, never the contact.
+          </p>
+          <label class="option-row">
+            <span>Client id for logging in:</span>
+            <input type="text" value={clientId} placeholder="none" onInput={(e) => setClientId((e.target as HTMLInputElement).value)} />
+          </label>
+          <p class="muted option-note">
+            Only for importing characters by logging in: the id of an application you registered with GGG yourself, a public client sent back to{" "}
+            <code>http://127.0.0.1:8732/callback</code>. GGG isn't taking new ones now, and another app's id can't be used. Changing it logs you
+            out.
           </p>
         </section>
       ) : (

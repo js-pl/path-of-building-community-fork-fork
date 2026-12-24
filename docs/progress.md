@@ -1297,7 +1297,7 @@ trigger, or a source skill the templates lack).
 
 The sync to upstream's 3.30 (the `sync` skill:
 upstream `dev` is ahead with the 3.30 trees and flask mods), and the open
-work of phase 5 in `docs/design.md` (the login for character import, Buy similar).
+work of phase 5 in `docs/design.md` (Buy similar).
 
 ## Character import
 
@@ -1305,8 +1305,9 @@ work of phase 5 in `docs/design.md` (the login for character import, Buy similar
 in `character_items.rs`) imports a character's JSON, in the form of GGG's
 documented API, as upstream's Import tab does: the tree with masteries,
 tattoos and cluster jewels, the items, gems, weapon swap and Animated
-Guardian, with upstream's options, into the open build or a new one. Nothing
-downloads characters yet. `crates/session/tests/character.rs` compares the
+Guardian, with upstream's options, into the open build or a new one. Characters come
+pasted, from a file or, on the host, after a login
+([agent.md](agent.md#built-the-login-and-a-character)). `crates/session/tests/character.rs` compares the
 saved builds and outputs with upstream's, on characters the oracle makes up
 from the corpus (`oracle/character.lua`) and on one written by hand.
 
