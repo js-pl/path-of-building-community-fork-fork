@@ -327,6 +327,30 @@ fn a_file_that_is_no_build() {
     assert_eq!(dir.sources()[5..], ["outside", "agent claude"]);
 }
 
+/// Clocks for files can be coarse, so a change right after a save may leave
+/// both the time and the size as they were
+#[test]
+fn a_change_with_the_same_time_and_size_is_seen() {
+    let dir = Dir::new("same-stat");
+    let mut r = Run::new(&dir, None);
+    r.user_level(60);
+    let stat = |f: &Path| {
+        let m = std::fs::metadata(f).unwrap();
+        (m.modified().unwrap(), m.len())
+    };
+    let saved = stat(&dir.file());
+    dir.set_level(61);
+    std::fs::File::options()
+        .write(true)
+        .open(dir.file())
+        .unwrap()
+        .set_modified(saved.0)
+        .unwrap();
+    assert_eq!(stat(&dir.file()), saved);
+    r.look();
+    assert_eq!(r.level(), 61);
+}
+
 #[test]
 fn without_a_history_nothing_is_overwritten_unseen() {
     let dir = Dir::new("off");
