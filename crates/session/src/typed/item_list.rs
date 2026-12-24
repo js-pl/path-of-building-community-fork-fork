@@ -60,7 +60,7 @@ fn version_display(v: &str) -> String {
 }
 
 /// `title:match("%{([%w,]+)%}")`, and the title without it, trimmed
-fn link_of(title: &str) -> Option<(String, String)> {
+pub(super) fn link_of(title: &str) -> Option<(String, String)> {
     let id = engine::pat::capture(title, "%{([%w,]+)%}")?;
     let name = title.replacen(&format!("{{{id}}}"), "", usize::MAX);
     let name = name.trim_matches(|c: char| c.is_ascii_whitespace());

@@ -1252,6 +1252,22 @@ label.inline {
   max-width: 260px;
   min-width: 0;
 }
+.bring-over {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bring-over li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  border-top: 1px solid var(--border);
+}
+.bring-over button {
+  flex: none;
+}
 .subtabs {
   display: flex;
   overflow-x: auto;

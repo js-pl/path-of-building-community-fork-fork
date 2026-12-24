@@ -150,7 +150,7 @@ impl TypedSession<'_> {
 
     /// What `BuildModList` did to the controls: the placeholders the
     /// options' functions set, the enemy radius a size preset shows and
-    /// the damage type a boss skill preset locks, or unlocks when taken back
+    /// the damage type a boss skill preset chooses and locks
     pub(super) fn config_mods_built(&mut self) {
         let set = self.build.config.active();
         let state = &self.build.config_state;
@@ -169,9 +169,7 @@ impl TypedSession<'_> {
         if let Some(r) = radius {
             c.placeholder.insert("enemyRadius".into(), J::from(r));
         }
-        let locked = state.damage_type_locked;
-        let unlocked = !locked && !c.damage_type_enabled;
-        if (locked || unlocked)
+        if state.damage_type_set
             && let Some(v) = set.input.get("enemyDamageType")
         {
             let list = self
@@ -188,7 +186,7 @@ impl TypedSession<'_> {
                 c.sel.insert("enemyDamageType".into(), (i + 1) as f64);
             }
         }
-        c.damage_type_enabled = !locked;
+        c.damage_type_enabled = !state.damage_type_locked;
     }
 
     /// `ConfigTab:GetDefaultState(var, varType)`
