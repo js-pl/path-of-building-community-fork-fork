@@ -17,6 +17,7 @@
 //! answers are JSON values, so any transport (the control socket, MCP)
 //! can carry them.
 
+mod area;
 mod assume;
 mod craft;
 mod craft_mods;
@@ -123,7 +124,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "ui_context",
         "what the user is looking at in the UI: the build, the tab and the node, item, socket group, calcs cell or config option selected or hovered",
     ),
-    ("history", "the build's last versions"),
+    (
+        "history",
+        "the build's last versions; `pending`: newer edits of the user's wait to be committed",
+    ),
     ("changes_since", "the changes after a version"),
     ("allocate", "allocates nodes with their paths"),
     ("deallocate", "deallocates nodes and what depends on them"),

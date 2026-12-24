@@ -82,7 +82,7 @@ impl<'d, S: Store> Agent<'d, S> {
             // The user's version goes on top again
             let _ = self
                 .store
-                .user_edit(id, &o.xml, "kept over a change made outside PoB");
+                .user_edit(id, &o.xml, "", "kept over a change made outside PoB");
         }
         let label = format!("changed outside PoB, but not loaded ({why}): that version is {kept}");
         self.changed_outside(id, o, label, found.commit);

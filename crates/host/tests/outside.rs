@@ -405,7 +405,7 @@ fn edited_an_instant_before_a_save() {
     assert_eq!(dir.sources(), ["user", "agent t", "outside", "agent t"]);
     assert!(store.overtaken(&id).is_some());
     let theirs = dir.set_level(62);
-    store.user_edit(&id, &xml, "edit").unwrap();
+    store.user_edit(&id, &xml, "", "edit").unwrap();
     assert!(dir.holds(&theirs));
     assert_eq!(dir.xml(), xml);
 }
@@ -483,6 +483,13 @@ fn a_failing_history_is_shown_and_refuses_agents_only() {
     assert!(h["ok"]["error"].as_str().unwrap().contains("main"), "{h}");
     // The user's edits, an import and a redo are saved all the same
     r.user_level(62);
+    // The refusal says whose change is in the way
+    let a = r.agent(json!({ "verb": "set_level", "level": 63 }));
+    let e = a["error"].as_str().unwrap();
+    assert!(
+        e.contains("the user's earlier edits must be committed first"),
+        "{e}"
+    );
     r.h.handle(Msg::Ui {
         client: 1,
         text: json!({ "id": 2, "req": { "cmd": "undo" } }).to_string(),
@@ -508,6 +515,44 @@ fn a_failing_history_is_shown_and_refuses_agents_only() {
     // The edit and its undo came to nothing
     assert_eq!(dir.sources(), ["user", "agent claude", "redo", "user"]);
     assert_eq!(dir.versions()[3].1, imported);
+}
+
+#[test]
+fn the_users_edits_are_committed_by_area() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("areas");
+    let mut r = Run::new(&dir, Some(git));
+    let ui = |r: &mut Run, req: J| {
+        r.h.handle(Msg::Ui {
+            client: 1,
+            text: json!({ "id": 2, "req": req }).to_string(),
+        });
+        r.h.agent.store_mut().tick().len()
+    };
+    let pending = |r: &mut Run| r.agent(json!({ "verb": "history" }))["ok"].clone();
+    r.user_level(60);
+    r.user_level(61);
+    assert_eq!(r.h.agent.store_mut().tick().len(), 0);
+    let leveled = dir.xml();
+    let h = pending(&mut r);
+    assert_eq!(h["pending"], true, "{h}");
+    assert_eq!(h["versions"].as_array().unwrap().len(), 1, "{h}");
+    // The next area closes the group; its own edits wait
+    let made = ui(&mut r, json!({ "cmd": "addSocketGroup", "label": "new" }));
+    assert_eq!(made, 1);
+    let v = dir.versions();
+    assert_eq!(v.len(), 2);
+    assert_eq!(v[1].1, leveled);
+    let h = pending(&mut r);
+    assert_eq!(h["pending"], true, "{h}");
+    assert_eq!(h["versions"][0]["label"], "Build: 2 changes", "{h}");
+    assert_eq!(ui(&mut r, json!({ "cmd": "setNotes", "text": "a" })), 1);
+    r.agent(json!({ "verb": "set_level", "level": 62 }));
+    assert_eq!(pending(&mut r)["pending"], false);
+    assert_eq!(
+        dir.sources(),
+        ["user", "user", "user", "user", "agent claude"]
+    );
 }
 
 #[test]

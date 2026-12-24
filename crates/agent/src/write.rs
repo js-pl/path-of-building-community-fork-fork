@@ -221,7 +221,10 @@ impl<'d, S: Store> Agent<'d, S> {
             trailers,
         };
         let saved = match who {
-            Who::User if kind == Kind::Step => self.store.user_edit(id, &xml, &full).map(|()| None),
+            Who::User if kind == Kind::Step => self
+                .store
+                .user_edit(id, &xml, crate::area::area(&o.xml, &xml), &full)
+                .map(|()| None),
             _ => self.store.commit(id, &xml, &step),
         };
         let commit = match saved {

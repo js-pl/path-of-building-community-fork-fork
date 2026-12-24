@@ -93,8 +93,14 @@ pub trait Store {
     /// version, or `None` without a history
     fn commit(&mut self, id: &BuildId, xml: &str, step: &Step) -> Result<Option<String>>;
     /// Saves the user's edit of a build; its commit may wait, coalesced
-    /// with the user's next edits
-    fn user_edit(&mut self, id: &BuildId, xml: &str, label: &str) -> Result<()>;
+    /// with the user's next edits of the same `area` of the build (empty:
+    /// none in particular)
+    fn user_edit(&mut self, id: &BuildId, xml: &str, area: &str, label: &str) -> Result<()>;
+    /// Whether edits of the user's wait to be committed, so the last
+    /// version in the history isn't the build as it is
+    fn pending(&self, _id: &BuildId) -> bool {
+        false
+    }
     /// The last `n` versions, newest first; empty without a history
     fn log(&self, id: &BuildId, n: usize) -> Result<Vec<Entry>>;
     /// The build's XML at a version
@@ -210,7 +216,7 @@ impl Store for MemStore {
         Ok(self.push(id, xml, step))
     }
 
-    fn user_edit(&mut self, id: &BuildId, xml: &str, label: &str) -> Result<()> {
+    fn user_edit(&mut self, id: &BuildId, xml: &str, _area: &str, label: &str) -> Result<()> {
         if !self.builds.contains_key(id) {
             return Err(format!("no build {}", id.name));
         }

@@ -165,7 +165,7 @@ fn without_git_nothing_is_recorded() {
     assert!(h.open("x").unwrap().is_none());
     let mut rec = Recorder::new(None);
     assert!(!rec.is_enabled());
-    rec.user_edit(V1, "edit");
+    rec.user_edit(V1, "Tree", "edit");
     assert!(!rec.is_pending());
     assert_eq!(rec.agent_step(V2, &Message::agent("a", "b")).unwrap(), None);
     assert_eq!(rec.close().unwrap(), None);
@@ -177,9 +177,9 @@ fn without_git_nothing_is_recorded() {
 fn user_edits_coalesce_and_agent_steps_stay_apart() {
     let r = repo("coalesce");
     let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::from_secs(3600));
-    rec.user_edit(V1, "Allocate A");
-    rec.user_edit(V2, "Allocate B");
-    rec.user_edit(V2, "Allocate B");
+    rec.user_edit(V1, "Tree", "Allocate A");
+    rec.user_edit(V2, "Tree", "Allocate B");
+    rec.user_edit(V2, "Tree", "Allocate B");
     // Not quiet long enough yet
     assert_eq!(rec.tick().unwrap(), None);
     assert!(rec.is_pending());
@@ -192,7 +192,7 @@ fn user_edits_coalesce_and_agent_steps_stay_apart() {
     let log = r.log(10).unwrap();
     assert_eq!(log.len(), 2);
     assert_eq!(log[0].label, "Swap gem");
-    assert_eq!(log[1].label, "2 edits");
+    assert_eq!(log[1].label, "Tree: 2 changes");
     assert_eq!(log[1].source, Source::User);
     assert_eq!(r.read(&log[1].version).unwrap(), V2);
 }
@@ -201,7 +201,7 @@ fn user_edits_coalesce_and_agent_steps_stay_apart() {
 fn user_edits_commit_once_quiet() {
     let r = repo("quiet");
     let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::ZERO);
-    rec.user_edit(V1, "Level up");
+    rec.user_edit(V1, "Tree", "Level up");
     let v = rec.tick().unwrap().unwrap();
     assert_eq!(r.log(10).unwrap()[0].version, v);
     assert_eq!(r.log(10).unwrap()[0].label, "Level up");
@@ -209,14 +209,67 @@ fn user_edits_commit_once_quiet() {
 }
 
 #[test]
+fn steady_editing_is_committed_too() {
+    let r = repo("steady");
+    let mut rec = Recorder::new(Some(r.clone()))
+        .with_quiet(Duration::from_secs(3600))
+        .with_longest(Duration::from_millis(50));
+    rec.user_edit(V1, "Tree", "Allocate A");
+    std::thread::sleep(Duration::from_millis(60));
+    rec.user_edit(V2, "Tree", "Allocate B");
+    rec.tick().unwrap().unwrap();
+    assert_eq!(labels(&r), ["Tree: 2 changes"]);
+    // The time counts from the first edit after it
+    rec.user_edit(V3, "Tree", "Allocate C");
+    assert!(rec.due().unwrap() > std::time::Instant::now());
+}
+
+#[test]
+fn another_area_closes_the_edits_before_it() {
+    let r = repo("areas");
+    let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::from_secs(3600));
+    rec.user_edit(V1, "Tree", "Allocate A");
+    // Nothing in particular: stays in the area
+    rec.user_edit(V2, "", "Look");
+    assert_eq!(rec.tick().unwrap(), None);
+    rec.user_edit(V3, "Skills", "Level a gem");
+    // Only the tree's edits: the gems' may go on
+    rec.tick().unwrap().unwrap();
+    assert_eq!(labels(&r), ["Tree: 2 changes"]);
+    assert_eq!(r.read(&r.log(1).unwrap()[0].version).unwrap(), V2);
+    assert!(rec.has_edits());
+    assert_eq!(rec.tick().unwrap(), None);
+    rec.close().unwrap().unwrap();
+    assert_eq!(labels(&r), ["Level a gem", "Tree: 2 changes"]);
+}
+
+#[test]
+fn edits_of_several_areas_stay_together_while_commits_fail() {
+    let r = repo("areas-fail");
+    r.commit("<a/>", &Message::user("One")).unwrap();
+    let lock = r.dir().join(".git/refs/heads/main.lock");
+    std::fs::write(&lock, "").unwrap();
+    let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::ZERO);
+    rec.user_edit(V1, "Tree", "Allocate A");
+    assert!(rec.tick().is_err());
+    rec.user_edit(V2, "Skills", "Level a gem");
+    rec.user_edit(V3, "Tree", "Allocate B");
+    let e = rec.agent_step(V1, &Message::agent("a", "b")).unwrap_err();
+    assert!(e.to_string().contains("the user's earlier edits"), "{e}");
+    std::fs::remove_file(&lock).unwrap();
+    rec.flush().unwrap().unwrap();
+    assert_eq!(labels(&r), ["Tree: 2 changes, Skills: 1", "One"]);
+}
+
+#[test]
 fn closing_or_dropping_commits_what_waits() {
     let r = repo("close");
     let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::from_secs(3600));
-    rec.user_edit(V1, "a");
+    rec.user_edit(V1, "Tree", "a");
     rec.close().unwrap().unwrap();
     {
         let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::from_secs(3600));
-        rec.user_edit(V2, "b");
+        rec.user_edit(V2, "Tree", "b");
     }
     assert_eq!(r.log(10).unwrap().len(), 2);
 }
@@ -363,7 +416,7 @@ fn a_commit_that_fails_leaves_the_file() {
     assert!(!r.dir().join("build.xml.tmp").exists());
     // The user's edits keep waiting, and are committed once it works
     let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::ZERO);
-    rec.user_edit(V2, "Two");
+    rec.user_edit(V2, "Tree", "Two");
     assert!(rec.tick().is_err());
     assert!(rec.is_pending());
     std::fs::remove_file(&lock).unwrap();

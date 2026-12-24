@@ -1,12 +1,15 @@
 //! When a build's versions are committed: an agent's step at once, the
 //! user's clicks coalesced.
 
-use crate::{BuildRepo, Message, Result, Version};
+use crate::{BuildRepo, Error, Message, Result, Version};
 use std::time::{Duration, Instant};
 
 /// How long the user's edits wait without another before they are
 /// committed together
 pub const QUIET: Duration = Duration::from_secs(10);
+
+/// Steady editing is committed after this long, however short the pauses
+pub const LONGEST: Duration = Duration::from_secs(120);
 
 /// How long [`Recorder::tick`] waits after a commit that failed
 const RETRY: Duration = Duration::from_secs(30);
@@ -21,9 +24,10 @@ const MAX_LABELS: usize = 30;
 /// - what another program wrote to the build's file is committed as its own
 ///   version ([`Recorder::found`]), in the order things happened;
 /// - the user's edits are held and committed together once [`QUIET`]
-///   passes without another ([`Recorder::tick`]), before any agent step
-///   (so the agent's commits stay its own), and on [`Recorder::close`] or
-///   drop.
+///   passes without another or [`LONGEST`] since the first, or when an edit
+///   is in another area of the build ([`Recorder::tick`]); before any agent
+///   step (so the agent's commits stay its own); and on
+///   [`Recorder::close`] or drop.
 ///
 /// Made without a repository (no git), it records nothing and every
 /// method answers `Ok(None)`, so the caller needs no other path.
@@ -31,6 +35,7 @@ const MAX_LABELS: usize = 30;
 pub struct Recorder {
     repo: Option<BuildRepo>,
     quiet: Duration,
+    longest: Duration,
     /// What waits to be committed, oldest first
     pending: Vec<Pending>,
     /// After a commit that failed: not before
@@ -45,8 +50,13 @@ struct Pending {
 
 #[derive(Debug)]
 enum What {
-    /// The user's edits, coalesced: their labels, and when the last was made
-    Edits { labels: Vec<String>, last: Instant },
+    /// The user's edits, coalesced: their areas and labels, and when the
+    /// first and the last were made
+    Edits {
+        labels: Vec<(String, String)>,
+        first: Instant,
+        last: Instant,
+    },
     /// A version of its own, due at once
     Found(Message),
 }
@@ -57,11 +67,15 @@ impl Pending {
             What::Found(m) => return m.clone(),
             What::Edits { labels, .. } => labels,
         };
-        if let [one] = labels.as_slice() {
+        if let [(_, one)] = labels.as_slice() {
             return Message::user(one.clone());
         }
-        let mut message = Message::user(format!("{} edits", labels.len()));
-        message.body = labels.iter().take(MAX_LABELS).cloned().collect();
+        let mut message = Message::user(subject(labels));
+        message.body = labels
+            .iter()
+            .take(MAX_LABELS)
+            .map(|(_, l)| l.clone())
+            .collect();
         if labels.len() > MAX_LABELS {
             message
                 .body
@@ -71,12 +85,36 @@ impl Pending {
     }
 }
 
+/// "Tree: 12 changes", or "Tree: 12 changes, Skills: 2" for edits of
+/// several areas
+fn subject(labels: &[(String, String)]) -> String {
+    let mut areas: Vec<(&str, usize)> = Vec::new();
+    for (area, _) in labels {
+        let area = if area.is_empty() { "Build" } else { area };
+        match areas.iter_mut().find(|(a, _)| *a == area) {
+            Some((_, n)) => *n += 1,
+            None => areas.push((area, 1)),
+        }
+    }
+    let each: Vec<String> = areas
+        .iter()
+        .enumerate()
+        .map(|(i, (area, n))| match (i, n) {
+            (0, 1) => format!("{area}: 1 change"),
+            (0, n) => format!("{area}: {n} changes"),
+            (_, n) => format!("{area}: {n}"),
+        })
+        .collect();
+    each.join(", ")
+}
+
 impl Recorder {
     /// Records into `repo`; `None` records nothing
     pub fn new(repo: Option<BuildRepo>) -> Recorder {
         Recorder {
             repo,
             quiet: QUIET,
+            longest: LONGEST,
             pending: Vec::new(),
             retry: None,
         }
@@ -85,6 +123,12 @@ impl Recorder {
     /// Waits `quiet` instead of [`QUIET`] before committing the user's edits
     pub fn with_quiet(mut self, quiet: Duration) -> Recorder {
         self.quiet = quiet;
+        self
+    }
+
+    /// Commits steady editing after `longest` instead of [`LONGEST`]
+    pub fn with_longest(mut self, longest: Duration) -> Recorder {
+        self.longest = longest;
         self
     }
 
@@ -98,30 +142,50 @@ impl Recorder {
     }
 
     /// The user changed the build to `xml`, which the caller saved in the
-    /// build's file; `label` is the undo step's. Runs no git: the edit is
-    /// committed later, with the ones after it.
-    pub fn user_edit(&mut self, xml: impl Into<String>, label: impl Into<String>) {
+    /// build's file; `label` is the undo step's, `area` the part of the
+    /// build it changed (empty: none in particular). Runs no git: the edit
+    /// is committed later, with the ones after it in the same area.
+    pub fn user_edit(
+        &mut self,
+        xml: impl Into<String>,
+        area: impl Into<String>,
+        label: impl Into<String>,
+    ) {
         if self.repo.is_none() {
             return;
         }
-        let (build, label) = (xml.into().into_bytes(), label.into());
+        let (build, mut area, label) = (xml.into().into_bytes(), area.into(), label.into());
         if let Some(Pending {
             build: b,
-            what: What::Edits { labels, last },
+            what: What::Edits { labels, last, .. },
         }) = self.pending.last_mut()
+            && let Some((current, _)) = labels.last()
+            // While commits fail, one group: each keeps a whole build
+            && (area.is_empty()
+                || current.is_empty()
+                || *current == area
+                || self.retry.is_some())
         {
+            if area.is_empty() {
+                area.clone_from(current);
+            } else if current.is_empty() {
+                labels.iter_mut().for_each(|(a, _)| a.clone_from(&area));
+            }
             *b = build;
-            if labels.last() != Some(&label) {
-                labels.push(label);
+            let edit = (area, label);
+            if labels.last() != Some(&edit) {
+                labels.push(edit);
             }
             *last = Instant::now();
             return;
         }
+        let now = Instant::now();
         self.pending.push(Pending {
             build,
             what: What::Edits {
-                labels: vec![label],
-                last: Instant::now(),
+                labels: vec![(area, label)],
+                first: now,
+                last: now,
             },
         });
     }
@@ -169,50 +233,64 @@ impl Recorder {
 
     /// When [`Recorder::tick`] commits what waits, if anything does
     pub fn due(&self) -> Option<Instant> {
-        self.pending
-            .iter()
-            .map(|p| match &p.what {
-                What::Edits { last, .. } => *last + self.quiet,
-                What::Found(_) => Instant::now(),
-            })
-            .min()
-            .map(|due| self.retry.map_or(due, |r| r.max(due)))
+        let due = match &self.pending.first()?.what {
+            // Nothing more joins edits that something else came after
+            What::Edits { first, last, .. } if self.pending.len() == 1 => {
+                (*last + self.quiet).min(*first + self.longest)
+            }
+            _ => Instant::now(),
+        };
+        Some(self.retry.map_or(due, |r| r.max(due)))
     }
 
-    /// Commits the user's edits if [`QUIET`] passed since the last one;
-    /// call it from a timer or the event loop
+    /// Commits what is due: the user's edits once [`QUIET`] or [`LONGEST`]
+    /// passed or their area changed. Call it from a timer or the event loop
     pub fn tick(&mut self) -> Result<Option<Version>> {
-        match self.due() {
-            Some(due) if Instant::now() >= due => self.flush(),
-            _ => Ok(None),
+        let mut made = None;
+        while self.due().is_some_and(|due| Instant::now() >= due) {
+            made = self.commit_first()?.or(made);
         }
+        Ok(made)
     }
 
     /// Commits what waits, now, in order; the last version made. What
     /// can't be committed keeps waiting, so the next flush tries again.
     pub fn flush(&mut self) -> Result<Option<Version>> {
-        let Some(repo) = &self.repo else {
+        let mut made = None;
+        while !self.pending.is_empty() {
+            made = self.commit_first()?.or(made);
+        }
+        Ok(made)
+    }
+
+    /// Commits the oldest of what waits
+    fn commit_first(&mut self) -> Result<Option<Version>> {
+        let (Some(repo), Some(p)) = (&self.repo, self.pending.first()) else {
             return Ok(None);
         };
-        let mut made = None;
-        while let Some(p) = self.pending.first() {
-            match repo.record(&p.build, &p.message()) {
-                Ok(v) => made = v.or(made),
-                Err(e) => {
-                    self.retry = Some(Instant::now() + RETRY);
-                    return Err(e);
-                }
+        match repo.record(&p.build, &p.message()) {
+            Ok(v) => {
+                self.pending.remove(0);
+                self.retry = None;
+                Ok(v)
             }
-            self.pending.remove(0);
+            Err(e) => {
+                self.retry = Some(Instant::now() + RETRY);
+                Err(e)
+            }
         }
-        self.retry = None;
-        Ok(made)
     }
 
     /// An agent changed the build to `xml`: the user's edits waiting are
     /// committed first, then this step, before it returns
     pub fn agent_step(&mut self, xml: &str, message: &Message) -> Result<Option<Version>> {
-        self.flush()?;
+        if let Err(e) = self.flush() {
+            let whose = match self.pending.first().map(|p| &p.what) {
+                Some(What::Found(_)) => "an earlier version",
+                _ => "the user's earlier edits",
+            };
+            return Err(Error::Earlier(whose, Box::new(e)));
+        }
         match &self.repo {
             Some(repo) => repo.commit(xml, message),
             None => Ok(None),
