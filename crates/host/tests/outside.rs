@@ -1,6 +1,7 @@
 //! Builds changed by something other than the running host: another
 //! program, an earlier run that crashed, a run without a history. None of
-//! their versions may go missing, and none is an agent's.
+//! their versions may go missing, and none is an agent's. And what happens
+//! when the history itself fails.
 
 use agent::{BuildId, Grant, Step, Store};
 use history::Git;
@@ -8,7 +9,7 @@ use host::FsStore;
 use host::ui::{Host, Msg};
 use serde_json::{Value as J, json};
 use session::typed::TypedData;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
@@ -138,6 +139,22 @@ impl Run {
         });
     }
 
+    /// A host request from the web app; its answer
+    fn host(&mut self, what: &str, args: J) -> J {
+        while self.out.try_recv().is_ok() {}
+        self.h.handle(Msg::Ui {
+            client: 1,
+            text: json!({ "id": 9, "host": what, "args": args }).to_string(),
+        });
+        while let Ok(host::ws::Out::Text(t)) = self.out.try_recv() {
+            let m: J = serde_json::from_str(&t).unwrap();
+            if m["id"] == 9 {
+                return m;
+            }
+        }
+        panic!("no answer");
+    }
+
     /// What the host does between messages
     fn look(&mut self) {
         self.h.agent.look_outside();
@@ -180,6 +197,7 @@ fn step() -> Step {
         restore: false,
         redo: false,
         user: false,
+        by_user: false,
         trailers: vec![],
     }
 }
@@ -388,27 +406,30 @@ fn edited_while_the_build_was_closed() {
     assert!(dir.holds(&theirs));
 }
 
-/// The commits an index left behind can't take are made later, and the
-/// other program's file isn't lost meanwhile
+/// The branch's lock a killed git left: no commit can be made
+fn block(dir: &Dir) -> PathBuf {
+    let lock = dir.0.join("RF/.git/refs/heads/main.lock");
+    std::fs::write(&lock, "").unwrap();
+    lock
+}
+
 #[test]
 fn a_failing_history_loses_no_outside_version() {
     let Some(git) = git() else { return };
     let dir = Dir::new("failing");
     let mut r = Run::new(&dir, Some(git));
     r.agent(json!({ "verb": "set_level", "level": 60 }));
-    let lock = Path::new(&dir.0).join("RF/.git/index.lock");
-    std::fs::write(&lock, "").unwrap();
+    let lock = block(&dir);
     let theirs = dir.set_level(61);
     r.look();
     assert_eq!(r.level(), 61);
     r.user_level(62);
     assert_eq!(r.level(), 62);
-    if !dir.holds(&theirs) {
-        assert_eq!(
-            std::fs::read_to_string(dir.0.join("RF/outside-1.xml")).unwrap(),
-            theirs
-        );
-    }
+    // In no version yet, so the file is kept beside
+    assert_eq!(
+        std::fs::read_to_string(dir.0.join("RF/outside-1.xml")).unwrap(),
+        theirs
+    );
     std::fs::remove_file(&lock).unwrap();
     r.h.agent.store_mut().close();
     assert_eq!(
@@ -416,4 +437,85 @@ fn a_failing_history_loses_no_outside_version() {
         ["user", "agent claude", "outside", "user"],
         "each a version of its own once git works again"
     );
+}
+
+#[test]
+fn a_failing_history_is_shown_and_refuses_agents_only() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("shown");
+    let mut r = Run::new(&dir, Some(git));
+    r.agent(json!({ "verb": "set_level", "level": 60 }));
+    let before = dir.xml();
+    let lock = block(&dir);
+    // An agent's step is refused, and the file doesn't have it either
+    let a = r.agent(json!({ "verb": "set_level", "level": 61 }));
+    assert!(
+        a["error"].as_str().unwrap().contains("nothing was changed"),
+        "{a}"
+    );
+    assert_eq!(dir.xml(), before);
+    assert_eq!(r.level(), 60);
+    let h = r.host("history", json!({}));
+    assert!(h["ok"]["error"].as_str().unwrap().contains("main"), "{h}");
+    // The user's edits, an import and a redo are saved all the same
+    r.user_level(62);
+    r.h.handle(Msg::Ui {
+        client: 1,
+        text: json!({ "id": 2, "req": { "cmd": "undo" } }).to_string(),
+    });
+    assert_eq!(r.level(), 60);
+    r.h.handle(Msg::Ui {
+        client: 1,
+        text: json!({ "id": 2, "req": { "cmd": "redo" } }).to_string(),
+    });
+    assert_eq!(r.level(), 62);
+    let other = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/generated/gen-0004.xml"),
+    )
+    .unwrap();
+    let a = r.host("import", json!({ "xml": other }));
+    assert!(a.get("ok").is_some(), "{a}");
+    let imported = dir.xml();
+    // Nothing is set aside that works again
+    std::fs::remove_file(&lock).unwrap();
+    let a = r.host("newHistory", json!({}));
+    assert!(a["error"].as_str().unwrap().contains("works again"), "{a}");
+    assert_eq!(r.host("history", json!({}))["ok"]["error"], J::Null);
+    // The edit and its undo came to nothing
+    assert_eq!(dir.sources(), ["user", "agent claude", "redo", "user"]);
+    assert_eq!(dir.versions()[3].1, imported);
+}
+
+#[test]
+fn a_damaged_history_is_set_aside_on_a_click() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("damaged");
+    let mut r = Run::new(&dir, Some(git.clone()));
+    r.agent(json!({ "verb": "set_level", "level": 60 }));
+    drop(r);
+    // The branch's file is empty after a power cut
+    std::fs::write(dir.0.join("RF/.git/refs/heads/main"), "").unwrap();
+    let mut r = Run::new(&dir, Some(git));
+    let mut hello = J::Null;
+    while let Ok(host::ws::Out::Text(t)) = r.out.try_recv() {
+        let m: J = serde_json::from_str(&t).unwrap();
+        if m["event"] == "hello" {
+            hello = m;
+        }
+    }
+    assert!(hello["historyError"].is_string(), "{hello}");
+    let h = r.host("history", json!({}));
+    assert!(h["ok"]["error"].is_string(), "{h}");
+    r.user_level(61);
+    let ours = dir.xml();
+    let a = r.agent(json!({ "verb": "set_level", "level": 62 }));
+    assert!(a["error"].is_string(), "{a}");
+    let a = r.host("newHistory", json!({}));
+    assert_eq!(a["ok"]["old"], "old-history-1.git", "{a}");
+    assert!(dir.0.join("RF/old-history-1.git/objects").is_dir());
+    let h = r.host("history", json!({}));
+    assert_eq!(h["ok"]["error"], J::Null, "{h}");
+    assert_eq!(dir.versions().last().unwrap().1, ours);
+    let a = r.agent(json!({ "verb": "set_level", "level": 62 }));
+    assert!(a["ok"]["commit"].is_string(), "{a}");
 }

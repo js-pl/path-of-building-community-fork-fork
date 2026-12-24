@@ -363,12 +363,37 @@ pub struct BuildRepo {
 impl BuildRepo {
     /// The repository in `dir`, made (with its directory) if there is none
     pub fn open(git: Git, dir: impl Into<PathBuf>) -> Result<BuildRepo> {
-        let dir = dir.into();
-        let repo = BuildRepo { git, dir };
-        if !repo.dir.join(".git").exists() {
+        let repo = BuildRepo::at(git, dir);
+        if !repo.exists() {
             repo.init()?;
         }
         Ok(repo)
+    }
+
+    /// The repository in `dir`, made with its first commit if there is none
+    pub fn at(git: Git, dir: impl Into<PathBuf>) -> BuildRepo {
+        BuildRepo {
+            git,
+            dir: dir.into(),
+        }
+    }
+
+    /// Whether there is a repository, whatever its state
+    pub fn exists(&self) -> bool {
+        self.dir.join(".git").exists()
+    }
+
+    /// Sets the repository aside under a name of its own beside the build,
+    /// where any git tool still opens it; its name. The next commit starts
+    /// a new one.
+    pub fn set_aside(&self) -> Result<String> {
+        let from = self.dir.join(".git");
+        let name = (1..)
+            .map(|n| format!("old-history-{n}.git"))
+            .find(|n| !self.dir.join(n).exists())
+            .expect("a free name");
+        rename(&from, &self.dir.join(&name)).map_err(io("setting aside", &from))?;
+        Ok(name)
     }
 
     /// Makes the repository. What a crash leaves half made is an error from
@@ -422,6 +447,7 @@ impl BuildRepo {
     /// the file is as it was. Should replacing it fail, the history gets the
     /// file's version back on top.
     pub fn commit(&self, xml: &str, message: &Message) -> Result<Option<Version>> {
+        std::fs::create_dir_all(&self.dir).map_err(io("creating", &self.dir))?;
         let file = self.file();
         let new = write_beside(&file, xml.as_bytes())?;
         let version = self.record(xml.as_bytes(), message).inspect_err(|_| {
@@ -451,6 +477,9 @@ impl BuildRepo {
     /// files the user staged) nor the branch the user has checked out plays
     /// a part, and other files committed to the branch stay.
     pub fn record(&self, build: &[u8], message: &Message) -> Result<Option<Version>> {
+        if !self.exists() {
+            self.init()?;
+        }
         let blob = self.hash(build)?;
         let mut tries = 0;
         loop {
@@ -556,6 +585,9 @@ impl BuildRepo {
     }
 
     fn tip(&self) -> Result<Option<Tip>> {
+        if !self.exists() {
+            return Ok(None);
+        }
         let branch = format!("refs/heads/{BRANCH}");
         let out = self.git.run(
             &self.dir,
@@ -659,7 +691,7 @@ impl BuildRepo {
         if n == 0 || self.head()?.is_none() {
             return Ok(Vec::new());
         }
-        let count = format!("--max-count={n}");
+        let count = format!("--max-count={}", n.min(i32::MAX as usize));
         let out = text(self.git.run(
             &self.dir,
             &[

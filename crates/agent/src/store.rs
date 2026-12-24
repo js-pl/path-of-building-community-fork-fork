@@ -48,6 +48,9 @@ pub struct Step {
     pub redo: bool,
     /// The user's own, committed at once (an import into the build)
     pub user: bool,
+    /// Whether the user made it, whatever its kind (a restore, a redo): it
+    /// is saved even when the history can't take it
+    pub by_user: bool,
     pub trailers: Vec<(String, String)>,
 }
 
@@ -217,6 +220,7 @@ impl Store for MemStore {
             restore: false,
             redo: false,
             user: true,
+            by_user: true,
             trailers: Vec::new(),
         };
         // Committed at once: memory has nothing to coalesce

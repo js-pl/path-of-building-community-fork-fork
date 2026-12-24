@@ -158,6 +158,7 @@ fn without_git_the_files_are_still_written() {
         restore: false,
         redo: false,
         user: false,
+        by_user: false,
         trailers: vec![],
     };
     let id = BuildId::agent("a", "x");

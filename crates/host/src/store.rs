@@ -17,7 +17,7 @@
 
 use agent::store::{BuildId, Entry, Outside, Owner, Result, Step, Store};
 use history::{BUILD_FILE, BuildRepo, Git, Message, Recorder, Source};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -49,7 +49,20 @@ pub struct FsStore {
     files: HashMap<BuildId, Known>,
     /// Outside versions a save went on top of, until they are told
     overtaken: HashMap<BuildId, (Option<String>, String)>,
+    /// The builds whose history fails now
+    failing: BTreeMap<BuildId, Failure>,
+    /// Builds whose history began to fail, or works again, since
+    /// [`FsStore::take_health`]
+    health: BTreeSet<BuildId>,
     quiet: Option<Duration>,
+}
+
+/// Why a build's history fails
+#[derive(PartialEq)]
+struct Failure {
+    error: String,
+    /// It can't be read, which a commit that works doesn't mend
+    reading: bool,
 }
 
 /// A build's file as last read or written
@@ -86,6 +99,8 @@ impl FsStore {
             recorders: HashMap::new(),
             files: HashMap::new(),
             overtaken: HashMap::new(),
+            failing: BTreeMap::new(),
+            health: BTreeSet::new(),
             quiet: None,
         }
     }
@@ -125,10 +140,10 @@ impl FsStore {
 
     fn recorder(&mut self, id: &BuildId) -> Result<&mut Recorder> {
         if !self.recorders.contains_key(id) {
+            // Made with its first commit, so failing to make it is a commit
+            // that fails, not an edit
             let repo = match &self.git {
-                Some(git) => {
-                    Some(BuildRepo::open(git.clone(), self.dir(id)?).map_err(|e| e.to_string())?)
-                }
+                Some(git) => Some(BuildRepo::at(git.clone(), self.dir(id)?)),
                 None => None,
             };
             let mut r = Recorder::new(repo);
@@ -167,12 +182,25 @@ impl FsStore {
                 },
             )?;
             // Commits it, then writes build.xml
-            let version = self
-                .recorder(id)?
-                .agent_step(xml, &message)
-                .map_err(|e| e.to_string())?;
-            self.saved(id, xml)?;
-            return Ok(version.map(|v| v.as_str().to_string()));
+            let made = self.recorder(id)?.agent_step(xml, &message);
+            self.note(id, made.as_ref().err());
+            match made {
+                Ok(version) => {
+                    self.saved(id, xml)?;
+                    return Ok(version.map(|v| v.as_str().to_string()));
+                }
+                Err(e) if !step.by_user => return Err(e.to_string()),
+                // The user's own is saved all the same, and committed once
+                // the history works again
+                Err(_) => {
+                    if let Some(k) = self.files.get(id) {
+                        self.set_aside(id, &k.bytes)?;
+                    }
+                    self.write(id, xml)?;
+                    self.recorder(id)?.found(xml, message);
+                    return Ok(None);
+                }
+            }
         }
         self.write(id, xml)?;
         Ok(None)
@@ -185,18 +213,13 @@ impl FsStore {
             return Ok(());
         };
         let rec = self.recorder(id)?;
-        if !rec.is_pending()
-            && rec
-                .repo()
-                .is_some_and(|r| r.head().ok().flatten().is_none())
-        {
+        if !rec.is_pending() && rec.repo().is_some_and(|r| matches!(r.head(), Ok(None))) {
             rec.found(found, Message::user(label));
             // Now: only this process has it once the file changes
-            if let Err(e) = rec.flush() {
-                eprintln!("pob host: {}: the history: {e}", id.name);
-            }
+            let made = rec.flush();
+            self.note(id, made.as_ref().err());
         }
-        self.keep_held(id)
+        Ok(())
     }
 
     /// Copies what the file holds aside when it is a version found whose
@@ -239,9 +262,18 @@ impl FsStore {
         if self.git.is_some() && (has_repo || before.is_some()) {
             let rec = self.recorder(id)?;
             found.waiting = rec.has_edits();
-            let empty = rec
-                .repo()
-                .is_some_and(|r| r.head().ok().flatten().is_none());
+            let head = rec.repo().map(|r| (r, r.head()));
+            if !rec.is_pending()
+                && let Some((repo, Ok(Some(v)))) = &head
+                && repo.read_bytes(v).is_ok_and(|b| b == bytes)
+            {
+                // The newest version, as it should be when a build is opened
+                found.commit = Some(v.as_str().to_string());
+                self.note(id, None);
+                self.know(id, bytes, now);
+                return Ok(before.map(|_| found));
+            }
+            let empty = matches!(head, Some((_, Ok(None))));
             if empty && !rec.is_pending() {
                 match &before {
                     Some(b) => rec.found(b.clone(), Message::user("as found")),
@@ -255,10 +287,9 @@ impl FsStore {
                 };
                 rec.found(bytes.clone(), Message::new(Source::Outside, label));
             }
-            match rec.flush() {
-                Ok(v) => found.commit = v.map(|v| v.as_str().to_string()),
-                Err(e) => eprintln!("pob host: {}: the history: {e}", id.name),
-            }
+            let made = rec.flush();
+            self.note(id, made.as_ref().err());
+            found.commit = made.ok().flatten().map(|v| v.as_str().to_string());
         }
         self.know(id, bytes, now);
         Ok(before.map(|_| found))
@@ -286,8 +317,7 @@ impl FsStore {
             let kept = self.keep_outside(id)?;
             self.overtaken.insert(id.clone(), (found.commit, kept));
         }
-        // One told before may still wait for its commit
-        self.keep_held(id)
+        Ok(())
     }
 
     /// Writes a build's file, whole, moved into place
@@ -295,9 +325,7 @@ impl FsStore {
         let dir = self.dir(id)?;
         let file = dir.join(BUILD_FILE);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let tmp = dir.join(format!("{BUILD_FILE}.tmp"));
-        std::fs::write(&tmp, xml).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
+        history::write(&file, xml.as_bytes()).map_err(|e| e.to_string())?;
         self.saved(id, xml)
     }
 
@@ -380,6 +408,7 @@ impl Store for FsStore {
         if self.git.is_some() {
             // So the user's first edit can be undone from the history too
             self.as_found(id, "as found before the first edit")?;
+            self.keep_held(id)?;
         }
         // The file is saved at once; its commit waits for the user's next
         // edits (`Recorder`)
@@ -486,16 +515,110 @@ impl Store for FsStore {
 impl FsStore {
     /// Commits the user's edits that waited long enough; call it often.
     /// The versions committed, by build.
-    pub fn tick(&mut self) -> Vec<(BuildId, Result<String>)> {
+    pub fn tick(&mut self) -> Vec<(BuildId, String)> {
         let mut out = Vec::new();
+        let mut failed = Vec::new();
         for (id, r) in &mut self.recorders {
             match r.tick() {
-                Ok(Some(v)) => out.push((id.clone(), Ok(v.as_str().to_string()))),
+                Ok(Some(v)) => out.push((id.clone(), v.as_str().to_string())),
                 Ok(None) => {}
-                Err(e) => out.push((id.clone(), Err(e.to_string()))),
+                Err(e) => failed.push((id.clone(), e)),
             }
         }
+        for (id, _) in &out {
+            self.note(id, None);
+        }
+        for (id, e) in failed {
+            self.note(&id, Some(&e));
+        }
         out
+    }
+
+    /// Notes whether a build's last commit went well
+    fn note(&mut self, id: &BuildId, error: Option<&history::Error>) {
+        self.health_is(id, error.map(|e| e.to_string()), false);
+    }
+
+    fn health_is(&mut self, id: &BuildId, error: Option<String>, reading: bool) {
+        let was = self.failing.get(id);
+        match error {
+            Some(error) => {
+                let now = Failure { error, reading };
+                if was == Some(&now) {
+                    return;
+                }
+                eprintln!("pob host: {}: the history: {}", id.name, now.error);
+                self.failing.insert(id.clone(), now);
+            }
+            None if was.is_some_and(|f| f.reading == reading) => {
+                self.failing.remove(id);
+            }
+            None => return,
+        }
+        self.health.insert(id.clone());
+    }
+
+    /// [`Store::log`], noting whether the history can be read
+    pub fn log_noted(&mut self, id: &BuildId, n: usize) -> Result<Vec<Entry>> {
+        let log = self.log(id, n);
+        self.health_is(id, log.as_ref().err().cloned(), true);
+        log
+    }
+
+    fn works(&mut self, id: &BuildId) {
+        if self.failing.remove(id).is_some() {
+            self.health.insert(id.clone());
+        }
+    }
+
+    /// Why a build's history fails now, if it does
+    pub fn failing(&self, id: &BuildId) -> Option<&str> {
+        self.failing.get(id).map(|f| f.error.as_str())
+    }
+
+    /// The builds whose history began to fail, or works again, since the
+    /// last call, with why
+    pub fn take_health(&mut self) -> Vec<(BuildId, Option<String>)> {
+        std::mem::take(&mut self.health)
+            .into_iter()
+            .map(|id| {
+                let e = self.failing(&id).map(String::from);
+                (id, e)
+            })
+            .collect()
+    }
+
+    /// Starts a new history for a build whose history fails: sets the old
+    /// repository aside under another name and commits the build as it is,
+    /// after what still waited. The old one's name.
+    pub fn start_new_history(&mut self, id: &BuildId) -> Result<Option<String>> {
+        if self.git.is_none() {
+            return Err("there is no history: git is off".into());
+        }
+        // Tried once more: nothing is set aside that works
+        let rec = self.recorder(id)?;
+        let works = rec
+            .flush()
+            .and_then(|_| rec.repo().map_or(Ok(vec![]), |r| r.log(usize::MAX)));
+        if works.is_ok() {
+            self.works(id);
+            return Err("the history works again: nothing was set aside".into());
+        }
+        let repo = rec.repo().expect("git is on").clone();
+        let old = match repo.exists() {
+            true => Some(repo.set_aside().map_err(|e| e.to_string())?),
+            false => None,
+        };
+        let file = self.files.get(id).map(|k| k.bytes.clone());
+        let rec = self.recorder(id)?;
+        if let Some(b) = file {
+            rec.found(b, Message::user("as found: a new history"));
+        }
+        let made = rec.flush();
+        self.works(id);
+        self.note(id, made.as_ref().err());
+        made.map_err(|e| e.to_string())?;
+        Ok(old)
     }
 
     /// Whether the user's edits of a build wait to be committed
@@ -508,6 +631,7 @@ impl FsStore {
     pub fn release(&mut self, id: &BuildId) -> Result<()> {
         self.files.remove(id);
         self.overtaken.remove(id);
+        self.failing.remove(id);
         match self.recorders.remove(id) {
             Some(r) => r.close().map(|_| ()).map_err(|e| e.to_string()),
             None => Ok(()),

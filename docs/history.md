@@ -42,6 +42,26 @@ and why: [history-review.md](history-review.md).
 - **When** (`Recorder`): an agent's step is committed before the call
   returns; the user's edits are coalesced, committed once 10 seconds pass
   without another, before any agent step, and on close or drop.
+- **How a commit is made.** From git's objects (`hash-object`, `mktree`,
+  `commit-tree`), then `update-ref` moves `main` if it is still where it
+  was read (`BuildRepo::record`). Git's index and the branch the user has
+  checked out play no part, so an `index.lock` a killed git left, a file
+  the user staged or another branch checked out can't stop or change a
+  commit; files the user committed to `main` stay. Another program's
+  commit in between isn't lost: ours goes on top. `build.xml` is replaced
+  only once the commit exists, and the index is brought up to date after,
+  so git tools show a clean state. Git flushes its objects to the disk
+  (`core.fsync`), as we do the file. It takes seven runs of git, about
+  18 ms on Linux.
+- **When the history fails.** "No versions yet" and "can't be read" are
+  told apart (`BuildRepo::head`), and git never looks for a repository
+  around a damaged one. The user's edits are still saved to the file and
+  wait in memory, tried again every 30 seconds; an agent's step is
+  refused, and the file doesn't have it either. The UI says so, with
+  git's message on the History tab. Nothing is repaired unasked: "Start a
+  new history" there (`FsStore::start_new_history`) tries once more, then
+  sets the old repository aside as `old-history-<n>.git` beside the build,
+  where any git tool opens it, and commits the build as it is.
 - **Changes made outside PoB.** The host compares a build's file with what
   it last read or wrote (`FsStore::look`): when the build is opened (with
   the newest version), while it is open (its time and size, twice a
