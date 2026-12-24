@@ -105,6 +105,14 @@ fn jobs_hold_up_nothing() {
                 .any(|j| j["id"] == id),
             "{jobs}"
         );
+        // The newest first, with the UI's name of its build and who began it
+        let job = &jobs["ok"]["jobs"][0];
+        assert_eq!(job["id"], id, "{jobs}");
+        assert_eq!(job["running"], true, "{jobs}");
+        assert_eq!(job["build"], "RF", "{jobs}");
+        assert_eq!(job["by"], "test", "{jobs}");
+        assert!(job["phase"].is_string(), "{jobs}");
+        assert_eq!(jobs["ok"]["jobs"][1]["running"], false, "{jobs}");
         ask("cancel_job", json!({ "job": id }));
         assert_eq!(next(&ui)["ok"]["cancelled"], true);
         let r = answer(
