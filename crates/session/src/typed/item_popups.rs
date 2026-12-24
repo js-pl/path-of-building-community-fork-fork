@@ -594,6 +594,11 @@ impl<'d> TypedSession<'d> {
         Ok(json!([]))
     }
 
+    /// A rare as Craft Item makes it: its base with no affixes
+    pub fn new_rare(&self, base: &str) -> Result<Item> {
+        self.make_item(base, 3, "")
+    }
+
     /// `makeItem(base)` of `CraftItem`
     fn make_item(&self, name: &str, rarity: usize, title: &str) -> Result<Item> {
         let data = &self.data.game.items;
