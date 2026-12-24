@@ -629,6 +629,52 @@ function api.loadXml(req)
 	return { }
 end
 
+-- A character's JSON (GGG's `Character`), as the import tab imports one:
+-- the items and skills first, as it imports both from a code
+function api.importCharacter(req)
+	local character = json.decode(req.character)
+	character = character.character or character
+	if req.new then
+		main:SetMode("BUILD", false, req.name or character.name)
+		switchMode()
+	end
+	local tab = build().importTab
+	-- Deleting a bow or an item with Abyssal Sockets empties the slots of
+	-- its quiver or jewels, which then stay in the item list when `pairs`,
+	-- in the order LuaJIT seeds per process, visits those slots later. Here
+	-- they come first, so that all equipped items are deleted
+	local slots, orderedSlots, luaPairs = build().itemsTab.slots, build().itemsTab.orderedSlots, pairs
+	function pairs(t)
+		if t ~= slots then
+			return luaPairs(t)
+		end
+		local i = #orderedSlots + 1
+		return function()
+			i = i - 1
+			local slot = orderedSlots[i]
+			if slot then
+				return slot.slotName, slot
+			end
+		end
+	end
+	local ok, err = pcall(function()
+		if req.items ~= false then
+			tab:ImportItemsAndSkills(character, req.clearItems ~= false, req.clearSkills ~= false, req.ignoreWeaponSwap)
+		end
+		if req.tree ~= false then
+			tab:ImportPassiveTreeAndJewels(character, req.deleteJewels ~= false)
+		end
+	end)
+	pairs = luaPairs
+	if not ok then
+		error(err, 0)
+	end
+	-- Upstream leaves the options that use the level as they were until one
+	-- changes; the typed engine builds them with the imported level
+	build().configTab:BuildModList()
+	return { }
+end
+
 -- Build codes, as the import tab reads and writes them
 function api.loadCode(req)
 	local code = req.code:gsub("%s", "")

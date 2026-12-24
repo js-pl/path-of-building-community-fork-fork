@@ -105,6 +105,12 @@ impl TypedSession<'_> {
         Ok(json!([]))
     }
 
+    /// The session with another name for its build
+    pub fn named(mut self, name: String) -> Self {
+        self.name = name;
+        self
+    }
+
     /// `newBuild`: build mode opened without a file, as a new build
     pub fn new_build(data: &TypedData) -> Result<TypedSession<'_>> {
         let latest = data.game.latest_tree_version();

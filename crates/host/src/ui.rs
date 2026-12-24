@@ -20,17 +20,18 @@
 //! ```
 //!
 //! On connecting, a client is sent `{"event": "hello", ...}` with the
-//! build it shows. `loadXml`, `loadCode` and `newBuild` open a new build
-//! (they never replace one), and the client is sent `{"event": "open"}`.
-//! The host request `import` (`code` or `xml`) replaces the build shown,
-//! as one step on top of its history.
+//! build it shows. `loadXml`, `loadCode`, `newBuild` and
+//! `importCharacter` with `new` open a new build (they never replace one),
+//! and the client is sent `{"event": "open"}`. The host request `import`
+//! (`code` or `xml`) and `importCharacter` without `new` replace the build
+//! shown or parts of it, as one step on top of its history.
 
 use crate::FsStore;
 use crate::backup::{Backup, News};
 use crate::control::Call;
 use crate::store::{AGENTS_DIR, Page};
 use crate::ws::Out;
-use agent::engine::{OPENS_A_BUILD, committed_json, event_json};
+use agent::engine::{committed_json, event_json, label_of, opens_a_build};
 use agent::{Agent, BuildId, Owner, Store};
 use online::ggg::{Endpoints, Ggg};
 use online::login::{Character, Later, Login};
@@ -123,6 +124,16 @@ pub struct Host<'d> {
     asked: Vec<Asked>,
 }
 
+/// What an `importCharacter` from the account may say of the import
+const CHARACTER_OPTIONS: &[&str] = &[
+    "tree",
+    "items",
+    "deleteJewels",
+    "clearItems",
+    "clearSkills",
+    "ignoreWeaponSwap",
+];
+
 /// A client's request that is answered once GGG has
 struct Asked {
     client: u64,
@@ -133,8 +144,9 @@ struct Asked {
 enum Then {
     /// The account's characters
     List(Later<Vec<Character>>),
-    /// A character for the build shown when it was asked for
-    Import(BuildId, Later<String>),
+    /// A character for the build shown when it was asked for, with the
+    /// options of the import
+    Import(BuildId, J, Later<String>),
 }
 
 type R<T> = Result<T, String>;
@@ -276,12 +288,12 @@ impl<'d> Host<'d> {
                     Err(Disconnected) => Some(gone()),
                     Ok(r) => Some(r.map(|c| json!({ "characters": c }))),
                 },
-                Then::Import(build, rx) => match rx.try_recv() {
+                Then::Import(build, options, rx) => match rx.try_recv() {
                     Err(Empty) => None,
                     Err(Disconnected) => Some(gone()),
                     Ok(r) => {
                         let build = build.clone();
-                        Some(r.and_then(|c| self.import_character(&build, &c)))
+                        Some(r.and_then(|c| self.import_character(&build, &c, options)))
                     }
                 },
             };
@@ -302,13 +314,16 @@ impl<'d> Host<'d> {
     /// GGG's documented `character` object as JSON text, which the session
     /// command `importCharacter` turns into the build. The one place where
     /// the login and the import meet.
-    fn import_character(&mut self, build: &BuildId, character: &str) -> R<J> {
-        let req = json!({ "cmd": "importCharacter", "character": character });
+    fn import_character(&mut self, build: &BuildId, character: &str, options: &J) -> R<J> {
+        let mut req = json!({ "cmd": "importCharacter", "character": character });
+        // Into the build shown only: no `new` or `name` from here
+        for key in CHARACTER_OPTIONS {
+            if let Some(v) = options.get(key) {
+                req[*key] = v.clone();
+            }
+        }
         let mut a = self.agent.engine(build, &req);
         match a["error"].as_str() {
-            Some(e) if e.contains(session::typed::NOT_PORTED) => {
-                Err("this version can't make a build of a character yet".into())
-            }
             Some(e) => Err(e.to_string()),
             None => Ok(a["ok"].take()),
         }
@@ -570,15 +585,16 @@ impl<'d> Host<'d> {
         }
         let id = match newest {
             Some((_, name)) => BuildId::user(name),
-            None => self.new_build(&json!({ "cmd": "newBuild" }))?,
+            None => self.new_build(&json!({ "cmd": "newBuild" }))?.0,
         };
         self.default_build = Some(id.name.clone());
         Ok(id)
     }
 
-    /// Makes a new user build from a `loadXml`, `loadCode` or `newBuild`
-    /// request, under a name no build has
-    fn new_build(&mut self, req: &J) -> R<BuildId> {
+    /// Makes a new user build from a request that opens one
+    /// ([`opens_a_build`]), under a name no build has; the build and the
+    /// engine's answer
+    fn new_build(&mut self, req: &J) -> R<(BuildId, J)> {
         let mut s = Dispatcher::typed(self.data);
         let a: J =
             serde_json::from_str(&s.request(&req.to_string())?).map_err(|e| e.to_string())?;
@@ -602,12 +618,13 @@ impl<'d> Host<'d> {
         let store = self.agent.store_mut();
         let id = store.free_name(name);
         let label = match req["cmd"].as_str() {
-            Some("newBuild") => "new build",
-            _ => "import",
+            Some("newBuild") => "new build".to_string(),
+            Some("importCharacter") => label_of(req),
+            _ => "import".to_string(),
         };
-        store.add(&id, &xml, label)?;
+        store.add(&id, &xml, &label)?;
         self.backup.touched(&id.name);
-        Ok(id)
+        Ok((id, a))
     }
 
     /// Answers a client's message; `None` when [`Host::poll_login`] does
@@ -653,7 +670,12 @@ impl<'d> Host<'d> {
                 let name = msg["args"]["name"]
                     .as_str()
                     .ok_or("importCharacter names a character")?;
-                Ok(Then::Import(build, self.login.character(name, now)?))
+                let options = msg["args"]["options"].clone();
+                Ok(Then::Import(
+                    build,
+                    options,
+                    self.login.character(name, now)?,
+                ))
             })()),
             _ => None,
         }
@@ -678,11 +700,15 @@ impl<'d> Host<'d> {
             .and_then(|c| c.build.clone())
             .ok_or("no build is open")?;
         if let Some(req) = msg.get("req") {
-            let c = req["cmd"].as_str().unwrap_or_default();
-            if OPENS_A_BUILD.contains(&c) {
-                let id = self.new_build(req)?;
+            if opens_a_build(req) {
+                let (id, answer) = self.new_build(req)?;
                 self.open(client, id.clone())?;
-                return Ok(json!({ "ok": { "build": ui_name(&id) } }));
+                let mut opened = json!({ "build": ui_name(&id) });
+                // What of a character was left out
+                if let Some(skipped) = answer["ok"].get("skipped") {
+                    opened["skipped"] = skipped.clone();
+                }
+                return Ok(json!({ "ok": opened }));
             }
             let mut a = self.agent.engine(&build, req);
             let (version, name) = self.agent.version(&build).unwrap_or_default();

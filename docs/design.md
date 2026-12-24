@@ -406,7 +406,7 @@ each optimisation's numbers are in `docs/progress.md`.
 4. **Frontend MVP.** Done: import a build code or XML, stat sidebar, passive
    tree with node power, calcs tab with breakdowns.
 5. **Full frontend.** Skills, items (including crafting), config, notes, party,
-   compare and the remaining features. Character import via OAuth, then trade.
+   compare and the remaining features. Character import, then trade.
    Done: skills (socket groups, gems, main skill, Full DPS), items (slots,
    item sets, items from text, unique, rare and viscera templates, tooltips, and
    crafting with upstream's item editor: bases, affixes, variants, quality,
@@ -415,8 +415,9 @@ each optimisation's numbers are in `docs/progress.md`.
    copied from the submodule at build time), skill and config sets, export
    (code, link, XML) and builds saved in the browser. Compare
    (another build beside this one). The trade search as a link to the official
-   site. On the host, currency prices and the OAuth login for character import
-   (it needs a registered client id).
+   site. Character import from the JSON of GGG's documented API
+   (`importCharacter`), pasted, from a file or, on the host, after an OAuth
+   login (it needs a registered client id). On the host, currency prices.
 6. **Sync.** With the `sync` skill (`.claude/skills/sync/SKILL.md`), on
    request, against the oracle.
 7. **Typed engine.** Done for everything the engine API serves: the typed

@@ -71,6 +71,14 @@ impl Ui {
         }
     }
 
+    /// The build shown, as saved
+    fn xml(&mut self) -> String {
+        let text = json!({ "id": 3, "req": { "cmd": "saveXml" } }).to_string();
+        self.h.handle(Msg::Ui { client: 1, text });
+        let r = self.polled(|v| v["id"] == 3);
+        r["ok"]["xml"].as_str().unwrap().to_string()
+    }
+
     /// A request GGG answers: its answer once polled
     fn later(&mut self, what: &str, args: J) -> J {
         let text = json!({ "id": 2, "host": what, "args": args }).to_string();
@@ -189,7 +197,14 @@ fn a_login_only_the_ui_has() {
         let body = match a.line.as_str() {
             "POST /oauth/token" => json!({ "access_token": ACCESS, "token_type": "bearer" }),
             "GET /api/character" => json!({ "characters": [{ "name": "MadeUp" }] }),
-            _ => json!({ "character": { "name": "MadeUp", "level": 1 } }),
+            _ => json!({ "character": { "name": "MadeUp", "class": "Witch", "level": 12,
+                "equipment": [
+                    { "id": "a", "inventoryId": "Ring", "frameType": 2, "name": "Made Up Loop",
+                      "typeLine": "Ruby Ring", "ilvl": 5, "explicitMods": ["+20 to maximum Life"] },
+                    { "id": "b", "inventoryId": "Helm", "frameType": 0, "name": "",
+                      "typeLine": "No Such Hat", "ilvl": 5 },
+                ],
+                "passives": { "hashes": [] } } }),
         };
         (200, String::new(), body.to_string())
     });
@@ -224,9 +239,26 @@ fn a_login_only_the_ui_has() {
 
     let r = ui.later("characters", json!({}));
     assert_eq!(r["ok"]["characters"][0]["name"], "MadeUp", "{r}");
-    // Fetched and handed to `importCharacter`
-    let r = ui.later("importCharacter", json!({ "name": "MadeUp" }));
-    assert!(r.get("ok").is_some() || r["error"].is_string(), "{r}");
+    // Fetched and imported into the build shown, with the options given
+    let before = ui.xml();
+    let options = json!({ "tree": false, "items": false });
+    let r = ui.later(
+        "importCharacter",
+        json!({ "name": "MadeUp", "options": options }),
+    );
+    assert!(
+        r["error"].as_str().unwrap().contains("nothing to import"),
+        "{r}"
+    );
+    assert_eq!(ui.xml(), before);
+    // `new` isn't one of them
+    let options = json!({ "tree": false, "new": true });
+    let r = ui.later(
+        "importCharacter",
+        json!({ "name": "MadeUp", "options": options }),
+    );
+    assert_eq!(r["ok"]["skipped"], json!(["No Such Hat"]), "{r}");
+    assert!(ui.xml().contains("Made Up Loop"));
     assert_eq!(f.asked().last().unwrap().line, "GET /api/character/MadeUp");
     let r = ui.later("importCharacter", json!({ "name": "Other" }));
     assert!(r["error"].as_str().unwrap().contains("no character"), "{r}");

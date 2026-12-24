@@ -1,154 +1,137 @@
-// Importing a character of the user's Path of Exile account, on the host
-// only: it logs in at GGG in the user's own browser and keeps the access in
-// memory (crates/online/src/login.rs). This page never sees it.
+// Import a character from its JSON (upstream's character import, without
+// the download). The options and the import itself are for any source of
+// characters: `CharacterOptionsForm` and `importCharacter`.
 
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { engine } from "../app";
-import type { HostTransport } from "../engine/client";
-import { ConfirmDialog } from "./Dialog";
-import { Empty } from "./load";
+import { type CharacterOptions, characterDefaults, importCharacter, readCharacter, tooLarge } from "../engine/characterImport";
 
-type Login = {
-  // Whether there are a client id and a contact in the Options
-  available: boolean;
-  pending: boolean;
-  loggedIn: boolean;
-  account: string | null;
-  error: string | null;
-  notice: string;
+type Set = (o: CharacterOptions) => void;
+
+// What to import, and what of the open build it replaces
+export function CharacterOptionsForm({ value, set, intoNew }: { value: CharacterOptions; set: Set; intoNew: boolean }) {
+  const box = (key: keyof CharacterOptions, label: string, enabled = true) => (
+    <label class={enabled ? "" : "off"}>
+      <input
+        type="checkbox"
+        checked={value[key]}
+        disabled={!enabled}
+        onChange={(e) => set({ ...value, [key]: (e.target as HTMLInputElement).checked })}
+      />{" "}
+      {label}
+    </label>
+  );
+  return (
+    <div class="character-options">
+      <div>
+        {box("tree", "Passive tree and jewels")}
+        <div class="sub">{box("deleteJewels", "Delete all equipped jewels first", value.tree && !intoNew)}</div>
+      </div>
+      <div>
+        {box("items", "Items and skills")}
+        <div class="sub">
+          {box("clearItems", "Delete all equipped items first", value.items && !intoNew)}
+          {box("clearSkills", "Delete all existing skills first", value.items && !intoNew)}
+          {box("ignoreWeaponSwap", "Leave out the weapon swap", value.items)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type Props = {
+  // Opens another build after asking about unsaved changes
+  leaving: (go: () => Promise<void>) => Promise<void>;
+  // Shows the build as it is now
+  changed: () => void;
 };
-type Character = { name: string; class: string; league: string | null; level: number };
 
-const message = (e: unknown) => String(e instanceof Error ? e.message : e);
-
-export function CharacterImport({ host, onImported }: { host: HostTransport; onImported: () => void }) {
-  const [login, setLogin] = useState<Login | null>(null);
-  // Where to log in, once a login was begun
-  const [url, setUrl] = useState<string | null>(null);
-  const [characters, setCharacters] = useState<Character[] | null>(null);
-  const [name, setName] = useState("");
-  const [asking, setAsking] = useState(false);
+export function CharacterImport({ leaving, changed }: Props) {
+  const [input, setInput] = useState("");
+  // An opened file takes the place of the pasted text
+  const [file, setFile] = useState<{ name: string; text: string } | null>(null);
+  const [options, setOptions] = useState(characterDefaults);
+  const [target, setTarget] = useState<"this" | "new">("this");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{ error?: string; note?: string }>({});
 
-  useEffect(() => {
-    let gone = false;
-    const look = () =>
-      host.host<Login>("loginState").then(
-        (l) => {
-          if (gone) return;
-          setLogin(l);
-          if (!l.pending) setUrl(null);
-          if (!l.loggedIn) setCharacters(null);
-        },
-        (e) => !gone && setError(message(e)),
-      );
-    void look();
-    const end = host.onEvent((e) => e.event === "login" && void look());
-    return () => {
-      gone = true;
-      end();
-    };
-  }, []);
+  const text = file?.text ?? input;
+  const checked = readCharacter(text);
+  const ready = !!checked?.valid && !busy && (options.tree || options.items);
 
-  const run = async (f: () => Promise<void>) => {
+  const run = async () => {
     setBusy(true);
-    setError(null);
+    setResult({});
     try {
-      await f();
+      const skipped = await importCharacter(engine, text, options, target);
+      const left = skipped.length ? ` Left out, as PoB does not know them: ${skipped.join(", ")}.` : "";
+      setInput("");
+      setFile(null);
+      setResult({ note: `Imported ${checked?.detail}.${left}` });
+      changed();
     } catch (e) {
-      setError(message(e));
+      setResult({ error: String(e instanceof Error ? e.message : e) });
     } finally {
       setBusy(false);
     }
   };
-  const list = () =>
-    run(async () => {
-      const r = await host.host<{ characters: Character[] }>("characters");
-      setCharacters(r.characters);
-      setName(r.characters[0]?.name ?? "");
-    });
-  const importIt = () =>
-    run(async () => {
-      await host.host("importCharacter", { name });
-      onImported();
-    });
 
-  if (!login) return error ? <p class="error">{error}</p> : null;
   return (
     <section class="character-import">
       <h3>Import a character</h3>
-      {!login.available ? (
-        <p>
-          Importing a character from your Path of Exile account needs an application registered with Grinding Gear Games, and GGG isn't taking new
-          ones now. If you have one of your own, a public client, put its client id and your contact in the Options. Without one, import a build
-          by its code or link above.
-        </p>
-      ) : login.loggedIn ? (
-        <>
-          <p role="status">Logged in{login.account ? ` as ${login.account}` : ""}.</p>
-          {characters?.length === 0 ? <Empty>This account has no characters.</Empty> : null}
-          <div class="buttons">
-            {characters?.length ? (
-              <>
-                <select aria-label="Character" value={name} disabled={busy} onChange={(e) => setName((e.target as HTMLSelectElement).value)}>
-                  {characters.map((c) => (
-                    <option key={c.name} value={c.name}>
-                      {`${c.name}: level ${c.level} ${c.class}${c.league ? `, ${c.league}` : ""}`}
-                    </option>
-                  ))}
-                </select>
-                <button onClick={() => setAsking(true)} disabled={busy || !name}>
-                  Import to this build
-                </button>
-              </>
-            ) : null}
-            <button onClick={list} disabled={busy}>
-              {busy ? "Asking GGG…" : characters ? "Look again" : "Show my characters"}
-            </button>
-            <button onClick={() => void run(async () => void (await host.host("logOut")))}>Log out</button>
-          </div>
-          <p class="muted">
-            The login is kept in memory only, until you log out or the host stops. You can also revoke it on your Path of Exile profile, under
-            applications.
-          </p>
-        </>
-      ) : (
-        <>
-          <p>
-            You log in at pathofexile.com, not here, and allow this app to see your account's name and characters. GGG warns there that it can't
-            tell which app is asking, as for every app on a computer.
-          </p>
-          <div class="buttons">
-            {url ? (
-              <a href={url} target="_blank" rel="noopener noreferrer">
-                Continue at pathofexile.com
-              </a>
-            ) : (
-              <button disabled={busy} onClick={() => void run(async () => setUrl((await host.host<{ url: string }>("login")).url))}>
-                {login.pending ? "Go on logging in" : "Log in"}
-              </button>
-            )}
-            {login.pending ? <button onClick={() => void run(async () => void (await host.host("logOut")))}>Cancel</button> : null}
-          </div>
-          {login.pending ? <p role="status">Waiting for you to log in…</p> : null}
-          {login.error ? <p class="error">{login.error}</p> : null}
-        </>
-      )}
-      {error ? <p class="error">{error}</p> : null}
-      <p class="muted">{login.notice}</p>
-      {asking ? (
-        <ConfirmDialog
-          title="Character Import"
-          text={
-            engine.hosted?.history
-              ? `This replaces what this build has with ${name}'s passive tree, items and skills. The build as it is now is kept in its history.`
-              : `This replaces what this build has with ${name}'s passive tree, items and skills.`
-          }
-          choices={[{ label: "Import", danger: !engine.hosted?.history, run: () => void importIt() }]}
-          onClose={() => setAsking(false)}
-        />
-      ) : null}
+      <p id="character-hint">
+        Enter a character's JSON or open its file: the answer of the official Path of Exile API for one character, which a tool you signed in to with your account can
+        save for you.
+      </p>
+      <textarea
+        rows={4}
+        aria-labelledby="character-hint"
+        value={input}
+        disabled={!!file}
+        onInput={(e) => {
+          setInput((e.target as HTMLTextAreaElement).value);
+          setResult({});
+        }}
+      />
+      <p class="import-state" role="status">
+        {file ? (
+          <>
+            {file.name}{" "}
+            <button class="small" onClick={() => setFile(null)}>
+              Remove
+            </button>{" "}
+          </>
+        ) : null}
+        {checked ? <span class={checked.valid ? "good" : "error"}>{checked.detail}</span> : null}
+        {result.error ? <span class="error"> {result.error}</span> : null}
+        {result.note ? <span> {result.note}</span> : null}
+      </p>
+      <CharacterOptionsForm value={options} set={setOptions} intoNew={target === "new"} />
+      <div class="buttons">
+        <select aria-label="Character goes into" value={target} onChange={(e) => setTarget((e.target as HTMLSelectElement).value as "this" | "new")}>
+          <option value="this">Into this build</option>
+          <option value="new">Into a new build</option>
+        </select>
+        <button disabled={!ready} onClick={() => void (target === "new" ? leaving(run) : run())}>
+          {busy ? "Importing…" : "Import character"}
+        </button>
+        <label class="file">
+          Open .json file
+          <input
+            type="file"
+            accept=".json,application/json"
+            onChange={async (e) => {
+              const el = e.target as HTMLInputElement;
+              const f = el.files?.[0];
+              const large = f && tooLarge(f.size);
+              setResult(large ? { error: large } : {});
+              if (f && !large) setFile({ name: f.name, text: await f.text() });
+              // The same file can be opened again
+              el.value = "";
+            }}
+          />
+        </label>
+      </div>
     </section>
   );
 }

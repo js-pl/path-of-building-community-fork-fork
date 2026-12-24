@@ -709,6 +709,16 @@ impl SkillData {
         self.gem_for_base_name.get(name).and_then(|id| self.gem(id))
     }
 
+    /// The Vaal gem of a skill gem (`gemGrantedEffectIdForVaalGemId` of its
+    /// granted effect)
+    pub fn vaal_gem_of(&self, gem: &Gem) -> Option<&Arc<Gem>> {
+        self.gems.iter().find(|g| {
+            g.vaal_gem
+                && (g.secondary_granted_effect.as_ref())
+                    .is_some_and(|e| e.id == gem.granted_effect.id)
+        })
+    }
+
     /// `SkillsTabClass:FindImbuedSupport(name)`: the support of a saved name,
     /// or of an imported one, which may end in "Support"
     pub fn find_imbued_support(&self, name: &str) -> Option<&Arc<Gem>> {
