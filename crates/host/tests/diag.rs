@@ -45,14 +45,14 @@ fn ask(port: u16, whole: bool) -> Result<(), String> {
         )
     };
     let mut s = TcpStream::connect(("127.0.0.1", port)).map_err(|e| at("connect", 0, e))?;
+    let (path, none) = ("/", "");
     if whole {
         let r = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
         s.write_all(r.as_bytes()).map_err(|e| at("write", 0, e))?;
     } else {
         write!(
             s,
-            "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}Connection: close\r\n\r\n",
-            "/", ""
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{none}Connection: close\r\n\r\n"
         )
         .map_err(|e| at("write", 0, e))?;
     }
