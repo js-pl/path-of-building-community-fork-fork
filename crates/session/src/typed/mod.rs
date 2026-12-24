@@ -5,6 +5,8 @@
 
 mod build_controls;
 mod calcs;
+pub mod character_import;
+mod character_items;
 mod compare;
 mod compare_config;
 mod compare_items;

@@ -37,6 +37,7 @@ if the files differ from what upstream produces.
 | `api.lua` | The engine API's commands (`{"cmd": ...}`), driving upstream's build mode the way its UI does; the typed engine answers the same JSON |
 | `json.lua` | The exact JSON encoder both use |
 | `session.lua` | The engine API (`api.lua`) on upstream on LuaJIT, JSON lines on stdin and stdout, with requests of its own; see [The live oracle](#the-live-oracle) |
+| `character.lua` | A made-up character (GGG's `Character` JSON) from the open build, for the character import's tests |
 | `values.lua` | Upstream's tables for the tests of typed structures (`crates/equivalence/tests/{item,tree,game_data}.rs`): items, passive trees, the data table, encoded with their sharing and functions and read back by `equivalence::lua_json` |
 | `luacov.lua` | luacov config: `Modules/Calc*.lua` and `Modules/ModParser.lua` |
 | `run.py` | Reads `corpus/corpus.toml` and runs the scripts above |
@@ -55,6 +56,7 @@ API it answers requests of its own, by the start of the line:
 | `{"cmd":"oracleCalculator","xml":..,"id":..,"cases":[..]}` | loads a build and answers `calcsTab.miscCalculator`: the base outputs and `calcFunc(override)`'s per case, nodes and items by id | `crates/equivalence/tests/calculator.rs` |
 | `{"cmd":"oracleModWeights","xml":..,"id":..,"cases":[..]}` | loads a build and answers `TradeQueryGenerator`'s mod weights per case (a slot, stat weights, the trade popup's options), each group of mods weighed by key | `crates/equivalence/tests/mod_weights.rs` |
 | `{"cmd":"oracleValue","fn":..,"params":..}` | one of `values.lua`'s values | `crates/equivalence/tests/{item,tree,game_data}.rs` |
+| `{"cmd":"oracleCharacter","xml":..,"id":..,"guardian":true}` | loads a build and answers a made-up character of it, in the form of GGG's API (`character.lua`), with an Animated Guardian or cluster jewels (`"withClusters":true`) when asked | `crates/session/tests/character.rs` |
 | `{"cmd":"oracleLastError"}` | the last error with its source position (the answers leave it out, as the typed engine's errors have none) | the session test, to tell upstream failures apart |
 
 The session test (`crates/session/tests/typed.rs`) takes it as its only

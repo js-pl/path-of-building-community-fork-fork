@@ -211,6 +211,18 @@ local function oracleModWeights(req)
 	return '{"ok":' .. toJSON(res) .. '}'
 end
 
+-- `{"cmd":"oracleCharacter","xml":..,"id":..,"guardian":true}` loads a
+-- build and answers a made-up character of it (character.lua), the input
+-- of the character import's tests (crates/session/tests/character.rs)
+local exportCharacter = dofile(oracleDir .. "/character.lua")
+local function oracleCharacter(req)
+	local ok, res = pcall(function()
+		loadBuildFromXML(req.xml, req.id or "character")
+		return exportCharacter(build, req)
+	end)
+	return dkjson.encode(ok and { ok = res } or { error = tostring(res) })
+end
+
 local lastError
 for line in io.lines() do
 	if line:match('^{"cmd":"oracleOutputs"') then
@@ -221,6 +233,9 @@ for line in io.lines() do
 		out:flush()
 	elseif line:match('^{"cmd":"oracleModWeights"') then
 		out:write(oracleModWeights(dkjson.decode(line)), "\n")
+		out:flush()
+	elseif line:match('^{"cmd":"oracleCharacter"') then
+		out:write(oracleCharacter(dkjson.decode(line)), "\n")
 		out:flush()
 	elseif line:match('^{"cmd":"oracleValue"') then
 		out:write(oracleValue(dkjson.decode(line)), "\n")
