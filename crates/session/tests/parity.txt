@@ -339,7 +339,6 @@
 {"cmd": "skills"}
 {"cmd": "control", "path": "skills.imbuedSupport", "text": "Added Fire Damage"}
 {"cmd": "skills"}
-{"cmd": "skills"}
 {"cmd": "control", "path": "skills.imbuedSupport", "text": "["}
 {"cmd": "control", "path": "skills.imbuedSupport", "text": "added"}
 {"cmd": "control", "path": "skills.imbuedSupport", "text": ""}
