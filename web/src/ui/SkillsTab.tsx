@@ -5,13 +5,15 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import { reportContext } from "./context";
 import type { TabProps } from "../app";
 import { engine } from "../app";
-import type { Gem, Skills, TooltipLine } from "../engine/types";
+import type { Control, Gem, Skills, TooltipLine } from "../engine/types";
 import { ColorText, stripColors } from "./ColorText";
+import { ControlTip } from "./ControlTip";
 import { TooltipView } from "./Tooltip";
 import { listKeys, rowTab } from "./keys";
 import { Answer, Check, Select, Text } from "./Field";
 import { CopyButton, Empty, Loading, useLoad } from "./load";
 
+type Controls = Record<string, Control | undefined>;
 type GemInfo = { name: string; support: boolean; color?: number; tags?: string };
 
 let gemListCache: Promise<GemInfo[]> | null = null;
@@ -37,7 +39,21 @@ export function SkillsTab({ act, rev }: TabProps) {
       .catch(() => setTip(null));
   }, [skills, sel]);
 
+  // The engine's shown group, whose gem slots its tooltips and the imbued
+  // support are of
+  useEffect(() => {
+    engine
+      .call<Controls>("controls", { paths: ["skills.groupList"] })
+      .then((c) => setSel(c["skills.groupList"]?.sel ?? 1))
+      .catch(() => undefined);
+  }, []);
+  const pick = (index: number) => {
+    setSel(index);
+    return act("control", { path: "skills.groupList", sel: index });
+  };
+
   const gemNames = useMemo(() => gems.map((g) => g.name), [gems]);
+  const supportNames = useMemo(() => gems.filter((g) => g.support).map((g) => g.name), [gems]);
 
   if (!skills) return <Loading what="skills" from={loaded} />;
   const group = skills.groups[sel - 1];
@@ -60,7 +76,7 @@ export function SkillsTab({ act, rev }: TabProps) {
             <button
               onClick={async () => {
                 const r = await act<{ index: number }>("addSocketGroup");
-                if (r) setSel(r.index);
+                if (r) await pick(r.index);
               }}
             >
               New group
@@ -76,7 +92,7 @@ export function SkillsTab({ act, rev }: TabProps) {
                   checked={skills.mainSocketGroup === i + 1}
                   onChange={() => act("setMainSocketGroup", { index: i + 1 })}
                 />
-                <button class="row" aria-pressed={i + 1 === sel} tabIndex={rowTab(i, sel - 1)} onClick={() => setSel(i + 1)}>
+                <button class="row" aria-pressed={i + 1 === sel} tabIndex={rowTab(i, sel - 1)} onClick={() => pick(i + 1)}>
                   <ColorText text={g.displayLabel || g.label || "<No active skills>"} />
                   {g.slot ? <span class="slot"> ({g.slot})</span> : null}
                   {g.includeInFullDPS ? <span class="fulldps" title="Included in Full DPS"> FD</span> : null}
@@ -121,11 +137,23 @@ export function SkillsTab({ act, rev }: TabProps) {
                 <Check value={group.includeInFullDPS} onPick={(v) => act("setSocketGroup", { index: sel, includeInFullDPS: v })} />
                 Include in Full DPS
               </label>
+              <label title={group.slot ? undefined : "Socket the group in an item first"}>
+                Imbued support{" "}
+                <Text
+                  list="support-names"
+                  disabled={!group.slot}
+                  value={group.imbuedSupport ?? ""}
+                  onPick={async (v) => {
+                    await pick(sel);
+                    await act("control", v.trim() ? { path: "skills.imbuedSupport", text: v } : { path: "skills.imbuedSupportClear", click: true });
+                  }}
+                />
+              </label>
               <CopyButton label="Copy" text={async () => (await engine.call<{ text: string }>("copySocketGroup", { index: sel })).text} />
               <button
                 onClick={async () => {
                   await act("removeSocketGroup", { index: sel });
-                  setSel(Math.max(1, sel - 1));
+                  await pick(Math.max(1, sel - 1));
                 }}
               >
                 Delete group
@@ -138,6 +166,11 @@ export function SkillsTab({ act, rev }: TabProps) {
             ) : null}
             <datalist id="gem-names">
               {gemNames.map((n) => (
+                <option key={n} value={n} />
+              ))}
+            </datalist>
+            <datalist id="support-names">
+              {supportNames.map((n) => (
                 <option key={n} value={n} />
               ))}
             </datalist>
@@ -169,10 +202,14 @@ export function SkillsTab({ act, rev }: TabProps) {
                       <Text type="number" aria-label="Level" min={1} max={40} value={g.level} onPick={(v) => setGem(i + 1, { level: Number(v) })} />
                     </td>
                     <td data-label="Quality">
-                      <Text type="number" aria-label="Quality" min={0} max={23} value={g.quality} onPick={(v) => setGem(i + 1, { quality: Number(v) })} />
+                      <ControlTip path={`skills.gemSlot${i + 1}Quality`} rev={rev}>
+                        <Text type="number" aria-label="Quality" min={0} max={23} value={g.quality} onPick={(v) => setGem(i + 1, { quality: Number(v) })} />
+                      </ControlTip>
                     </td>
                     <td data-label="Enabled">
-                      <Check aria-label="Enabled" value={g.enabled} onPick={(v) => setGem(i + 1, { enabled: v })} />
+                      <ControlTip path={`skills.gemSlot${i + 1}Enable`} rev={rev}>
+                        <Check aria-label="Enabled" value={g.enabled} onPick={(v) => setGem(i + 1, { enabled: v })} />
+                      </ControlTip>
                     </td>
                     <td data-label="Count">
                       <Text type="number" aria-label="Count" min={1} value={g.count ?? 1} onPick={(v) => setGem(i + 1, { count: Number(v) })} />
