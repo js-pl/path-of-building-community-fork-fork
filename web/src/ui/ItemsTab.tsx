@@ -6,7 +6,7 @@
 
 import { Fragment } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { reportContext } from "./context";
+import { hoverable, reportContext } from "./context";
 import type { TabProps } from "../app";
 import { engine } from "../app";
 import { sinceNow } from "../engine/edits";
@@ -17,6 +17,7 @@ import { listKeys, rowTab } from "./keys";
 import { Answer, Select } from "./Field";
 import { CopyButton, Empty, Loading, useLoad } from "./load";
 import { TooltipView, useTips } from "./Tooltip";
+import { TradeDialog } from "./TradeDialog";
 import { isNotPorted } from "../engine/client";
 import { NotPorted, notPortedTitle } from "./NotPorted";
 
@@ -53,6 +54,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
   const [display, setDisplay] = useState<DisplayItem | null>(null);
   const [db, setDb] = useState<{ kind: string; list: Template[] | null } | null>(null);
   const [dbSearch, setDbSearch] = useState("");
+  const [trade, setTrade] = useState(false);
 
   useEffect(() => reportContext({ selection: selected === null ? null : { item: selected } }), [selected]);
   useEffect(() => {
@@ -100,6 +102,9 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
     <Answer.Provider value={items}>
       <div class="items-tab">
         <div class="slots">
+          <button class="trade-button" title="A link to a search on the official trade site for better items for this build" onClick={() => setTrade(true)}>
+            Trade for these items
+          </button>
           {items.itemSets.length > 1 ? (
             <Select aria-label="Item set" value={String(items.activeItemSet)} onPick={(v) => act("selectItemSet", { id: Number(v) })}>
               {items.itemSets.map((s) => (
@@ -120,7 +125,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
                         <th colSpan={2}>Wickerman:</th>
                       </tr>
                     ) : null}
-                    <tr {...(s.item ? tips.on(`${s.name}:${s.item}`, itemTip(s.item, s.name)) : {})}>
+                    <tr {...(s.item ? { ...hoverable({ slot: s.name }), ...tips.on(`${s.name}:${s.item}`, itemTip(s.item, s.name)) } : {})}>
                       <th>{s.label}</th>
                       <td>
                         <Select
@@ -151,7 +156,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
           <h3>All items</h3>
           <ul onKeyDown={listKeys}>
             {items.items.map((i, n) => (
-              <li key={i.id} class={selected === i.id ? "selected" : ""}>
+              <li key={i.id} class={selected === i.id ? "selected" : ""} {...hoverable({ item: i.id })}>
                 <button
                   class="row"
                   aria-pressed={selected === i.id}
@@ -249,6 +254,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
             </>
           )}
         </div>
+        {trade ? <TradeDialog slots={items.slots} first={items.slots.find((s) => s.shown && s.item && s.item === selected)?.name} onClose={() => setTrade(false)} /> : null}
         {tips.view}
       </div>
     </Answer.Provider>

@@ -38,12 +38,14 @@ pub mod schema;
 mod search;
 pub mod store;
 pub mod text;
+mod trade;
 pub mod ui;
 mod uniques;
 mod version;
 mod write;
 
 pub use grant::{AGENT_PREFIX, Grant, agent_dir_name};
+pub use jobs::Cancel;
 pub use store::{BuildId, Edit, Entry, MemStore, Outside, Owner, Step, Store};
 pub use version::content_hash;
 pub use write::{LOADOUT, totals};
@@ -90,6 +92,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "an item (pasted text or an id from `items`) in a slot, evaluated exactly on a copy of the build, and the mod weights of the slot; changes nothing",
     ),
     (
+        "trade_link",
+        "a link to the official trade site with a weighted search for a better item for a slot, for the user to open; what it searches for, as estimates; searches, opens and buys nothing itself",
+    ),
+    (
         "eval",
         "variants of the build, each a list of changes as `apply` takes them, evaluated exactly on copies on all cores: one row per variant with the stats, their changes and the warnings each adds; changes nothing",
     ),
@@ -127,7 +133,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ),
     (
         "ui_context",
-        "what the user is looking at in the UI: the build, the tab and the node, item, socket group, calcs cell or config option selected or hovered",
+        "what the user is looking at in the UI: the build, the tab and the node, item, socket group, calcs cell or config option selected, and the item, gem or socket group the pointer is over (`hovered`)",
     ),
     (
         "history",
@@ -394,6 +400,11 @@ impl<'d, S: Store> Agent<'d, S> {
                 let id = grant.resolve(build)?;
                 let name = grant.api_name(&id);
                 self.evaluate_item(&id, name, req)
+            }
+            "trade_link" => {
+                let id = grant.resolve(build)?;
+                let name = grant.api_name(&id);
+                self.trade_link(&id, name, req)
             }
             "eval" | "assumptions" | "best" | "improve" => {
                 let id = grant.resolve(build)?;

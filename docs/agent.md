@@ -197,7 +197,7 @@ marked untrusted.
 | `pob mcp` | native, spawned by a local harness | MCP over stdio, passed to the host over the control socket; starts a host if none runs |
 | `pob ctl` | native, run by the user | the agent API on the command line, for the user's own scripts |
 | `pob agent <harness>` | native, in the user's terminal | starts the default container with its MCP config and token, and attaches the terminal to the harness in it |
-| the default container | Podman | the harness, a proxy beside it, defensive defaults (below); built from a Containerfile in this repository |
+| the default container | Podman, or Docker | the harness, a proxy beside it, defensive defaults (below); built from a Containerfile in this repository |
 | `crates/agent` | inside the host | the agent API's verbs, grants and agent directories; no I/O, so it also builds for wasm |
 | `crates/session`, `crates/engine` | inside the host, or in the browser's workers | exist today |
 
@@ -249,8 +249,10 @@ server's `instructions`, which harnesses pass on.
 ### The default container
 
 One Podman setup, built from a Containerfile in this repository, so the
-safe way is also the easy way. Docker can run the same image. Its
-defaults are defensive, and each can be changed in the host's config:
+safe way is also the easy way. Docker runs the same images where Podman
+isn't there ([below](#built-docker)). Its defaults are defensive; the
+engine, the allowed hosts and the limits can be changed in the app's
+settings ([below](#built-the-containers-defaults-in-the-settings)):
 
 - **Rootless Podman**, the harness as a non-root user; all capabilities
   dropped, `no-new-privileges`, the default seccomp profile, a read-only
@@ -284,8 +286,10 @@ can reach.
 - **The host** runs as a native Windows process. Its builds and history
   are under `%LOCALAPPDATA%`, the control socket is a named pipe only the
   user can open, and the web app is served on `127.0.0.1` as elsewhere.
-- **The default container** runs on Podman machine, in WSL 2. The agent
-  and proxy containers are the same Linux images as everywhere.
+- **The default container** runs on Podman machine, in WSL 2, or on
+  Docker Desktop. The agent and proxy containers are the same Linux images
+  as everywhere. The two points below are about Podman; Docker Desktop has
+  a [way to the host](#built-docker) of its own.
 - **Reaching the host.** NAT is WSL's default networking mode; mirrored
   (Windows 11 22H2 and later) is opted into with `networkingMode=mirrored`
   in `.wslconfig`'s `[wsl2]` section (checked November 2026: Microsoft
@@ -867,13 +871,13 @@ Step 7's second part:
 {"verb": "ui_context"}
 → {"ui": true, "build": "RF", "tab": "Tree", "version": "1a2b3c4d5e+2.4k2p9x", "clients": 1,
    "reported": "2 s ago", "selection": {"node": "Heart of Thunder #36634",
-   "kind": "Notable", "allocated": false}, "untrusted"?: {...}, "names": "..."}
+   "kind": "Notable", "allocated": false}, "hovered": null, "untrusted"?: {...}, "names": "..."}
    | {"ui": true, "build": null, "note": "the UI shows a build this connection wasn't granted"}
    | {"ui": false, "note": "no UI shows a build now"}
 ```
 
 - **What the UI reports.** Each client sends `{"host": "context",
-  "args": {"tab", "selection"}}`, debounced (300 ms, and only when it
+  "args": {"tab", "selection", "hovered"}}`, debounced (300 ms, and only when it
   changed): the tab when it is picked, the node hovered last on the
   Tree tab, the item selected on Items (`{"item": id}`; `{"slot": name}`
   is taken too), the socket group selected on Skills (`{"group": n,
@@ -883,6 +887,18 @@ Step 7's second part:
   (`{"option": var}`). Ids only: the host keeps a tab of the UI's own and a
   selection of those shapes (`agent::ui::selection`), and drops
   anything else. Showing another build clears the selection.
+- **What the pointer is over** is `hovered`, beside the selection and in
+  its form: an item of the Items tab's list (`{"item": id}`), a slot with
+  an item (`{"slot": name}`), a gem (`{"group": n, "gem": n}`) or a group
+  (`{"group": n}`) on Skills; `null` once the pointer leaves it, or
+  another tab or build is shown. The host takes these four shapes only
+  (`agent::ui::hovered`); the Tree tab's node is its selection, as above.
+  The page marks such rows with an attribute and has one listener for them
+  (`web/src/ui/context.ts`), so nothing renders and the engine isn't asked;
+  the report waits for the pointer to rest, so a sweep over a list sends
+  one. A report that only says the pointer left doesn't make its page the
+  one used last, as the pointer may have gone to another page. A finger
+  doesn't hover.
 - **"The build the UI shows"** is the build of the client the user used
   last (the one that sent a message last), else of the client heard
   from last; none without a client.
@@ -892,11 +908,13 @@ Step 7's second part:
   a group as `skills` gives it, with whether it is the main one; a calcs
   cell by its row and section with its value and the breakdown's formula,
   not the breakdown's tables, which name items; an option as `config`
-  gives it (value, choices) and whether it is set. The
+  gives it (value, choices) and whether it is set. What is hovered is
+  named the same way, a gem as `hovered_gem` where the selection has
+  `selected_gem`, its author's text under `untrusted.hovered`. The
   author's text (the item's name, the group's label, text typed into an
   option) only under
   `untrusted`. A build outside the caller's grant is not named, nor is
-  its tab or selection.
+  its tab, its selection or what is hovered.
 - **The UI moves no grant (decided by the owner: the builds an agent
   may edit are chosen when its session or token is made).**
   `ui_context` reports what the UI shows, but a request naming no build
@@ -913,12 +931,12 @@ Step 7's second part:
   widens no grant: an agent reaches another build only when the user
   grants it (`--build`, a new token).
 - Tests: `ui_context` in `crates/agent/tests/verbs.rs` (each selection,
+  what is hovered,
   the author's text under `untrusted` only, a build outside the grant,
   requests naming no build staying on the grant's first), `ui_context_and_the_default_build` in
   `crates/host/tests/web.rs` (the reports, the hellos with and without
-  `ui_build`, the admin request), and the Skills tab's context in
-  `web/tests/host-smoke.mjs`.
-- Not yet: a hovered item or gem (only the selected ones).
+  `ui_build`, the admin request), and the tabs' context in
+  `web/tests/host-smoke.mjs` (also how many reports hovering sends).
 
 ### Built: MCP
 
@@ -1014,8 +1032,32 @@ for HTTP, axum).
   control socket, which `pob mcp` uses, a request sent as `{"progress":
   true, "request": {...}}` gets `{"progress": <the job's state>}` lines
   before its answer; the hello's answer says `"progress": true` where the
-  host does this, so a `pob mcp` works with an older host too. Not yet: a
-  client's `notifications/cancelled` stops no search (`cancel` does).
+  host does this, so a `pob mcp` works with an older host too.
+- **Cancelling.** A client's `notifications/cancelled` names a request of
+  its own that still runs, on stdio or over HTTP. A `front`, `dominating`
+  or `respec` call that waits for its search stops the search, as `cancel`
+  does; a call that hasn't begun never does; `job` and `cancel` only stop
+  waiting, as another call, maybe another connection's, started the
+  search. Other verbs run to their end, an edit among them, and only their
+  answer is dropped. A cancelled request gets no answer: over HTTP its POST
+  is answered 202 without a body, or its SSE stream just ends. Whichever
+  comes first on the engine thread, the cancel or the answer, decides; so
+  a cancel that comes too late changes nothing and the answer, with the
+  job's id, is sent. Ids that are unknown (over HTTP also those of a
+  request that hasn't arrived) or answered are ignored, and `initialize`
+  isn't a tool call, so it can't be cancelled. Each stdio connection and
+  each HTTP session keeps its own requests (`mcp::Pending`), so none
+  reaches another's. `pob mcp` reads its input on a thread of its own, and
+  tells the host on a second connection to the control socket, as nothing
+  can be written to a Windows pipe while a thread waits in a read of it:
+  the hello's answer has `"cancel": <key>`, a random key only that
+  connection is told, a request is sent as `{"progress": ..., "request":
+  {...}, "seq": <n>}`, and `{"admin": {"cancel": {"key": <key>, "seq":
+  <n>}}}` cancels it, also when it overtakes the request. With an older
+  host, whose hello has no key, a search runs on and its call is answered;
+  only calls not sent yet are cancelled. Tests: `cancelled_on_stdio` and
+  `cancelled_with_an_older_host` in `crates/host/tests/mcp.rs`,
+  `cancelled_over_http` in `http.rs`.
 - **Off loopback.** Any `--listen` address but loopback warns that the
   token is all that guards the endpoint. Plain HTTP is served on loopback
   and on what counts as a container network: link-local addresses
@@ -1138,8 +1180,10 @@ where the design above was silent:
   saying it is not sandboxed. `--exec -- <command>` runs a command in the
   container instead of the harness (a shell, or the smoke test).
   Arguments after `--` otherwise go to the harness.
-- **Podman only** for now (`POB_PODMAN` names another binary). Without
-  Podman, `pob agent` says how to install it or to use `--no-container`.
+- **Podman, or Docker** where Podman doesn't run (`--engine
+  auto|podman|docker`, `auto` by default; `POB_PODMAN` and `POB_DOCKER`
+  name other binaries); see [Built: Docker](#built-docker). Without
+  either, `pob agent` says how to install one or to use `--no-container`.
 - `--clean` moves the run's agent directory to the trash when it ends
   ([above](#built-the-web-app-on-the-host)).
 - **The mark for `--no-container`**: it runs `pob mcp --unsandboxed`,
@@ -1148,8 +1192,6 @@ where the design above was silent:
   information for the user, and changes nothing the connection may do.
   Only connections known to be unsandboxed have it: a harness set up with
   `pob agents install` or a token may run in a sandbox of the user's own.
-- Not built yet: Docker; changing the defaults in the host's config (today they
-  are fixed, except `--allow`).
 
 The commands, on each platform:
 
@@ -1163,6 +1205,9 @@ pob agent claude --build RF
 # (NAT or mirrored networking), then once:
 podman machine init; podman machine start
 pob agent claude --build RF
+# with Docker (28.0 or later) and no Podman: the same, nothing to set up;
+# with both, Docker only when asked for:
+pob agent claude --build RF --engine docker
 # anywhere: the harness here, unsandboxed
 pob agent claude --build RF --no-container
 ```
@@ -1171,6 +1216,95 @@ The first run builds the images (a few minutes). Logging in is the
 harness's own, inside the container: Claude Code prints a URL and takes
 the code back; Codex logs in with `codex login --device-auth` (run `pob
 agent codex --exec -- codex login --device-auth` once).
+
+### Built: Docker
+
+`pob agent` runs the same two images with Docker (`Engine` in
+`crates/cli/src/container.rs`). Podman is used whenever `podman` runs, so
+nothing changes for who has it; one named with `POB_PODMAN` or asked for
+with `--engine` is never swapped for the other. A `docker` that is
+Podman's stand-in (podman-docker) is refused, as its flags are Podman's.
+
+What the sandbox needs, checked against Docker one by one:
+
+- **The network.** Docker's `--internal` network has no route out, but
+  gives the host an address on it, on which the agent would reach every
+  service of the host that listens on all addresses. The network is made
+  with `gateway_mode_ipv4=isolated`, which leaves that address out, and
+  without IPv6. The option came with Docker Engine 28.0, so **an older
+  Docker is refused**. The resolver Docker puts on every network can't be
+  turned off; since 26.0 it passes nothing on from an internal network.
+- **The proxy** is also on Docker's default network, `bridge`, its way
+  out. It refuses internal addresses as with Podman, so it leads to no
+  service of the host or of other containers.
+- **The proxies in `~/.docker/config.json`.** Docker's client sets them in
+  every container, over the image's variables and with any password in
+  them. `pob agent` gives the variables itself, which the client then
+  leaves alone.
+- **The daemon.** Rootless Podman has none. Docker's usually runs as root
+  without a user namespace: a uid in the container is the same uid on the
+  host. The limits on the agent are the same (no capabilities,
+  `no-new-privileges`, a read-only root), but a flaw that lets it out of
+  the container does more harm. `pob agent` **says so** at each start on
+  such a Docker; it doesn't on a rootless one, one with `userns-remap`, or
+  one in a virtual machine (Docker Desktop, or any on macOS and Windows).
+  Docker's agent image has `node` as uid 65533 rather than 1000, which is
+  most often the user's own on Linux, so what gets out isn't the user.
+- **Seccomp:** Docker's own profile is asked for (`seccomp=builtin`), as
+  the daemon's default can be changed to none.
+- **The limits.** Where the kernel or a rootless Docker without cgroup
+  delegation doesn't enforce one of memory, CPU and processes, Docker
+  drops it with a warning; `pob agent` says which.
+- **Files:** the two named volumes, as with Podman; Docker gives a new one
+  the owner of the image's directory. The route's socket is mounted into
+  the proxy alone; its mode lets the proxy's uid 65534 connect, and
+  `label=disable` works as with Podman where SELinux is on.
+- **The token** goes from `pob agent`'s environment, on no command line.
+  As with Podman, the container's configuration holds it until the run
+  ends, so who may use the Docker daemon can read it; they are as good as
+  root on the machine anyway.
+- **The images** are built with Docker's own builder, whatever `docker
+  buildx use` chose, and run with `--pull never`, so an image of the same
+  name in a registry is never taken.
+- **The daemon is this machine's.** One reached over TCP or SSH
+  (`DOCKER_HOST`, a context) is refused: the token and the login would go
+  to another machine, and the route's socket isn't there. So is a Docker
+  that runs Windows containers.
+- **The route to the host:** on Linux the mounted Unix socket. With Docker
+  Desktop (on Linux too) and with any Docker on macOS and Windows the
+  daemon is in a virtual machine, and the route is to
+  `host.docker.internal:8731`, which Docker Desktop passes to this
+  machine's loopback; WSL's networking mode doesn't matter there. The
+  relay is Podman's alone.
+
+Docker Desktop, macOS and Windows are untested, as is rootless Docker.
+
+### Built: the container's defaults in the settings
+
+`agent.engine`, `agent.allow`, `agent.memory`, `agent.cpus` and
+`agent.pids` in the app's settings file ([settings.md](settings.md)), set
+with `pob settings <key> <value>`:
+
+- **The command line goes first:** `--engine` is used instead of
+  `agent.engine`. `--allow` adds to `agent.allow`, as both add to the
+  harness's list. The limits have no option, as nobody changes them by the
+  run.
+- **Only what a user has a reason to change.** The dropped capabilities,
+  the read-only root filesystem, the networks, the mounts and the proxy's
+  refusal of internal addresses have no setting. A limit can be another
+  number but not none (0 is refused), and an entry of `agent.allow` is a
+  host or `*.domain`, never everything.
+- **Checked when used too**, as the file may be edited by hand: `pob
+  agent` stops at a value `pob settings` would refuse.
+- **An agent in the container can't widen its own sandbox.** The settings
+  file is the user's, in their config directory, and isn't mounted in the
+  container; no verb of the agent API reads or writes it; and the web
+  app's Options dialog changes the history's settings alone, so no page
+  widens the container either. A program that runs as the user can write
+  the file, like any of the user's. That includes **a harness run with
+  `--no-container` or set up with `pob agents install`**: it isn't
+  sandboxed, and what it writes there holds for later containers. So `pob
+  agent` names the hosts the settings add at every start.
 
 ### Evaluating
 
@@ -1303,7 +1437,54 @@ changes nothing and makes no commit:
   options. A slot alone gives only the weights; Megalomaniac needs no
   slot.
 - Not ported: Pearl of Tsoatha's weights (answered as `not_ported`), the
-  talisman and scourge options, the trade query itself.
+  talisman and scourge options (`trade_link` has them).
+
+### Built: `trade_link`
+
+A reading verb of `crates/agent` (`trade.rs`): a link to the official
+trade site with upstream's weighted search for a better item for a slot.
+
+```
+{"verb": "trade_link", "build"?, "slot", "league"?: "Standard", "realm"?: "pc" | "xbox" | "sony",
+ "stat_weights"?, "corrupted"?, "eldritch"?, "talisman"?, "scourge"?, "jewel"?, "special"?,
+ "all_watchers_eye_mods"?, "listed"?: "securable" | "available" | "onlineleague" | "online" | "any",
+ "max_price"?, "currency"?, "max_level"?, "sockets"?, "links"?, "mirrored"?: true,
+ "required"?: [{"trade_id", "min"?}], "blocked"?: [...], "limit"?: 15}
+→ {"url", "how", "slot", "league", "realm", "listed", "category", "test_base",
+   "stat_weights", "min_weight", "stats": [{"mod", "per_point", "gain", "trade_id"}],
+   "stats_searched", "left_out"?, "estimate"}
+```
+
+- **Only a link.** The agent gives it to the user, who opens it in their
+  browser and searches, looks and buys there. Nothing in PoB opens it or
+  asks the trade site anything, tests included (why:
+  [below](#deferred-the-rest-of-trade-and-prices)). So leagues can't be
+  listed or checked: the league is the user's word.
+- **The search** (`engine::trade_query`) is `FinishQuery`'s on the mod
+  weights: the weighted sum, at least half of what the item now in the
+  slot gives; single resistances and attributes as the item's total; the
+  required and blocked stats; price, level, sockets, links and mirrored.
+  `crates/equivalence/tests/mod_weights.rs` compares its JSON with
+  upstream's, byte for byte, for the slots, special items and options that
+  test weighs. Upstream fails on a slot whose item has variant groups
+  (Ralakesh's Impatience); here its chosen lines count.
+- **The link** is upstream's: `trade/search/[<realm>/]<league>/<query>`,
+  the query's JSON gzipped, in URL-safe base64. Whether the live site
+  takes it is for a person to check in a browser.
+- **Limits.** A search holds a complexity of 200 on the trade site, which
+  leaves room for about 32 stats: those that can add the most, as
+  upstream picks them. A link is at most 2000 characters
+  (`trade_link::MAX_LINK`), well within what browsers and servers
+  commonly take; a longer one loses the stats that add the least. Over the
+  corpus most are 500 to 1000 characters and the longest 1150, so that is
+  a guard. `left_out` counts
+  the stats left out for either.
+- **Estimates.** The weights are linear, and the answer says so: a listing
+  the user copies is evaluated exactly with `evaluate_item`.
+- The session answers it as `tradeLink` (and `tradeOptions`, the choices)
+  for the web app's "Trade for these items" on the Items tab, in the
+  browser alone too. That dialog keeps the league and the other choices in
+  the browser, not in the build.
 
 ### Built: `eval` and `assumptions`
 
@@ -1687,17 +1868,27 @@ What's left:
   localhost server as easily as pages can, so the token and the `Origin`
   check matter all the more.
 
-## Deferred: trade and prices
+## Deferred: the rest of trade and prices
 
-Not built until decided otherwise: trade search with upstream's query
-(`TradeQueryGenerator`'s `FinishQuery`) and a port of its rate limiter,
-real listings evaluated exactly, prices from the currency exchange and
-poe.ninja, build links, downloading characters (importing one from its
-JSON is built). That would live in its own
-crate, the only one with network access, and would follow the rules in
-[design.md](design.md#prior-art-pobcool): never a `POESESSID`, an honest
-`User-Agent`, upstream's rate limits, no automated buying. Before it
-starts: read GGG's developer docs and terms from the source.
+Built: the weighted search as a link the user opens
+([`trade_link`](#built-trade_link)).
+
+Not built, because GGG's developer docs and terms (read in December 2026)
+allow only the documented API, and new applications can't be registered
+now:
+
+- **Searching from PoB** (results, listings evaluated one after another,
+  prices of items) with a port of upstream's rate limiter. The trade
+  site's own API (`api/trade/...`), which upstream uses, is internal to
+  the website: requests for access to it are denied, and using it is
+  against the terms. That goes for its list of leagues and of stats too.
+- **Prices** from the currency exchange and poe.ninja, build links and
+  character import wait until decided otherwise.
+
+What is built later would live in its own crate, the only one with network
+access, and would follow the rules in [design.md](design.md#prior-art-pobcool):
+never a `POESESSID`, an honest `User-Agent`, the rate limits the answers'
+headers give, no automated buying.
 
 ## Testing
 
@@ -1741,12 +1932,14 @@ starts: read GGG's developer docs and terms from the source.
   on Linux, macOS and Windows, there in both WSL networking modes. Built
   for Linux: `container/smoke.sh` (the images, and from inside: not root,
   no capabilities, a read-only root filesystem, the harnesses installed,
-  HTTPS to an allowed host and nowhere else, no route out) and
+  HTTPS to an allowed host and nowhere else, no route out, none of the
+  host's own services) and
   `container/smoke-agent.sh` (`pob agent --exec` end to end: MCP through
   the route with the token, another token refused, no host files, the
-  token revoked after), both on CI's `container` job (Ubuntu's rootless
-  Podman). The proxy's allowlist, CONNECT parsing and route have unit
-  tests (`crates/proxy`), as do `pob agent`'s arguments, harness configs,
+  token revoked after, a host and a limit from the settings), both on CI's `container` job, with Ubuntu's rootless
+  Podman and with its Docker (`ENGINE=docker`). The proxy's allowlist, CONNECT parsing and route have unit
+  tests (`crates/proxy`), as do `pob agent`'s arguments for both engines,
+  the choice of the engine, the checks of a Docker, harness configs,
   `.wslconfig` reading and the token's lifecycle (`crates/cli`). macOS
   and Windows are untested: by hand, run `container/smoke.sh` and
   `container/smoke-agent.sh target/release/pob` there (Git Bash or WSL on
@@ -1787,7 +1980,8 @@ Each one a PR, as usual:
    with progress and cancelling. Done (#212, #222).
 10. The port of the mod weights with its oracle test; `evaluate_item`.
     Done (#189, #195).
-11. Later: trade and prices, cloud sessions, an agent in the browser, a
+11. The trade link. Done ([above](#built-trade_link)). Later: the rest of
+    trade, prices, cloud sessions, an agent in the browser, a
     desktop app.
 
 ## Decided
@@ -1796,8 +1990,8 @@ Each one a PR, as usual:
   step and one commit in the build's git history.
 - The build history comes first, before any verb that changes a build.
 - PoB doesn't sandbox agents. It offers vanilla MCP (stdio, and HTTP with
-  tokens) that is safe to give to any agent, and a default Podman
-  container with defensive defaults. Login, web access, the harness's
+  tokens) that is safe to give to any agent, and a default container
+  (Podman, or Docker) with defensive defaults. Login, web access, the harness's
   hosts and resource limits are the harness's business; the default
   container picks defensive ones.
 - The agent reads broadly and writes only granted builds and its own agent
@@ -1806,8 +2000,8 @@ Each one a PR, as usual:
 - PoB embeds no terminal and no chat.
 - The build lives in a native host; the browser renders from it.
 - `core.bin` is never published.
-- Trade and prices are deferred.
-- `pob agent` uses the default Podman container; `--no-container` is the
+- Trade is a link the user opens; the rest of it and prices are deferred.
+- `pob agent` uses the default container, with Podman where it is there; `--no-container` is the
   explicit override. Its token is for the run alone, revoked when it ends.
 - The default container's allowlists add PyPI to the harness's own hosts;
   npm and anything else only with `--allow`.

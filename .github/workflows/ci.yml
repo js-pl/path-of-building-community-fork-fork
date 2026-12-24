@@ -130,8 +130,8 @@ jobs:
       - run: cargo clippy -p history -p host -p cli --all-targets -- -D warnings
       - run: cargo test --release -p history -p host -p cli
 
-  # The default agent container: its images built with Podman, its
-  # defaults checked from inside
+  # The default agent container: its images built with Podman and with
+  # Docker, its defaults checked from inside
   container:
     runs-on: ubuntu-latest
     env:
@@ -146,6 +146,13 @@ jobs:
       - run: container/smoke.sh
       - run: cargo build --release -p cli
       - run: container/smoke-agent.sh target/release/pob
+      - run: docker version
+      - run: container/smoke.sh
+        env:
+          ENGINE: docker
+      - run: container/smoke-agent.sh target/release/pob
+        env:
+          ENGINE: docker
 
   web:
     runs-on: ubuntu-latest

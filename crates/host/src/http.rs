@@ -13,6 +13,10 @@
 //! - **Sessions.** `initialize` makes one (`Mcp-Session-Id` in the answer);
 //!   later requests carry it, and a session of another token, or one that
 //!   ended, is 404. DELETE ends one.
+//! - **Cancelling.** `notifications/cancelled` comes on a connection of its
+//!   own while the request it names waits on another; it reaches only the
+//!   requests of its session. The cancelled one is answered 202, without a
+//!   body, or its stream ends without an answer.
 //! - **Origins.** A request from a web page (an `Origin` header) is refused
 //!   unless the page is on this machine, against DNS rebinding.
 //! - **Limits.** Bodies up to [`crate::control::MAX_LINE`], 64 connections
@@ -22,6 +26,7 @@ use crate::connections::Registry;
 use crate::control::{Call, MAX_LINE};
 use crate::mcp;
 use crate::tokens::{Token, Tokens};
+use agent::Cancel;
 use serde_json::{Value as J, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -590,12 +595,13 @@ impl Http {
             }
         };
         let calls = self.calls.lock().unwrap().clone();
-        let mut call = |_: &mcp::Server, r: &J, wants: Option<&J>| {
+        let mut call = |_: &mcp::Server, r: &J, wants: Option<&J>, cancel: &Arc<Cancel>| {
             let (tx, rx) = mpsc::channel();
             let c = Call {
                 grant: grant.clone(),
                 line: r.to_string(),
                 progress: wants.is_some(),
+                cancel: cancel.clone(),
                 reply: tx,
             };
             if calls.send(c).is_err() {

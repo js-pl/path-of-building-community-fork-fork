@@ -126,6 +126,7 @@ impl Run {
             line: req.to_string(),
             reply,
             progress: false,
+            cancel: Default::default(),
         }));
         serde_json::from_str(&answer.recv().unwrap()).unwrap()
     }

@@ -64,6 +64,7 @@ mod spectre_library;
 mod timeless_search;
 mod timeless_seeds;
 pub mod tooltip;
+pub mod trade_link;
 mod tree;
 mod tree_import;
 mod tree_tab;

@@ -146,7 +146,7 @@ oracle/  upstream itself, headless on LuaJIT: committed outputs and a live sessi
   reaches every client as a change event.
 - **The default agent container** (`container/`, `crates/proxy`,
   [agent.md](agent.md#built-the-default-container)). `pob agent
-  claude|codex` runs the harness in Podman with defensive defaults, its
+  claude|codex` runs the harness in Podman or Docker with defensive defaults, its
   only way out a proxy container (`pob-proxy`) that allows the harness's
   hosts and routes to the host's MCP endpoint; nothing of PoB's is
   mounted.
@@ -412,9 +412,9 @@ each optimisation's numbers are in `docs/progress.md`.
    config, notes, party, tree (with upstream's art for trees from 3.20,
    copied from the submodule at build time), skill and config sets, export
    (code, link, XML) and builds saved in the browser. Compare
-   (another build beside this one). Character import from the JSON of GGG's
-   documented API (`importCharacter`, pasted or from a file). Open: the
-   login that downloads characters, trade.
+   (another build beside this one). The trade search as a link to the official site.
+   Character import from the JSON of GGG's documented API (`importCharacter`,
+   pasted or from a file). Open: the login that downloads characters.
 6. **Sync.** With the `sync` skill (`.claude/skills/sync/SKILL.md`), on
    request, against the oracle.
 7. **Typed engine.** Done for everything the engine API serves: the typed

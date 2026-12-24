@@ -48,6 +48,14 @@ try {
   const context = await browser.newContext();
   const page = await context.newPage();
   page.on("pageerror", (e) => console.error("page:", e.message));
+  // What the page tells of the tab, the selection and the pointer
+  const reports = [];
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      const m = JSON.parse(payload);
+      if (m.host === "context") reports.push(m.args);
+    }),
+  );
   await page.goto(url);
   const sidebar = page.locator("aside.sidebar");
   await sidebar.waitFor({ timeout: 120_000 });
@@ -301,6 +309,62 @@ try {
   assert.equal(ui.build, "RF", JSON.stringify(ui));
   assert.equal(ui.tab, "Skills", JSON.stringify(ui));
   assert.equal(ui.selection?.group, 1, JSON.stringify(ui));
+  // ... the gem under the pointer, one report for a sweep over the rows,
+  // none while it moves within one, and gone once it leaves
+  const away = async () => {
+    await page.mouse.move(0, 0);
+    await uiContext("pointer away", (u) => u.hovered === null);
+  };
+  const quiet = () => page.waitForTimeout(700);
+  assert.equal(ui.hovered, null, JSON.stringify(ui));
+  const gemRows = page.locator(".gems tbody tr[data-hover]");
+  assert.ok((await gemRows.count()) > 1);
+  await quiet();
+  let told = reports.length;
+  for (const r of await gemRows.all()) await r.hover();
+  for (let i = 0; i < 5; i++) await gemRows.first().hover({ position: { x: 5 + 20 * i, y: 5 } });
+  await uiContext("hovered gem", (u) => u.hovered);
+  assert.equal(ui.hovered.hovered_gem, ui.selection.gems[0], JSON.stringify(ui));
+  assert.equal(ui.hovered.gem, 1);
+  await gemRows.first().hover({ position: { x: 200, y: 8 } });
+  await quiet();
+  assert.equal(reports.length, told + 1, JSON.stringify(reports.slice(told)));
+  await away();
+  // Over it and away again at once: nothing to tell
+  await quiet();
+  told = reports.length;
+  await gemRows.first().hover();
+  await page.mouse.move(0, 0);
+  await quiet();
+  assert.equal(reports.length, told, JSON.stringify(reports.slice(told)));
+  // ... an item in the list, and one worn; its name is the author's text
+  await page.getByRole("tab", { name: "Items" }).click();
+  const itemRow = page.locator(".item-list li").first();
+  await itemRow.hover();
+  await uiContext("hovered item", (u) => u.tab === "Items" && u.hovered?.item);
+  const itemName = (await itemRow.innerText()).trim();
+  assert.equal(ui.untrusted.hovered.item_name, itemName, JSON.stringify(ui));
+  assert.ok(!JSON.stringify(ui.hovered).includes(itemName.split(",")[0]), JSON.stringify(ui));
+  await page.locator('.slots tr[data-hover*="Weapon 1"]').first().hover();
+  await uiContext("hovered slot", (u) => u.hovered?.slot?.startsWith("Weapon 1"));
+  assert.equal(ui.hovered.equipped, true, JSON.stringify(ui));
+  // Another build shown: its first report has no id of the old one's
+  await itemRow.locator("button").click();
+  await uiContext("selected item", (u) => u.selection?.item && u.hovered?.item);
+  told = reports.length;
+  await picker.selectOption("try");
+  await page.waitForFunction(() => document.querySelector(".build-picker select")?.value === "try", null, { timeout: 30_000 });
+  await page.locator(".slots tr[data-hover]").first().hover();
+  await quiet();
+  const [first] = reports.slice(told);
+  assert.ok(first?.hovered?.slot && first.selection === null, JSON.stringify(reports.slice(told)));
+  await picker.selectOption("RF");
+  await page.waitForFunction(() => document.querySelector(".build-picker select")?.value === "RF", null, { timeout: 30_000 });
+  await itemRow.hover();
+  await uiContext("hovered item", (u) => u.tab === "Items" && u.hovered?.item);
+  // Another tab by its key: the pointer is over nothing of the old one
+  await page.keyboard.press("Alt+6");
+  await uiContext("tab changed under the pointer", (u) => u.tab === "Notes" && u.hovered === null);
   // ... a calcs cell with its breakdown open, and a config option used
   await page.getByRole("tab", { name: "Calcs" }).click();
   const cell = page.locator(".calcs-tab td.has-breakdown").first();
@@ -316,7 +380,7 @@ try {
   await uiContext("config option", (u) => u.tab === "Config" && u.selection?.option);
   assert.ok(ui.selection.choices.includes(ui.selection.value), JSON.stringify(ui));
   if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "config.png") });
-  console.log("ui_context: the page's tab, group, calcs cell and config option");
+  console.log("ui_context: the page's tab, group, hovered gem and item, calcs cell and config option");
 
   // Another program changes the build's file: shown at once, with a notice
   const rfBuild = join(builds, "RF/build.xml");

@@ -24,6 +24,7 @@ fn call(to: &mpsc::Sender<Msg>, grant: &Grant, req: J) -> mpsc::Receiver<String>
         grant: grant.clone(),
         line: req.to_string(),
         progress: false,
+        cancel: Default::default(),
         reply: tx,
     }))
     .unwrap();
@@ -244,15 +245,14 @@ fn progress_over_mcp() {
         // The same on stdio, as `pob mcp` relays it
         let input = format!("{init}\n{}\n", search(Some("p")));
         let mut out = Vec::new();
-        host::mcp::stdio(input.as_bytes(), &mut out, |_: &str| {
+        host::mcp::stdio(std::io::Cursor::new(input), &mut out, |_: &str| {
             let hello = json!({ "hello": { "harness": "t", "builds": ["RF"] } });
             let mut c = host::local::Client::connect(&socket, &hello)?;
-            Ok(
-                Box::new(move |req: &J, p: Option<&mut dyn FnMut(&J)>| match p {
-                    Some(p) => c.call_with(req, p),
-                    None => c.call(req),
-                }) as host::mcp::Relay,
-            )
+            Ok(Box::new(
+                move |req: &J, p: Option<&mut dyn FnMut(&J)>, cancel: &agent::Cancel| {
+                    c.call_with(req, p, cancel)
+                },
+            ) as host::mcp::Relay)
         })
         .unwrap();
         let messages: Vec<J> = String::from_utf8(out)

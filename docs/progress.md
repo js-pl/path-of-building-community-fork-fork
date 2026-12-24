@@ -853,21 +853,17 @@ What remains for the full migration, in order:
      list), the weapon set buttons (the main socket group moves to the
      first group in a slot of the set used), Craft item... and Create
      custom... (Edit Item Text, empty without an item), and the Manage...
-     buttons' descriptions. Trade for these items and Buy similar query
-     the trade site and are not ported. Porting them needs
-     network access from the session (upstream's `launch:DownloadPage`,
-     asynchronous, with `TradeQueryRateLimiter`'s rate limits and the
-     POESESSID the user gives) and the trade API: `api/trade/data/static`
-     and `api/trade/data/stats` (the stat ids, which
-     `TradeQueryGenerator` maps the item's mods to and caches as
-     `QueryMods.lua`), `api/trade/search/<league>` and
-     `api/trade/fetch/...` for the results (`TradeQuery`,
-     `TradeQueryRequests`), the leagues and realms (`PoEAPI`), and the
-     DPS of each result's item in the slot to sort and weigh them
-     (`TradeQuery`'s item comparison, a misc calculation per item). Buy
-     similar (`displayItemBuySimilar`, `CompareBuySimilar`) builds a
-     search URL from the item's mods and opens it (`OpenURL`), which a
-     web session would hand to the browser.
+     buttons' descriptions. Trade for these items makes its weighted
+     search (`TradeQueryGenerator`'s `FinishQuery`, `engine::trade_query`,
+     compared with upstream's in the mod weights' test) as a link the user
+     opens (`tradeLink`, `tradeOptions`, commands of our own that the
+     oracle's `api.lua` doesn't have). Searching from here would need the
+     trade site's API, which GGG's terms don't allow
+     ([agent.md](agent.md#deferred-the-rest-of-trade-and-prices)). Buy
+     similar (`displayItemBuySimilar`, `CompareBuySimilar`) also only
+     makes a link and could be ported: it matches the item's mods with
+     `Data/TradeSiteStats.lua` (2.8 MB, not imported) and the patterns
+     of the stat descriptions.
      The build's own controls (`session::typed::build_controls`,
      `build_controls_match`): the view mode buttons, the loadouts
      drop-down with New Loadout's name popup (a latest-tree spec and an
@@ -1227,8 +1223,9 @@ What the engine and the session answer `not ported: ...` for, by area
 - **Tree and jewels:** timeless jewels of an unknown type, conqueror or
   devotion variant, a socket not listed or without nodes in radius.
   Upstream's data has none of these.
-- **Trade** (network access): the trade URL, Trade for these items and
-  Buy similar, with the `controls` and tooltips of their buttons.
+- **Trade:** Pearl of Tsoatha's mod weights, the timeless jewel search's
+  trade URL, Buy similar, and the `controls` and tooltips of upstream's
+  trade buttons. Trade for these items is a link only (`tradeLink`).
 - **Downloading a linked build** in the session: a party link's Go starts
   a download that never answers, as upstream's headless one. The web app
   downloads the code itself: on `pob host` through the host, from all of
@@ -1300,7 +1297,7 @@ trigger, or a source skill the templates lack).
 
 The sync to upstream's 3.30 (the `sync` skill:
 upstream `dev` is ahead with the 3.30 trees and flask mods), and the open
-work of phase 5 in `docs/design.md` (the login for character import, trade).
+work of phase 5 in `docs/design.md` (the login for character import, Buy similar).
 
 ## Character import
 

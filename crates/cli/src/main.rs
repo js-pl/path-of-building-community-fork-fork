@@ -59,14 +59,17 @@
 //!                                                      adds `pob mcp` to the harnesses
 //!                                                      found (Claude Code, Codex)
 //!   pob agent claude|codex [--build <name>]... [--agent <dir>] [--allow <host>]...
-//!           [--rebuild] [--reset-login] [--clean] [--no-container] [--exec] [-- <args>...]
-//!                             the harness in the default Podman container, attached to
-//!                             this terminal: starts a host if none runs, mints a token
+//!           [--engine auto|podman|docker] [--rebuild] [--reset-login] [--clean]
+//!           [--no-container] [--exec] [-- <args>...]
+//!                             the harness in the default container (Podman, or Docker
+//!                             where Podman isn't there), attached to this terminal: starts a host if none runs, mints a token
 //!                             for the builds named (revoked when it ends), builds the
 //!                             images, starts the proxy; --no-container runs the harness
 //!                             here with `pob mcp`, unsandboxed; --clean moves its agent
 //!                             directory to the trash when it ends; --exec runs the command
-//!                             after `--` in the container instead of the harness
+//!                             after `--` in the container instead of the harness; the
+//!                             settings have defaults for the engine, more hosts to
+//!                             allow and the container's limits
 
 #[cfg(not(target_arch = "wasm32"))]
 #[global_allocator]
@@ -302,7 +305,8 @@ fn usage() -> ! {
          pob mcp [--socket <path>] [--builds <dir>] [--build <name>]... [--agent <dir>] [--no-start] [--unsandboxed]\n       \
          pob agents token [--build <name>]... [--name <n>] [--agent <dir>] [--url <url>] | tokens | \
          revoke <id> | connections | disconnect <id> | dirs | clean [<agent directory>] | install [--build <name>]...   [--tokens <file>] [--socket <path>] [--json]\n       \
-         pob agent claude|codex [--build <name>]... [--agent <dir>] [--allow <host>]... [--rebuild] \
+         pob agent claude|codex [--build <name>]... [--agent <dir>] [--allow <host>]... \
+         [--engine auto|podman|docker] [--rebuild] \
          [--reset-login] [--clean] [--no-container] [--exec] [-- <harness args or, with --exec, a command>]",
     )
 }
@@ -1081,7 +1085,8 @@ fn mcp(args: &[String]) {
         }
         relay(&socket, &hello, start, host_builds.as_deref())
     };
-    let stdin = std::io::stdin().lock();
+    // Not locked: it is read on another thread
+    let stdin = std::io::BufReader::new(std::io::stdin());
     let stdout = std::io::stdout().lock();
     if let Err(e) = host::mcp::stdio(stdin, stdout, connect) {
         die(e);
@@ -1124,9 +1129,8 @@ fn relay(
         }
     };
     let mut client = client;
-    Ok(Box::new(move |req, progress| match progress {
-        Some(p) => client.call_with(req, p),
-        None => client.call(req),
+    Ok(Box::new(move |req, progress, cancel| {
+        client.call_with(req, progress, cancel)
     }))
 }
 
@@ -1238,7 +1242,8 @@ impl Drop for TokenGuard {
 
 /// Removes the run's proxy container and network when it ends
 struct Cleanup {
-    podman: PathBuf,
+    engine: container::Engine,
+    program: PathBuf,
     proxy: String,
     network: String,
     /// The relay's container and volume, when the route has one
@@ -1248,18 +1253,18 @@ struct Cleanup {
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        let quiet = |args: &[&str]| {
-            let _ = std::process::Command::new(&self.podman)
+        let quiet = |args: &[String]| {
+            let _ = std::process::Command::new(&self.program)
                 .args(args)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status();
         };
-        quiet(&["rm", "-f", "-t", "0", &self.proxy]);
-        quiet(&["network", "rm", "-f", &self.network]);
+        quiet(&self.engine.remove_args(&self.proxy));
+        quiet(&["network", "rm", "-f", &self.network].map(String::from));
         if let Some(r) = &self.relay {
-            quiet(&["rm", "-f", "-t", "0", r]);
-            quiet(&["volume", "rm", "-f", r]);
+            quiet(&self.engine.remove_args(r));
+            quiet(&["volume", "rm", "-f", r].map(String::from));
         }
         if let Some(d) = &self.dir {
             let _ = std::fs::remove_dir_all(d);
@@ -1267,17 +1272,18 @@ impl Drop for Cleanup {
     }
 }
 
-/// `podman <args>`, its output on success, else its error
-fn podman_out(podman: &Path, args: &[String]) -> Result<String, String> {
-    let out = std::process::Command::new(podman)
+/// `podman <args>` or `docker <args>`, its output on success, else its error
+fn engine_out(program: &Path, args: &[String]) -> Result<String, String> {
+    let out = std::process::Command::new(program)
         .args(args)
         .output()
-        .map_err(|e| format!("{}: {e}", podman.display()))?;
+        .map_err(|e| format!("{}: {e}", program.display()))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {
         Err(format!(
-            "podman {}: {}",
+            "{} {}: {}",
+            program.display(),
             args.first().map_or("", |a| a.as_str()),
             String::from_utf8_lossy(&out.stderr).trim()
         ))
@@ -1364,7 +1370,65 @@ fn start_forwarder(
     }
 }
 
-/// The route for this platform; on Windows from the podman machine's view
+/// The binary of an engine: what its variable names, else its own name
+fn engine_program(engine: container::Engine) -> PathBuf {
+    std::env::var_os(engine.env())
+        .filter(|p| !p.is_empty())
+        .map_or_else(|| PathBuf::from(engine.program()), PathBuf::from)
+}
+
+/// The engine to run the container with (`want`, else Podman, else Docker),
+/// its binary and the route to the host; says what a Docker doesn't give
+fn find_engine(
+    want: Option<container::Engine>,
+) -> Result<(container::Engine, PathBuf, container::Route), String> {
+    use container::Engine;
+    let named = std::env::var_os(Engine::Podman.env()).is_some_and(|p| !p.is_empty());
+    let engine = container::choose(want, named, |e| {
+        let v = engine_out(&engine_program(e), &["--version".into()])?;
+        if e.is_version(&v) {
+            Ok(())
+        } else {
+            Err("docker here is Podman's stand-in; use Podman itself".into())
+        }
+    })
+    .map_err(|e| {
+        format!(
+            "{e}. Install Podman (https://podman.io/docs/installation; on macOS and Windows then \
+             `podman machine init` and `podman machine start`) or Docker \
+             (https://docs.docker.com/get-started/get-docker/), or run the harness here, \
+             unsandboxed, with --no-container"
+        )
+    })?;
+    let program = engine_program(engine);
+    let route = match engine {
+        Engine::Podman => platform_route(&program)?,
+        Engine::Docker => {
+            if std::env::var("POB_AGENT_ROUTE").is_ok_and(|r| r == "relay") {
+                return Err("the relay (POB_AGENT_ROUTE) is for Podman".into());
+            }
+            let linux = cfg!(target_os = "linux");
+            // `DOCKER_HOST` or the context's address
+            let address = engine_out(
+                &program,
+                &["context", "inspect", "-f", "{{.Endpoints.docker.Host}}"].map(String::from),
+            )?;
+            let info = engine_out(
+                &program,
+                &["info", "--format", "{{json .}}"].map(String::from),
+            )?;
+            let docker = container::check_docker(&info, &address, linux)?;
+            for n in &docker.notes {
+                eprintln!("pob agent: {n}");
+            }
+            container::docker_route(&docker, linux)
+        }
+    };
+    Ok((engine, program, route))
+}
+
+/// Podman's route for this platform; on Windows from the podman machine's
+/// view
 fn platform_route(podman: &Path) -> Result<container::Route, String> {
     // The relay works wherever Podman's host network has the endpoint on
     // its loopback, so the smoke test runs it on Linux
@@ -1382,14 +1446,14 @@ fn platform_route(podman: &Path) -> Result<container::Route, String> {
         .map(|h| h.join(".wslconfig"))
         .and_then(|p| std::fs::read_to_string(p).ok())
         .unwrap_or_default();
-    let wslinfo = podman_out(
+    let wslinfo = engine_out(
         podman,
         &["machine", "ssh", "wslinfo --networking-mode"].map(String::from),
     );
     if container::mirrored(wslinfo.as_deref().ok(), &wslconfig) {
         return Ok(container::Route::Relay);
     }
-    let routes = podman_out(
+    let routes = engine_out(
         podman,
         &["machine", "ssh", "ip route show default"].map(String::from),
     )?;
@@ -1421,6 +1485,7 @@ fn agent_cmd(args: &[String]) {
             "--build",
             "--agent",
             "--allow",
+            "--engine",
             "--socket",
             "--builds",
             "--tokens",
@@ -1479,17 +1544,28 @@ fn agent_cmd(args: &[String]) {
         std::process::exit(status.code().unwrap_or(1));
     }
 
-    let podman = std::env::var_os("POB_PODMAN")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("podman"));
-    if podman_out(&podman, &["--version".into()]).is_err() {
-        die(
-            "pob agent: no Podman. Install it (https://podman.io/docs/installation; on macOS and \
-             Windows then `podman machine init` and `podman machine start`), or run the harness \
-             here, unsandboxed, with --no-container",
+    // The user's defaults; the command line goes before them
+    let (settings_path, settings) = load_settings();
+    let defaults = settings.agent;
+    if let Err(e) = defaults.check() {
+        die(format!("pob agent: {}: {e}", settings_path.display()));
+    }
+    let want = container::Engine::parse(flag(&flags, "--engine").unwrap_or(&defaults.engine))
+        .unwrap_or_else(|e| die(format!("pob agent: --engine {e}")));
+    let mut allow = defaults.allow.clone();
+    for (_, h) in flags.iter().filter(|(f, _)| *f == "--allow") {
+        settings::check_host(h).unwrap_or_else(|e| die(format!("pob agent: --allow {e}")));
+        allow.push(h.to_string());
+    }
+    // Never wider than usual without a word
+    if !defaults.allow.is_empty() {
+        eprintln!(
+            "pob agent: the settings also allow {}",
+            defaults.allow.join(", ")
         );
     }
-    let route = platform_route(&podman).unwrap_or_else(|e| die(format!("pob agent: {e}")));
+    let (engine, program, route) =
+        find_engine(want).unwrap_or_else(|e| die(format!("pob agent: {e}")));
 
     // The host, and its MCP endpoint over HTTP
     let endpoint: std::net::SocketAddr = flag(&flags, "--endpoint")
@@ -1558,9 +1634,7 @@ fn agent_cmd(args: &[String]) {
         let tag = container::context_tag();
         let (agent_image, proxy_image) = (format!("pob-agent:{tag}"), format!("pob-proxy:{tag}"));
         let rebuild = flag(&flags, "--rebuild").is_some();
-        let exists = |image: &str| {
-            podman_out(&podman, &["image".into(), "exists".into(), image.into()]).is_ok()
-        };
+        let exists = |image: &str| engine_out(&program, &engine.image_exists(image)).is_ok();
         if rebuild || !exists(&agent_image) || !exists(&proxy_image) {
             let ctx =
                 std::env::temp_dir().join(format!("pob-agent-context-{}", std::process::id()));
@@ -1571,12 +1645,14 @@ fn agent_cmd(args: &[String]) {
             }
             for (target, image) in [("proxy", &proxy_image), ("agent", &agent_image)] {
                 eprintln!("pob agent: building {image}");
-                let mut cmd = std::process::Command::new(&podman);
-                cmd.args(["build", "--target", target, "-t", image]);
-                if rebuild {
-                    cmd.args(["--pull=always", "--no-cache"]);
-                }
-                let ok = cmd.arg(&ctx).status().is_ok_and(|s| s.success());
+                let ctx_s = ctx.display().to_string();
+                let ok = std::process::Command::new(&program)
+                    .args(engine.build_args(target, image, &ctx_s, rebuild))
+                    // Docker's own builder: another one, chosen with `docker
+                    // buildx use`, would leave the image where `run` isn't
+                    .env("BUILDX_BUILDER", "default")
+                    .status()
+                    .is_ok_and(|s| s.success());
                 if !ok {
                     let _ = std::fs::remove_dir_all(&ctx);
                     return Err(format!("building {image} failed"));
@@ -1587,8 +1663,8 @@ fn agent_cmd(args: &[String]) {
 
         let names = container::Names::new(harness, &std::process::id().to_string());
         if flag(&flags, "--reset-login").is_some() {
-            let _ = podman_out(
-                &podman,
+            let _ = engine_out(
+                &program,
                 &[
                     "volume".into(),
                     "rm".into(),
@@ -1622,7 +1698,8 @@ fn agent_cmd(args: &[String]) {
             _ => None,
         };
         let _cleanup = Cleanup {
-            podman: podman.clone(),
+            engine,
+            program: program.clone(),
             proxy: names.proxy.clone(),
             network: names.network.clone(),
             relay: (route == container::Route::Relay).then(|| names.relay.clone()),
@@ -1632,28 +1709,14 @@ fn agent_cmd(args: &[String]) {
             .map_err(|e| format!("the route to the host: {e}"))?;
 
         // The network, the proxy, the harness
-        let step = |args: Vec<String>| podman_out(&podman, &args);
+        let step = |args: Vec<String>| engine_out(&program, &args);
         if route == container::Route::Relay {
             step(container::relay_args(&names, &proxy_image, endpoint))?;
         }
-        step(
-            [
-                "network",
-                "create",
-                "--internal",
-                "--disable-dns",
-                &names.network,
-            ]
-            .map(String::from)
-            .to_vec(),
-        )?;
-        let allow: Vec<String> = flags
-            .iter()
-            .filter(|(f, _)| *f == "--allow")
-            .map(|(_, v)| v.to_string())
-            .collect();
+        step(engine.network_args(&names.network))?;
         let dir_s = route_dir.as_ref().map(|d| d.display().to_string());
         step(container::proxy_args(
+            engine,
             &names,
             &proxy_image,
             harness,
@@ -1663,7 +1726,7 @@ fn agent_cmd(args: &[String]) {
             &allow,
         ))?;
         step(
-            ["network", "connect", "podman", &names.proxy]
+            ["network", "connect", engine.outside(), &names.proxy]
                 .map(String::from)
                 .to_vec(),
         )?;
@@ -1678,8 +1741,9 @@ fn agent_cmd(args: &[String]) {
         ])?;
         let tty = std::io::IsTerminal::is_terminal(&std::io::stdin());
         eprintln!(
-            "pob agent: {} in the container, on {} (token {}, agent directory {})",
+            "pob agent: {} in the container ({}), on {} (token {}, agent directory {})",
             harness.name(),
+            engine.name(),
             if entry.builds.is_empty() {
                 "no build of yours".to_string()
             } else {
@@ -1688,17 +1752,19 @@ fn agent_cmd(args: &[String]) {
             entry.id,
             entry.agent
         );
-        let status = std::process::Command::new(&podman)
+        let status = std::process::Command::new(&program)
             .args(container::agent_args(
+                engine,
                 &names,
                 &agent_image,
                 &ip,
                 tty,
+                &container::Limits::new(&defaults),
                 &command,
             ))
             .env("POB_TOKEN", &token)
             .status()
-            .map_err(|e| format!("{}: {e}", podman.display()))?;
+            .map_err(|e| format!("{}: {e}", program.display()))?;
         Ok(status.code().unwrap_or(1))
     };
     let code = run().unwrap_or_else(|e| {
