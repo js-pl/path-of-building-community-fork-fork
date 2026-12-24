@@ -10,7 +10,9 @@
 //!   `HTTPS_PROXY`.
 //! - **Routes** (`--route <listen>=<upstream>`): plain TCP forwarded to one
 //!   upstream, `host:port` or `unix:<path>`; that's how the agent reaches
-//!   the host's MCP endpoint, which checks its token.
+//!   the host's MCP endpoint, which checks its token. A route may listen
+//!   on `unix:<path>` too: a second `pob-proxy` that relays to it (WSL's
+//!   mirrored mode).
 //!
 //! The allowlist (`--allow <file>`, `--allow-host <entry>`): one entry per
 //! line, `host`, `host:port` (443 when left out) or `*.domain` (its
@@ -127,14 +129,20 @@ pub enum Upstream {
     Unix(String),
 }
 
-/// `--route <listen>=<upstream>`
-pub fn parse_route(s: &str) -> Result<(String, Upstream), String> {
+/// `--route <listen>=<upstream>`, listening on an address or `unix:<path>`
+pub fn parse_route(s: &str) -> Result<(Upstream, Upstream), String> {
     let (listen, up) = s
         .split_once('=')
         .ok_or(format!("{s}: a route is <listen addr>=<upstream>"))?;
-    listen
-        .parse::<SocketAddr>()
-        .map_err(|_| format!("{listen}: not an address to listen on"))?;
+    let listen = match listen.strip_prefix("unix:") {
+        Some(p) if !p.is_empty() => Upstream::Unix(p.to_string()),
+        _ => {
+            listen
+                .parse::<SocketAddr>()
+                .map_err(|_| format!("{listen}: not an address to listen on"))?;
+            Upstream::Tcp(listen.to_string())
+        }
+    };
     let up = match up.strip_prefix("unix:") {
         Some(p) if !p.is_empty() => Upstream::Unix(p.to_string()),
         Some(_) => return Err(format!("{s}: unix: needs a path")),
@@ -148,7 +156,7 @@ pub fn parse_route(s: &str) -> Result<(String, Upstream), String> {
             Upstream::Tcp(up.to_string())
         }
     };
-    Ok((listen.to_string(), up))
+    Ok((listen, up))
 }
 
 /// Whether an address is one the internet can't route to: what an allowed
@@ -229,13 +237,38 @@ pub fn connect_target(line: &str) -> Result<(String, u16), String> {
     Ok((host.to_ascii_lowercase(), port))
 }
 
+/// A connection accepted, on TCP or a Unix socket
+trait Conn: Read + Write + Send + Sized + 'static {
+    fn dup(&self) -> std::io::Result<Self>;
+    fn close(&self);
+}
+
+impl Conn for TcpStream {
+    fn dup(&self) -> std::io::Result<Self> {
+        self.try_clone()
+    }
+    fn close(&self) {
+        let _ = self.shutdown(Shutdown::Both);
+    }
+}
+
+#[cfg(unix)]
+impl Conn for std::os::unix::net::UnixStream {
+    fn dup(&self) -> std::io::Result<Self> {
+        self.try_clone()
+    }
+    fn close(&self) {
+        let _ = self.shutdown(Shutdown::Both);
+    }
+}
+
 /// Copies both ways until either side is done
 fn splice(
-    a: TcpStream,
+    a: impl Conn,
     b: impl Read + Write + Send + 'static,
     b2: impl Read + Write + Send + 'static,
 ) {
-    let mut a2 = match a.try_clone() {
+    let mut a2 = match a.dup() {
         Ok(a2) => a2,
         Err(_) => return,
     };
@@ -248,7 +281,7 @@ fn splice(
         drop(b2);
     });
     let _ = std::io::copy(&mut b, &mut a);
-    let _ = a.shutdown(Shutdown::Both);
+    a.close();
     let _ = t.join();
 }
 
@@ -308,7 +341,7 @@ fn proxy(c: TcpStream, allow: &Allowlist) {
 }
 
 /// One route connection: the bytes, both ways, to the upstream
-fn route(c: TcpStream, up: &Upstream) {
+fn route(c: impl Conn, up: &Upstream) {
     match up {
         Upstream::Tcp(a) => {
             let Some(s) = a
@@ -341,9 +374,14 @@ fn route(c: TcpStream, up: &Upstream) {
     }
 }
 
-/// Accepts on `l`, each connection on a thread of its own, within the cap
-fn serve(l: TcpListener, active: Arc<AtomicUsize>, f: Arc<dyn Fn(TcpStream) + Send + Sync>) {
-    for c in l.incoming() {
+/// Serves the connections accepted, each on a thread of its own, within
+/// the cap
+fn serve<C: Conn>(
+    incoming: impl Iterator<Item = std::io::Result<C>>,
+    active: Arc<AtomicUsize>,
+    f: Arc<dyn Fn(C) + Send + Sync>,
+) {
+    for c in incoming {
         let Ok(c) = c else { continue };
         if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
             active.fetch_sub(1, Ordering::SeqCst);
@@ -365,7 +403,7 @@ fn die(msg: impl std::fmt::Display) -> ! {
 
 fn main() {
     let usage = "usage: pob-proxy [--listen <addr>] [--allow <file>]... [--allow-host <entry>]... \
-                 [--route <listen addr>=<host:port | unix:path>]...";
+                 [--route <listen addr | unix:path>=<host:port | unix:path>]...";
     let mut listen = None;
     let mut allow = Allowlist::default();
     let mut routes = Vec::new();
@@ -393,11 +431,24 @@ fn main() {
     let active = Arc::new(AtomicUsize::new(0));
     let mut threads = Vec::new();
     for (at, up) in routes {
-        let l = TcpListener::bind(&at).unwrap_or_else(|e| die(format!("{at}: {e}")));
-        eprintln!("pob-proxy: route {at} → {up:?}");
-        let f: Arc<dyn Fn(TcpStream) + Send + Sync> = Arc::new(move |c| route(c, &up));
+        eprintln!("pob-proxy: route {at:?} → {up:?}");
         let active = active.clone();
-        threads.push(std::thread::spawn(move || serve(l, active, f)));
+        threads.push(match at {
+            Upstream::Tcp(at) => {
+                let l = TcpListener::bind(&at).unwrap_or_else(|e| die(format!("{at}: {e}")));
+                let f: Arc<dyn Fn(TcpStream) + Send + Sync> = Arc::new(move |c| route(c, &up));
+                std::thread::spawn(move || serve(l.incoming(), active, f))
+            }
+            #[cfg(unix)]
+            Upstream::Unix(p) => {
+                use std::os::unix::net::{UnixListener, UnixStream};
+                let l = UnixListener::bind(&p).unwrap_or_else(|e| die(format!("{p}: {e}")));
+                let f: Arc<dyn Fn(UnixStream) + Send + Sync> = Arc::new(move |c| route(c, &up));
+                std::thread::spawn(move || serve(l.incoming(), active, f))
+            }
+            #[cfg(not(unix))]
+            Upstream::Unix(p) => die(format!("{p}: no Unix sockets here")),
+        });
     }
     if let Some(at) = listen {
         let l = TcpListener::bind(&at).unwrap_or_else(|e| die(format!("{at}: {e}")));
@@ -417,7 +468,7 @@ fn main() {
         let allow = Arc::new(allow);
         let f: Arc<dyn Fn(TcpStream) + Send + Sync> = Arc::new(move |c| proxy(c, &allow));
         let active = active.clone();
-        threads.push(std::thread::spawn(move || serve(l, active, f)));
+        threads.push(std::thread::spawn(move || serve(l.incoming(), active, f)));
     }
     for t in threads {
         let _ = t.join();
@@ -499,19 +550,27 @@ mod tests {
         assert_eq!(
             parse_route("0.0.0.0:8731=unix:/run/pob/mcp.sock"),
             Ok((
-                "0.0.0.0:8731".into(),
+                Upstream::Tcp("0.0.0.0:8731".into()),
                 Upstream::Unix("/run/pob/mcp.sock".into())
             ))
         );
         assert_eq!(
             parse_route("0.0.0.0:8731=host.containers.internal:8731"),
             Ok((
-                "0.0.0.0:8731".into(),
+                Upstream::Tcp("0.0.0.0:8731".into()),
                 Upstream::Tcp("host.containers.internal:8731".into())
+            ))
+        );
+        assert_eq!(
+            parse_route("unix:/run/pob/mcp.sock=127.0.0.1:8731"),
+            Ok((
+                Upstream::Unix("/run/pob/mcp.sock".into()),
+                Upstream::Tcp("127.0.0.1:8731".into())
             ))
         );
         for bad in [
             "0.0.0.0:8731",
+            "unix:=a:1",
             "x=a:1",
             "0.0.0.0:1=a",
             "0.0.0.0:1=unix:",
@@ -554,7 +613,7 @@ mod tests {
         let f: Arc<dyn Fn(TcpStream) + Send + Sync> = Arc::new(move |c| proxy(c, &a));
         std::thread::spawn({
             let active = active.clone();
-            move || serve(l, active, f)
+            move || serve(l.incoming(), active, f)
         });
         let ask = |req: &str| {
             let mut c = TcpStream::connect(at).unwrap();
@@ -587,11 +646,38 @@ mod tests {
         let rat = rl.local_addr().unwrap();
         let up = Upstream::Tcp(echo_at.to_string());
         let f: Arc<dyn Fn(TcpStream) + Send + Sync> = Arc::new(move |c| route(c, &up));
-        std::thread::spawn(move || serve(rl, active, f));
+        std::thread::spawn({
+            let active = active.clone();
+            move || serve(rl.incoming(), active, f)
+        });
         let mut c = TcpStream::connect(rat).unwrap();
         c.write_all(b"hello").unwrap();
         let mut buf = [0; 5];
         c.read_exact(&mut buf).unwrap();
         assert_eq!(&buf, b"hello");
+
+        // Two in a row over a Unix socket, as in WSL's mirrored mode: the
+        // proxy's route to the relay's socket, the relay's to the echo server
+        #[cfg(unix)]
+        {
+            use std::os::unix::net::{UnixListener, UnixStream};
+            let sock = std::env::temp_dir().join(format!("pob-relay-{}.sock", std::process::id()));
+            let _ = std::fs::remove_file(&sock);
+            let ul = UnixListener::bind(&sock).unwrap();
+            let up = Upstream::Tcp(echo_at.to_string());
+            let f: Arc<dyn Fn(UnixStream) + Send + Sync> = Arc::new(move |c| route(c, &up));
+            let a = active.clone();
+            std::thread::spawn(move || serve(ul.incoming(), a, f));
+            let rl = TcpListener::bind("127.0.0.1:0").unwrap();
+            let rat = rl.local_addr().unwrap();
+            let up = Upstream::Unix(sock.display().to_string());
+            let f: Arc<dyn Fn(TcpStream) + Send + Sync> = Arc::new(move |c| route(c, &up));
+            std::thread::spawn(move || serve(rl.incoming(), active, f));
+            let mut c = TcpStream::connect(rat).unwrap();
+            c.write_all(b"relay").unwrap();
+            c.read_exact(&mut buf).unwrap();
+            assert_eq!(&buf, b"relay");
+            let _ = std::fs::remove_file(&sock);
+        }
     }
 }
