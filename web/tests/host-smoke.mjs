@@ -100,9 +100,41 @@ try {
 
   // The agents tab: an agent's copy, kept among the user's builds
   ctl("copy", "name=try");
+  ctl("copy", "name=other");
   await page.getByRole("tab", { name: "Agents" }).click();
-  await page.getByRole("button", { name: "Keep" }).click();
+  // On a phone too, nothing of the host's tabs and dialogs is cut off
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cut = () =>
+    page.evaluate(() =>
+      ["html", ".content", "dialog .modal-body"].flatMap((s) => [...document.querySelectorAll(s)]).filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName),
+    );
+  await page.locator(".agent-dir").waitFor();
+  assert.deepEqual(await cut(), [], "Agents on a phone");
+  await page.getByRole("tab", { name: "History" }).click();
+  await page.locator(".versions tr").first().waitFor();
+  assert.deepEqual(await cut(), [], "History on a phone");
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "history-phone.png") });
+  await page.getByRole("button", { name: "Options" }).click();
+  await page.getByText("The host keeps a history now.").waitFor();
+  assert.deepEqual(await cut(), [], "Options on a phone");
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "options-phone.png") });
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await page.locator(".agent-dir").waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "agents-phone.png") });
+  await page.setViewportSize(desktop);
+  await page.locator(".agent-dir tr", { hasText: "try" }).getByRole("button", { name: "Keep" }).click();
   await page.getByText("Kept as try.").waitFor({ timeout: 30_000 });
+  // Cleaning up asks first, then moves the directory to the trash
+  await page.getByRole("button", { name: "Clean up", exact: true }).click();
+  const cleanUp = page.getByRole("dialog", { name: "Clean up" });
+  await cleanUp.getByRole("button", { name: "Cancel" }).click();
+  await cleanUp.waitFor({ state: "detached" });
+  assert.equal(await page.locator(".agent-dir").count(), 1);
+  await page.getByRole("button", { name: "Clean up", exact: true }).click();
+  await cleanUp.getByRole("button", { name: "Move to the trash" }).click();
+  await page.getByText("No agent directories.").waitFor({ timeout: 30_000 });
 
   // ... and a harness started with `pob agent --no-container`, marked
   const mcp = spawn(pob, ["mcp", "--socket", socket, "--build", "RF", "--agent", "free", "--unsandboxed"], { stdio: ["pipe", "ignore", "inherit"] });
