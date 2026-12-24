@@ -6,11 +6,13 @@ import { useEffect, useState } from "preact/hooks";
 import type { TabProps } from "../app";
 import { engine } from "../app";
 import type { Engine } from "../engine/client";
+import { type BuildLink, CannotDownload, downloadBuild } from "../engine/buildSites";
 import { type Import, readImport } from "../engine/importCode";
+import { BuildLinkNote } from "./BuildLinkNote";
 import { CopyButton, Empty } from "./load";
 import { type Choice, ConfirmDialog } from "./Dialog";
 
-type ImportArgs = (Import & { valid: true })["args"];
+type ImportArgs = Exclude<(Import & { valid: true })["args"], { link: BuildLink }>;
 
 const STORE = "pob-builds";
 
@@ -44,7 +46,7 @@ export async function loadFromHash(e: Engine): Promise<boolean> {
 
 // Upstream's import modes (ImportTab.lua, importCodeMode)
 type Mode = "this" | "new" | "compare";
-type Loaded = { error?: string; note?: string };
+type Loaded = { error?: string; note?: string; link?: BuildLink };
 
 export function ImportTab({ act, state, rev, openTab }: TabProps) {
   const [input, setInput] = useState("");
@@ -105,7 +107,7 @@ export function ImportTab({ act, state, rev, openTab }: TabProps) {
     try {
       await f();
     } catch (e) {
-      setResult({ error: String(e instanceof Error ? e.message : e) });
+      setResult(e instanceof CannotDownload ? { link: e.link } : { error: String(e instanceof Error ? e.message : e) });
     } finally {
       setBusy(false);
     }
@@ -131,6 +133,15 @@ export function ImportTab({ act, state, rev, openTab }: TabProps) {
   const startImport = () => {
     if (!checked?.valid || busy) return;
     const { args } = checked;
+    if (!("link" in args)) return startImportOf(args);
+    void run(async () => {
+      const got = await downloadBuild(args.link);
+      const read = await readImport(got);
+      if (!read?.valid || "link" in read.args) throw new Error(`${args.link.label} gave no build at this link.`);
+      startImportOf(read.args);
+    });
+  };
+  const startImportOf = (args: ImportArgs) => {
     if (mode === "compare") return void run(() => importComparison(args));
     if (mode === "new") return void leaving(() => importNew(args));
     setAsking({
@@ -172,7 +183,7 @@ export function ImportTab({ act, state, rev, openTab }: TabProps) {
     <div class="import-tab">
       <section>
         <h3>Import</h3>
-        <p id="import-hint">To import a build, enter its code or XML here:</p>
+        <p id="import-hint">To import a build, enter its link, code or XML here:</p>
         <textarea
           rows={6}
           aria-labelledby="import-hint"
@@ -196,6 +207,7 @@ export function ImportTab({ act, state, rev, openTab }: TabProps) {
           ) : null}
           {checked ? <span class={checked.valid ? "good" : "error"}>{checked.detail}</span> : null}
           {result?.error ? <span class="error"> {result.error}</span> : null}
+          {result?.link ? <BuildLinkNote link={result.link} /> : null}
           {result?.note ? <span> {result.note}</span> : null}
         </p>
         <div class="buttons">

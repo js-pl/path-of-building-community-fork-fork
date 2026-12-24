@@ -117,6 +117,7 @@ export type SocketGroup = {
   slot?: string;
   enabled: boolean;
   includeInFullDPS: boolean;
+  imbuedSupport?: string;
   source?: string;
   gems: Gem[];
 };
