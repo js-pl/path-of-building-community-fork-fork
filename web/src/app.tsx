@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Engine, isNotPorted } from "./engine/client";
 import type { State } from "./engine/types";
 import { Sidebar } from "./ui/Sidebar";
@@ -55,6 +55,11 @@ export function App() {
     setTab(t);
   };
   useEffect(() => reportContext({ tab }), []);
+  // The tab strip scrolls on small screens
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [tab, !!state]);
   const [options, setOptions] = useState(false);
   const [busy, setBusy] = useState(false);
   // Only a slow edit shows the busy bar, so quick ones never flicker
@@ -146,7 +151,7 @@ export function App() {
           {/* On the host every edit is saved at once */}
           {state.unsaved && !engine.hosted ? <span class="unsaved" title="Unsaved changes" /> : null}
         </span>
-        <nav class="tabs" role="tablist">
+        <nav class="tabs" role="tablist" ref={strip}>
           {tabs.map((t) => (
             <button key={t} role="tab" aria-selected={t === tab} class={t === tab ? "active" : ""} onClick={() => pickTab(t)}>
               {t}
@@ -160,9 +165,7 @@ export function App() {
         ) : null}
         <div class={"busy-bar" + (showBusy ? " shown" : "")} aria-hidden={!showBusy} />
       </header>
-      <aside class="sidebar">
-        <Sidebar {...props} />
-      </aside>
+      <Sidebar {...props} />
       <main class="content">
         <div class="toasts">
           {error ? (
