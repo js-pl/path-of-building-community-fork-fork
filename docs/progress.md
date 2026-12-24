@@ -859,7 +859,7 @@ What remains for the full migration, in order:
      opens (`tradeLink`, `tradeOptions`, commands of our own that the
      oracle's `api.lua` doesn't have). Searching from here would need the
      trade site's API, which GGG's terms don't allow
-     ([agent.md](agent.md#deferred-the-rest-of-trade-and-prices)). Buy
+     ([agent.md](agent.md#deferred-the-rest-of-trade)). Buy
      similar (`displayItemBuySimilar`, `CompareBuySimilar`) also only
      makes a link and could be ported: it matches the item's mods with
      `Data/TradeSiteStats.lua` (2.8 MB, not imported) and the patterns
