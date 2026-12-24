@@ -470,7 +470,7 @@ Each edit resolves names, is idempotent, and returns a `StatDiff`:
 spent), `set_mastery`, `set_ascendancy`, `set_gem`, `add_group`,
 `set_main_skill`, `add_item(text)` (as copied in game or from the trade
 site; or `unique`, a name from the unique list), `equip`, `craft` (bench mods, anoints, eldritch implicits, enchants,
-corruptions), `set_config`, `select_set`, `undo`. `apply(changes)` makes
+corruptions, affixes), `set_config`, `select_set`, `undo`. `apply(changes)` makes
 several edits one undo step. Each verb maps onto the session's commands
 (`nodePath`, `clickNode`, `setGem`, `addItem`, `craftItem`, `control`, ...),
 so the agent's edits run the same code as the UI's, tested against
@@ -557,6 +557,8 @@ step and commit, taken by `apply` and `eval`.
 
 ```
 {"verb": "craft", "slot" | "item", "anoint": notable | null, "index"?}
+{"verb": "craft", "slot" | "item", "source": "bench" | "exarch" | "eater" | "enchant"
+   | "corrupted" | "prefix" | "suffix" | ..., "mod": id | lines | null, "index"?}
 ```
 
 - **The item** is the one in `slot`, or `item`, an id `items` gives. It
@@ -578,7 +580,27 @@ step and commit, taken by `apply` and `eval`.
   author's text.
 - A change that fails puts back a copy of the session, so it works with a
   popup of the user's open too (a reload refuses that).
-- Not yet: affixes, the bench, corruption, enchants.
+- **Mods** (`craft_mods.rs`), by `source`: the bench, Searing Exarch and
+  Eater of Worlds implicits, enchantments, a corruption's implicit,
+  prefixes and suffixes, and the Add Modifier popup's other sources
+  (essence, veiled, beastcraft, fossil, delve, incursion, necropolis).
+  `search` with kind `crafts` and the item's `slot` or `item` lists what
+  the editor offers that item, with ids (a bench mod's is its number in
+  upstream's data, an enchantment's its text) and lines, which are the
+  game's and may be quoted. The lists and the crafted items are the
+  editor popups' own (`session::typed::item_crafts`); tests compare the
+  XML with the one the UI's controls make. Rolls are in the middle.
+- **What a mod replaces**: the bench's mod the one crafted before (unless
+  the item can have several), an eldritch implicit the one of its kind,
+  an enchantment the one there, a corruption the implicits. The other
+  sources add. An eldritch implicit gives an uninfluenced armour the
+  influence it needs, and isn't offered to one with another influence. On
+  an item the engine's editor crafted, `prefix` and `suffix` fill the
+  first free affix slot, or replace slot `index`. `mod: null` takes off
+  the bench's mod or the enchantment.
+- **What the engine doesn't check**: like the editor, `craft` doesn't
+  count the affixes of a pasted item, so a mod can be added to a full one.
+  A corrupted or mirrored item is refused.
 
 ### Built: the headless host
 
