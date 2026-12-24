@@ -24,7 +24,7 @@ import type { SetControl } from "./ui/Control";
 export const engine = new Engine();
 
 // The sidebar's controls the state leaves out
-const SIDEBAR_MORE = ["build.buildLoadouts", "build.mainSkillMinionLibrary"];
+const SIDEBAR_MORE = ["build.buildLoadouts", "build.duplicateLoadout", "build.mainSkillMinionLibrary"];
 
 // What every tab gets: the engine, an edit function that refreshes the
 // build state afterwards, and a revision that changes after every edit

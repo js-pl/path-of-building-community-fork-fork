@@ -39,6 +39,7 @@ mod item_tooltip;
 mod items;
 mod items_tab_controls;
 mod list_order;
+mod loadout_parts;
 mod loadout_popups;
 mod loadouts;
 mod mod_browser;

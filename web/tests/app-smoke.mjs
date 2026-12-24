@@ -359,6 +359,14 @@ async function loadouts(page, touch) {
     await loadout(page, name);
     await page.waitForFunction(([t, same]) => (document.querySelector(".points").textContent === t) === same, [used, name === own]);
   }
+  // A copy of it, which says what it copies
+  await drop.selectOption({ label: "Duplicate..." });
+  const copy = page.getByRole("dialog", { name: "Duplicate Loadout" });
+  await copy.getByText("Copies the tree, gear, gems, config of 'Bossing'.").waitFor();
+  await whole(page, "Duplicate Loadout");
+  await press(copy.getByRole("button", { name: "Save" }));
+  await copy.waitFor({ state: "detached" });
+  await loadout(page, "Bossing copy");
 }
 
 // Manage Spectres at the minion's choice: one searched, added and chosen

@@ -8221,3 +8221,208 @@ fn parity_scenarios_match() {
         out.join("\n")
     );
 }
+
+/// The `ok` of a request a typed session alone answers
+fn ask(s: &mut session::Dispatcher, r: J) -> J {
+    let v = answer(s.request(&r.to_string()), "typed");
+    assert!(v.get("error").is_none(), "{r}: {v}");
+    v["ok"].clone()
+}
+
+/// The loadouts the drop-down lists, and the one chosen
+fn loadouts(s: &mut session::Dispatcher) -> (Vec<String>, Option<String>) {
+    let r = json!({"cmd": "controls", "paths": ["build.buildLoadouts"]});
+    let c = ask(s, r)["build.buildLoadouts"].clone();
+    let list: Vec<String> = serde_json::from_value(c["list"].clone()).unwrap();
+    let names = list[1..list.len() - 4].to_vec();
+    let sel = c["sel"].as_u64().unwrap() as usize;
+    let chosen = sel.checked_sub(2).and_then(|i| names.get(i)).cloned();
+    (names, chosen)
+}
+
+fn choose_loadout(s: &mut session::Dispatcher, name: &str) {
+    let i = loadouts(s).0.iter().position(|n| n == name).unwrap();
+    ask(
+        s,
+        json!({"cmd": "control", "path": "build.buildLoadouts", "sel": i + 2}),
+    );
+    assert_eq!(loadouts(s).1.as_deref(), Some(name));
+}
+
+/// What a loadout is: its tree, items worn, gems, options and stats
+fn loadout_views(s: &mut session::Dispatcher) -> Vec<J> {
+    let items = ask(s, json!({"cmd": "items"}));
+    let mut views = vec![items["slots"].clone()];
+    for cmd in ["treeState", "skills", "config", "outputs"] {
+        views.push(ask(s, json!({ "cmd": cmd })));
+    }
+    // The sets' lists and ids are the build's
+    for v in &mut views {
+        if let J::Object(o) = v {
+            o.retain(|k, _| {
+                !k.ends_with("Sets") && !(k.starts_with("active") && k.ends_with("Set"))
+            });
+        }
+    }
+    views
+}
+
+/// The build saved opens in upstream with these loadouts, each as in the
+/// typed engine
+fn opens_in_upstream(
+    d: &mut Dispatcher,
+    s: &mut session::Dispatcher,
+    names: &[&str],
+    label: &str,
+    out: &mut Vec<String>,
+) {
+    let xml = ask(s, json!({"cmd": "saveXml"}))["xml"].clone();
+    answer(
+        d.request(&json!({"cmd": "loadXml", "xml": xml}).to_string()),
+        "load",
+    );
+    assert!(d.typed_active(), "{label} load: {:?}", d.typed_error);
+    let r = json!({"cmd": "controls", "paths": ["build.buildLoadouts"]}).to_string();
+    for (i, name) in names.iter().enumerate() {
+        let tr = answer(d.reference_request(&r), "oracle");
+        let list = &tr["ok"]["build.buildLoadouts"]["list"];
+        assert_eq!(list.as_array().unwrap().len(), names.len() + 5, "{list}");
+        assert_eq!(list[i + 1], json!(name), "{label}");
+        let r = json!({"cmd": "control", "path": "build.buildLoadouts", "sel": i + 2});
+        answer(d.request(&r.to_string()), "typed");
+        compare_views(
+            d,
+            &["state", "treeSpecs", "treeState", "skills", "outputs"],
+            &format!("{label} {name}"),
+            out,
+        );
+    }
+}
+
+fn corpus_build(id: &str) -> String {
+    std::fs::read_to_string(root().join(format!("corpus/generated/{id}.xml"))).unwrap()
+}
+
+/// Two loadouts' views are the same
+fn same(now: &[J], was: &[J], what: &str, id: &str) {
+    let mut out = Vec::new();
+    diff(&json!(now), &json!(was), "", &mut out);
+    let n = out.len();
+    out.truncate(5);
+    assert!(
+        out.is_empty(),
+        "{id}: {what}: {n} differ\n{}",
+        out.join("\n")
+    );
+}
+
+/// Duplicate Loadout, ours: the copy has everything the open loadout has,
+/// the other loadouts stay listed and as they were, and upstream opens it
+#[test]
+fn loadouts_are_duplicated() {
+    let data = data();
+    let mut d = Dispatcher::new(session(), data);
+    let mut out = Vec::new();
+    let duplicate = json!({"cmd": "control", "path": "build.duplicateLoadout", "click": true});
+    let popup = |s: &mut session::Dispatcher| ask(s, json!({"cmd": "state"}))["popups"][0].clone();
+    let can_save = |p: &J| p["buttons"][1]["enabled"].clone();
+    let name = |t: &str| json!({"cmd": "control", "path": "popup.edit", "text": t});
+    let save = || json!({"cmd": "popupButton", "name": "save"});
+    // A build with jewels and one with a bloodline
+    for id in ["gen-0001", "gen-0020"] {
+        let mut s = session::Dispatcher::typed(data);
+        ask(&mut s, json!({"cmd": "loadXml", "xml": corpus_build(id)}));
+        let was = loadout_views(&mut s);
+        ask(&mut s, duplicate.clone());
+        let p = popup(&mut s);
+        assert_eq!(p["title"], "Duplicate Loadout");
+        assert_eq!(p["controls"][0]["text"], "Default copy");
+        assert_eq!(
+            p["lines"],
+            json!(["Copies the tree, gear, gems, config of 'Default'."])
+        );
+        for bad in ["Default", " ", "", "Boss {1}"] {
+            ask(&mut s, name(bad));
+            assert_eq!(can_save(&popup(&mut s)), false, "{bad}");
+        }
+        ask(&mut s, name("Mapping"));
+        assert_eq!(can_save(&popup(&mut s)), true);
+        ask(&mut s, save());
+        let now = (
+            vec!["Default".into(), "Mapping".into()],
+            Some("Mapping".into()),
+        );
+        assert_eq!(loadouts(&mut s), now);
+        same(&loadout_views(&mut s), &was, "the copy", id);
+        // A change to the copy, whose tree has undo states of its own
+        let items = ask(&mut s, json!({"cmd": "items"}));
+        let worn = (items["slots"].as_array().unwrap().iter())
+            .find(|s| s["item"].as_f64().is_some_and(|i| i > 0.0));
+        let slot = worn.unwrap_or_else(|| panic!("{items}"))["name"].clone();
+        ask(&mut s, json!({"cmd": "equipItem", "slot": slot, "id": 0}));
+        ask(&mut s, json!({"cmd": "resetTree"}));
+        ask(&mut s, json!({"cmd": "undo"}));
+        same(&loadout_views(&mut s)[1..2], &was[1..2], "undone", id);
+        choose_loadout(&mut s, "Default");
+        same(&loadout_views(&mut s), &was, "the original", id);
+        opens_in_upstream(&mut d, &mut s, &["Default", "Mapping"], id, &mut out);
+        // With one config set for both, a third one shares it too
+        for r in [
+            json!({"cmd": "control", "path": "configTab.setManage", "click": true}),
+            json!({"cmd": "control", "path": "popup.1", "sel": 2, "click": true}),
+            json!({"cmd": "control", "path": "popup.1.delete", "click": true}),
+            json!({"cmd": "popupButton", "name": "confirm"}),
+            json!({"cmd": "closePopup"}),
+            duplicate.clone(),
+        ] {
+            ask(&mut s, r);
+        }
+        let lines = popup(&mut s)["lines"].to_string();
+        assert!(
+            lines.contains("All loadouts use the only config set"),
+            "{lines}"
+        );
+        ask(&mut s, name("Bossing"));
+        ask(&mut s, save());
+        let names = ["Default", "Mapping", "Bossing"];
+        assert_eq!(loadouts(&mut s).0, names);
+        same(&loadout_views(&mut s), &was, "the second copy", id);
+        opens_in_upstream(&mut d, &mut s, &names, &format!("{id} shared"), &mut out);
+        // Loadouts by link ids, of which only the gems are one set
+        let xml = ask(&mut s, json!({"cmd": "saveXml"}))["xml"].clone();
+        let xml = (xml.as_str().unwrap())
+            .replace("title=\"Mapping\"", "title=\"Mapping {1}\"")
+            .replace("title=\"Bossing\"", "title=\"Bossing {2}\"");
+        ask(&mut s, json!({"cmd": "loadXml", "xml": xml}));
+        choose_loadout(&mut s, "Bossing {2}");
+        ask(&mut s, duplicate.clone());
+        assert_eq!(popup(&mut s)["controls"][0]["text"], "Bossing copy");
+        ask(&mut s, save());
+        let names = ["Default", "Bossing copy", "Mapping {1}", "Bossing {2}"];
+        assert_eq!(loadouts(&mut s).0, names);
+        same(&loadout_views(&mut s), &was, "the copy of a linked one", id);
+        opens_in_upstream(&mut d, &mut s, &names, &format!("{id} linked"), &mut out);
+    }
+    // One tree of its own name beside sets without: the sets take the name.
+    // An older tree is listed with its version, which its sets then have
+    let mut s = session::Dispatcher::typed(data);
+    ask(&mut s, json!({"cmd": "newBuild"}));
+    let xml = ask(&mut s, json!({"cmd": "saveXml"}))["xml"].clone();
+    let xml = xml.as_str().unwrap();
+    let at = xml.find("treeVersion=\"").unwrap() + "treeVersion=\"".len();
+    let old = format!(
+        "{}3_25\" title=\"Old{}",
+        &xml[..at],
+        &xml[xml[at..].find('"').unwrap() + at..]
+    );
+    ask(&mut s, json!({"cmd": "loadXml", "xml": old}));
+    choose_loadout(&mut s, "[3.25] Old");
+    ask(&mut s, duplicate);
+    let lines = popup(&mut s)["lines"].to_string();
+    assert!(lines.contains("will be named '[3.25] Old'"), "{lines}");
+    ask(&mut s, save());
+    let names = ["[3.25] Old", "[3.25] Old copy"];
+    assert_eq!(loadouts(&mut s).0, names);
+    opens_in_upstream(&mut d, &mut s, &names, "older tree", &mut out);
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}
