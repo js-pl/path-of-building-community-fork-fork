@@ -16,6 +16,7 @@ mod item_add_implicit;
 mod item_add_modifier;
 mod item_anoint;
 mod item_corrupt;
+pub mod item_crafts;
 mod item_crucible;
 pub mod item_db;
 mod item_db_list;

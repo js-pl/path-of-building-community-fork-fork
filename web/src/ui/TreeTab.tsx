@@ -11,7 +11,8 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { TabProps } from "../app";
 import { engine } from "../app";
 import type { NodePower, Tree, TreeNode, TreeState, TooltipLine } from "../engine/types";
-import { FloatingTooltip } from "./Tooltip";
+import { FloatingTooltip, TooltipView } from "./Tooltip";
+import { searchNodes } from "../engine/treeSearch";
 import { reportContext } from "./context";
 import { ColorText } from "./ColorText";
 import { Dialog } from "./Dialog";
@@ -96,6 +97,7 @@ export function TreeTab({ act, rev }: TabProps) {
   const zoomTarget = useRef<{ scale: number; mx: number; my: number } | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const drag = useRef<{ moved: boolean; pinch?: number } | null>(null);
+  const touch = useRef(false);
   const tips = useRef(new Map<number, { lines: TooltipLine[] | null; path: number[] }>());
 
   useEffect(() => {
@@ -162,11 +164,13 @@ export function TreeTab({ act, rev }: TabProps) {
 
   const alloc = useMemo(() => new Set(ts ? [...ts.alloc, ...ts.granted] : []), [ts]);
 
+  const found = useMemo(() => (tree ? searchNodes(tree.nodes, search) : null), [search, tree]);
+  // The match shown last, of `found`; -1 before the first
+  const [at, setAt] = useState(-1);
+  useEffect(() => setAt(-1), [search]);
   const matches = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q || !tree) return null;
-    return new Set(tree.nodes.filter((n) => n.name?.toLowerCase().includes(q) || n.stats.some((s) => s.toLowerCase().includes(q))).map((n) => n.id));
-  }, [search, tree]);
+    return found && new Set(found.map((n) => n.id));
+  }, [found]);
 
   // The nodes' extent: bloodline ascendancies lie outside the tree's bounds
   const bounds = useMemo(() => {
@@ -265,6 +269,27 @@ export function TreeTab({ act, rev }: TabProps) {
     return best;
   };
 
+  // Brings a node to the middle, near enough to read, with its tooltip
+  const show = (n: TreeNode) => {
+    const c = canvas.current;
+    const v = view.current;
+    if (!c || !v) return;
+    zoomTarget.current = null;
+    v.scale = Math.max(v.scale, 0.25);
+    v.x = c.clientWidth / 2 - n.x * v.scale;
+    // Above the sheet on a small screen
+    v.y = c.clientHeight / (matchMedia("(max-width: 800px)").matches ? 4 : 2) - n.y * v.scale;
+    setHover(anchor(n));
+    schedule();
+  };
+
+  const step = (by: number) => {
+    if (!found?.length) return;
+    const i = at < 0 && by < 0 ? found.length - 1 : (at + by + found.length) % found.length;
+    setAt(i);
+    show(found[i]);
+  };
+
   const anchor = (n: TreeNode) => {
     const v = view.current!;
     const r = canvas.current!.getBoundingClientRect();
@@ -305,6 +330,7 @@ export function TreeTab({ act, rev }: TabProps) {
   }, [hover?.node.id, rev]);
 
   const onDown = (e: PointerEvent) => {
+    touch.current = e.pointerType !== "mouse";
     canvas.current!.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, local(e));
     if (pointers.current.size === 2) {
@@ -360,7 +386,13 @@ export function TreeTab({ act, rev }: TabProps) {
     schedule();
     if (d?.moved) return;
     const n = nodeAt(e);
-    if (!n) return;
+    // A finger can't hover: the first tap shows the node, the next one on it
+    // clicks it, as the sheet's button does
+    if (e.pointerType !== "mouse" && n?.id !== hover?.node.id) return setHover(n ? anchor(n) : null);
+    if (n) await click(n);
+  };
+
+  const click = async (n: TreeNode) => {
     const r = await act<{ mastery?: { label: string; id: number }[] }>("clickNode", { id: n.id });
     if (r?.mastery) setMastery({ id: n.id, name: n.name, options: r.mastery });
   };
@@ -374,6 +406,27 @@ export function TreeTab({ act, rev }: TabProps) {
     zoomTarget.current = { scale, mx: mx ?? c.clientWidth / 2, my: my ?? c.clientHeight / 2 };
     if (hover) setHover(null);
     schedule();
+  };
+
+  // The canvas with the focus: arrows move the view, + - and Page Up and
+  // Down zoom (Shift further, as upstream), Enter clicks the node shown
+  const onKey = (e: KeyboardEvent) => {
+    const v = view.current;
+    if (!v || e.ctrlKey || e.metaKey || e.altKey) return;
+    const pan = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[e.key];
+    const zoom = { "+": 1.2, "=": 1.2, "-": 1 / 1.2, PageUp: e.shiftKey ? 1.728 : 1.2, PageDown: 1 / (e.shiftKey ? 1.728 : 1.2) }[e.key];
+    if (pan) {
+      zoomTarget.current = null;
+      v.x += pan[0];
+      v.y += pan[1];
+      setHover(null);
+      schedule();
+    } else if (zoom) zoomBy(zoom);
+    else if (e.key === "0" || e.key === "Home") fit();
+    else if (e.key === "Enter" && hover) void click(hover.node);
+    else if (e.key === "Escape") setHover(null);
+    else return;
+    e.preventDefault();
   };
 
   const onWheel = (e: WheelEvent) => {
@@ -395,6 +448,9 @@ export function TreeTab({ act, rev }: TabProps) {
     schedule();
   };
 
+  // Where a finger points or the screen is small, a tooltip would cover the
+  // node: it goes in a sheet at the bottom
+  const sheet = touch.current || matchMedia("(max-width: 800px)").matches;
   const showTip = hover && tip && tip.id === hover.node.id && tip.lines.length > 0;
 
   return (
@@ -414,9 +470,34 @@ export function TreeTab({ act, rev }: TabProps) {
           </select>
         ) : null}
         <div class="search-box">
-          <input type="search" data-search aria-label="Search nodes" placeholder="Search nodes" value={search} onInput={(e) => setSearch((e.target as HTMLInputElement).value)} />
-          <span class="search-count">{matches ? `${matches.size} found` : ""}</span>
+          <input
+            type="search"
+            data-search
+            aria-label="Search nodes"
+            placeholder="Search nodes"
+            value={search}
+            enterkeyhint="search"
+            title={'Every word must match; put a phrase in "quotes". Enter shows the next match, Shift+Enter the one before'}
+            onInput={(e) => setSearch((e.target as HTMLInputElement).value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") step(e.shiftKey ? -1 : 1);
+              else if (e.key === "Escape") setHover(null);
+            }}
+          />
+          <span class="search-count" role="status">
+            {found ? (at >= 0 && found.length ? `${at + 1} of ${found.length}` : `${found.length} found`) : ""}
+          </span>
         </div>
+        {found?.length ? (
+          <div class="button-group">
+            <button title="Previous match (Shift+Enter)" aria-label="Previous match" onClick={() => step(-1)}>
+              ‹
+            </button>
+            <button title="Next match (Enter)" aria-label="Next match" onClick={() => step(1)}>
+              ›
+            </button>
+          </div>
+        ) : null}
         <label class="inline">
           <span>Node power</span>
           <select value={String(powerIndex)} onChange={(e) => setPowerIndex(Number((e.target as HTMLSelectElement).value))}>
@@ -430,13 +511,13 @@ export function TreeTab({ act, rev }: TabProps) {
         </label>
         <span class="spacer" />
         <div class="button-group">
-          <button title="Zoom out" onClick={() => zoomBy(1 / 1.5)}>
+          <button title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(1 / 1.5)}>
             −
           </button>
           <button title="Show the whole tree" onClick={fit}>
             Fit
           </button>
-          <button title="Zoom in" onClick={() => zoomBy(1.5)}>
+          <button title="Zoom in" aria-label="Zoom in" onClick={() => zoomBy(1.5)}>
             +
           </button>
         </div>
@@ -449,6 +530,9 @@ export function TreeTab({ act, rev }: TabProps) {
         <canvas
           ref={canvas}
           class="tree-canvas"
+          tabIndex={0}
+          aria-label="Passive tree. Search to find a node, Enter to allocate the node shown, arrows to move, + and - to zoom."
+          onKeyDown={onKey}
           style={{ cursor }}
           onPointerDown={onDown}
           onPointerMove={onMove}
@@ -465,6 +549,18 @@ export function TreeTab({ act, rev }: TabProps) {
         <div class={"stage-status" + (powerBusy || !tree ? " shown" : "")}>
           <span class="spinner" /> {tree ? "Calculating node power" : "Loading tree"}
         </div>
+        {hover && sheet ? (
+          <div class="node-sheet">
+            <div class="buttons">
+              <strong>{hover.node.name}</strong>
+              <button onClick={() => void click(hover.node)}>{alloc.has(hover.node.id) ? "Deallocate" : "Allocate"}</button>
+              <button class="ghost" aria-label="Close" onClick={() => setHover(null)}>
+                ✕
+              </button>
+            </div>
+            {showTip ? <TooltipView lines={tip!.lines} /> : null}
+          </div>
+        ) : null}
         {power ? <PowerLegend combined={power.combined} /> : null}
         {artMissing ? (
           <div class="art-missing" title="The web app was built without the tree's art (npm run build:art), or this tree version has none">
@@ -475,7 +571,7 @@ export function TreeTab({ act, rev }: TabProps) {
           </div>
         ) : null}
       </div>
-      {showTip ? <FloatingTooltip lines={tip!.lines} x={hover!.x} y={hover!.y} gap={hover!.r} /> : null}
+      {showTip && !sheet ? <FloatingTooltip lines={tip!.lines} x={hover!.x} y={hover!.y} gap={hover!.r} /> : null}
       {mastery ? (
         <Dialog title={mastery.name || "Choose a mastery effect"} onClose={() => setMastery(null)}>
           <p class="muted">Choose a mastery effect</p>

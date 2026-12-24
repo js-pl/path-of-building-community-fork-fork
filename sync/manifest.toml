@@ -15,8 +15,8 @@ upstream = "440bbac6f362c08eaa53d3488f64f2a9e95ee645"
 
 [files]
 "Classes/BuildListControl.lua" = { status = "todo" }
-"Classes/BuildSetListControl.lua" = { status = "todo" }
-"Classes/BuildSetService.lua" = { status = "todo" }
+"Classes/BuildSetListControl.lua" = { status = "partial", port = "crates/session/src/typed/loadout_popups.rs", note = "the Manage Loadouts popup: rows, selection and its set popups; the drawn UI is the web app's", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
+"Classes/BuildSetService.lua" = { status = "ported", port = "crates/session/src/typed/loadouts.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/ButtonControl.lua" = { status = "partial", port = "web/src/ui/Control.tsx crates/session/src/typed", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/CalcBreakdownControl.lua" = { status = "partial", port = "crates/session/src/typed/calcs.rs web/src/ui/CalcsTab.tsx", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/CalcSectionControl.lua" = { status = "partial", port = "crates/session/src/typed/calcs.rs web/src/ui/CalcsTab.tsx", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
@@ -28,7 +28,7 @@ upstream = "440bbac6f362c08eaa53d3488f64f2a9e95ee645"
 "Classes/ComparePowerReportListControl.lua" = { status = "todo" }
 "Classes/CompareTab.lua" = { status = "todo" }
 "Classes/ConfigSetListControl.lua" = { status = "partial", port = "crates/session/src/typed/item_sets.rs", note = "the Manage Config Sets popup: rows, selection, a double click to activate, Copy, New, Rename and F2 with the name popup, Delete with its confirmation; rows dragged to reorder", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
-"Classes/ConfigSetService.lua" = { status = "todo" }
+"Classes/ConfigSetService.lua" = { status = "ported", port = "crates/session/src/typed/item_sets.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/ConfigTab.lua" = { status = "partial", port = "web/src/ui/ConfigTab.tsx crates/engine/src/config.rs crates/engine/src/config_tab.rs crates/session/src/typed/save.rs crates/session/src/typed/sets.rs crates/session/src/typed/config.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/Control.lua" = { status = "todo" }
 "Classes/ControlHost.lua" = { status = "todo" }
@@ -45,7 +45,7 @@ upstream = "440bbac6f362c08eaa53d3488f64f2a9e95ee645"
 "Classes/ItemDBControl.lua" = { status = "partial", port = "crates/engine/src/compare.rs crates/session/src/typed/item_db_list.rs", note = "the lists, their inputs and leagues and item types (LoadLeaguesAndTypes, as the first draw loads them), and the Items tab's selectDB, a row's click (Ctrl adds and equips, a double click edits), tooltip and drags onto the item list, the shared items, the slots and the minion drop-down; the drawn UI is not ported", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/ItemListControl.lua" = { status = "partial", port = "crates/session/src/typed/item_list.rs crates/session/src/typed/shared_lists.rs", note = "rows, selection, clicks (Ctrl to equip, double click to edit), the loadout filter, Sort, Del Unused, Del All and Delete with their confirmations, row tooltips, drags in and out and reordering; wiki keys and the drawn UI are not ported", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/ItemSetListControl.lua" = { status = "partial", port = "crates/session/src/typed/item_sets.rs", note = "the Manage Item Sets popup: rows, selection, a double click to activate, Copy, New, Rename and F2 with the name popup, Delete with its confirmation, row tooltips, rows dragged to reorder and onto the shared item sets", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
-"Classes/ItemSetService.lua" = { status = "todo" }
+"Classes/ItemSetService.lua" = { status = "ported", port = "crates/session/src/typed/item_sets.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/ItemSlotControl.lua" = { status = "partial", port = "crates/session/src/typed/items.rs crates/session/src/typed/slot_drops.rs crates/engine/src/items_tab.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/ItemsTab.lua" = { status = "partial", port = "web/src/ui/ItemsTab.tsx crates/engine/src/items_tab.rs crates/engine/src/calc_items.rs crates/session/src/typed/save.rs crates/session/src/typed/items.rs crates/session/src/typed/item_editor.rs crates/session/src/typed/item_tooltip.rs crates/session/src/typed/item_db.rs crates/session/src/typed/item_popups.rs crates/session/src/typed/item_display.rs crates/session/src/typed/item_editor_controls.rs crates/session/src/typed/item_enchant.rs crates/session/src/typed/item_corrupt.rs crates/session/src/typed/item_add_modifier.rs crates/session/src/typed/item_crucible.rs crates/session/src/typed/item_popup_tooltips.rs crates/session/src/typed/items_tab_controls.rs crates/engine/src/item_data.rs crates/engine/src/item_enchant.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/LabelControl.lua" = { status = "partial", port = "web/src/ui/Control.tsx crates/session/src/typed", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
@@ -77,7 +77,7 @@ upstream = "440bbac6f362c08eaa53d3488f64f2a9e95ee645"
 "Classes/SharedItemSetListControl.lua" = { status = "partial", port = "crates/session/src/typed/shared_lists.rs", note = "rows, selection, Rename and F2 with the name popup, Delete with its confirmation, row tooltips, item sets dragged in and out, reordering", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/SkillListControl.lua" = { status = "partial", port = "crates/session/src/typed/skills.rs crates/session/src/typed/group_list.rs", note = "rows, selection (OnSelect), reordering (OnOrderChange), New, Delete and Delete All, row tooltips; the right click and Ctrl+click on a hovered row and Ctrl+C are not ported", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/SkillSetListControl.lua" = { status = "partial", port = "crates/session/src/typed/item_sets.rs", note = "the Manage Skill Sets popup: rows, selection, a double click to activate, Copy, New, Rename and F2 with the name popup, Delete with its confirmation; rows dragged to reorder", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
-"Classes/SkillsSetService.lua" = { status = "todo" }
+"Classes/SkillsSetService.lua" = { status = "ported", port = "crates/session/src/typed/item_sets.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/SkillsTab.lua" = { status = "partial", port = "web/src/ui/SkillsTab.tsx crates/engine/src/skills.rs crates/session/src/typed/skills.rs crates/session/src/typed/save.rs crates/session/src/typed/sets.rs crates/session/src/typed/tooltip.rs crates/session/src/typed/skills_controls.rs crates/session/src/typed/group_list.rs crates/session/src/typed/group_detail.rs crates/session/src/typed/gem_slots.rs crates/session/src/typed/skills_sockets.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/SliderControl.lua" = { status = "partial", port = "web/src/ui/Control.tsx crates/session/src/typed", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/TextListControl.lua" = { status = "todo" }
@@ -234,8 +234,8 @@ upstream = "440bbac6f362c08eaa53d3488f64f2a9e95ee645"
 "Data/Uniques/tincture.lua" = { status = "data", port = "crates/importer", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Data/Uniques/wand.lua" = { status = "data", port = "crates/importer", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Data/Vestigial.lua" = { status = "data", port = "crates/gamedata/src/uniques.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
-"Data/Viscera.lua" = { status = "todo" }
-"Data/WorldAreas.lua" = { status = "todo" }
+"Data/Viscera.lua" = { status = "data", port = "crates/gamedata/src/uniques.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
+"Data/WorldAreas.lua" = { status = "data", port = "crates/gamedata/src/lib.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Export/Classes/Dat64File.lua" = { status = "skip", reason = "exports data from the game files; the data reaches us through Data/" }
 "Export/Classes/DatFile.lua" = { status = "skip", reason = "exports data from the game files; the data reaches us through Data/" }
 "Export/Classes/DatListControl.lua" = { status = "skip", reason = "exports data from the game files; the data reaches us through Data/" }

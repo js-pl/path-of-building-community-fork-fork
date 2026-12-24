@@ -490,7 +490,7 @@ input[type="search"] {
   border: 1px solid #8a6a2c;
   border-radius: 4px;
   padding: 8px 12px;
-  max-width: 520px;
+  max-width: min(520px, calc(100vw - 16px));
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   line-height: 1.35;
 }
@@ -702,6 +702,33 @@ label.inline {
 .stage-status.shown {
   opacity: 1;
   transform: none;
+}
+/* The node shown, with its tooltip, on small and touch screens */
+.node-sheet {
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  max-height: 55%;
+  background: var(--panel);
+  border-top: 1px solid var(--border-strong);
+}
+.node-sheet .buttons {
+  flex-wrap: nowrap;
+  margin: 0;
+  padding: var(--s2) var(--s3);
+}
+.node-sheet strong {
+  flex: 1;
+  color: var(--accent);
+}
+.node-sheet .tooltip {
+  overflow: auto;
+  max-width: none;
+  border-width: 1px 0 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 .power-legend {
   position: absolute;
@@ -1408,6 +1435,15 @@ label.inline {
 .source-agent {
   background: var(--accent-soft);
   color: var(--accent);
+}
+.mark-unsandboxed {
+  margin-left: 6px;
+  font-size: 0.8em;
+  padding: 1px 6px;
+  border: 1px solid var(--error);
+  border-radius: 999px;
+  white-space: nowrap;
+  color: var(--error);
 }
 .agents-tab .agent-dir {
   margin: 8px 0 16px;

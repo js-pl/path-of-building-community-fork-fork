@@ -1,6 +1,7 @@
 //! The engine API's commands, each answered by the typed engine where it
 //! is ported, else with a "not ported" error.
 
+use crate::typed::item_crafts::Craft;
 use crate::typed::item_db::DbKind;
 use crate::typed::{NOT_PORTED, TypedData, TypedSession, UPSTREAM_ERROR};
 use serde_json::{Value as J, json};
@@ -115,6 +116,17 @@ impl<'d> Dispatcher<'d> {
     /// Whether the typed engine holds the current build
     pub fn typed_active(&self) -> bool {
         self.typed.is_some()
+    }
+
+    /// What the item editor can craft on its item
+    /// ([`TypedSession::crafts`])
+    pub fn editor_crafts(&mut self, index: Option<usize>) -> Result<Vec<Craft>, String> {
+        self.typed.as_mut().ok_or("no build is open")?.crafts(index)
+    }
+
+    /// The editor's item with a craft; the editor keeps its own
+    pub fn editor_crafted(&self, c: &Craft) -> Result<engine::item::Item, String> {
+        self.typed.as_ref().ok_or("no build is open")?.crafted(c)
     }
 
     /// The game's data the session runs on

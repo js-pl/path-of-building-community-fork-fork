@@ -13,18 +13,18 @@ use serde_json::{Value as J, json};
 use session::Dispatcher;
 
 /// The fields `craft` takes
-pub(crate) const FIELDS: &[&str] = &["slot", "item", "anoint", "index"];
+pub(crate) const FIELDS: &[&str] = &["slot", "item", "anoint", "source", "mod", "index"];
 
 /// The item a craft changes
-struct Target {
-    id: f64,
-    slot: Option<String>,
-    base: String,
+pub(crate) struct Target {
+    pub id: f64,
+    pub slot: Option<String>,
+    pub base: String,
 }
 
 impl Target {
     /// `Amulet: Onyx Amulet`, or the base of an item named by its id
-    fn label(&self) -> String {
+    pub fn label(&self) -> String {
         match &self.slot {
             Some(s) => format!("{s}: {}", self.base),
             None => self.base.clone(),
@@ -34,16 +34,25 @@ impl Target {
 
 /// `craft`: the change's label and what it did
 pub(crate) fn craft(s: &mut Dispatcher, c: &J) -> R<(String, J)> {
-    let anoint = c
-        .get("anoint")
-        .ok_or("craft takes anoint: a notable, or null to remove the anoint")?;
-    let target = target(s, c)?;
     let index = opt_u64(c, "index")?.map(|i| i as usize);
-    set_anoint(s, &target, anoint, index)
+    match (c.get("anoint"), opt_str(c, "source")?, c.get("mod")) {
+        (Some(anoint), None, None) => {
+            let target = target(s, c)?;
+            set_anoint(s, &target, anoint, index)
+        }
+        (None, Some(source), Some(m)) => {
+            let target = target(s, c)?;
+            crate::craft_mods::set_mod(s, &target, source, m, index)
+        }
+        _ => Err(format!(
+            "craft takes anoint (a notable, or null to remove the anoint), or source and mod; the sources: {}",
+            crate::craft_mods::sources()
+        )),
+    }
 }
 
 /// The item a craft names, by its slot or its id
-fn target(s: &mut Dispatcher, c: &J) -> R<Target> {
+pub(crate) fn target(s: &mut Dispatcher, c: &J) -> R<Target> {
     let slot = opt_str(c, "slot")?.map(String::from);
     let id = match (&slot, opt_u64(c, "item")?) {
         (Some(slot), None) => {
@@ -64,16 +73,16 @@ fn target(s: &mut Dispatcher, c: &J) -> R<Target> {
     Ok(Target { id, slot, base })
 }
 
-fn item_of<'s>(s: &'s Dispatcher, id: f64) -> R<&'s Item> {
+pub(crate) fn item_of<'s>(s: &'s Dispatcher, id: f64) -> R<&'s Item> {
     s.typed_build()
         .and_then(|b| b.items.item(id))
         .filter(|_| id > 0.0)
         .ok_or_else(|| format!("no item {id}; `items` lists them"))
 }
 
-/// The item as an editor of its own makes it: `f` runs the editor's
-/// commands on a copy of the session with the item open and no popup
-fn edit(s: &mut Dispatcher, id: f64, f: impl FnOnce(&mut Dispatcher) -> R<()>) -> R<()> {
+/// A copy of the session with an item of the build in its editor and no
+/// popup open
+pub(crate) fn editor<'d>(s: &Dispatcher<'d>, id: f64) -> R<Dispatcher<'d>> {
     let mut e = s.clone();
     while cmd(&mut e, json!({ "cmd": "state" }))?["popups"]
         .as_array()
@@ -82,9 +91,24 @@ fn edit(s: &mut Dispatcher, id: f64, f: impl FnOnce(&mut Dispatcher) -> R<()>) -
         cmd(&mut e, json!({ "cmd": "closePopup" }))?;
     }
     cmd(&mut e, json!({ "cmd": "setDisplayItem", "id": id }))?;
-    f(&mut e)?;
-    let text = e.editor_item().ok_or("the editor lost the item")?;
-    let text = text.build_raw();
+    Ok(e)
+}
+
+/// The item as an editor of its own makes it: `f` runs the editor's
+/// commands, and gives the item's text where it isn't the editor's item
+pub(crate) fn edit<'d>(
+    s: &mut Dispatcher<'d>,
+    id: f64,
+    f: impl FnOnce(&mut Dispatcher<'d>) -> R<Option<String>>,
+) -> R<()> {
+    let mut e = editor(s, id)?;
+    let text = match f(&mut e)? {
+        Some(text) => text,
+        None => e
+            .editor_item()
+            .ok_or("the editor lost the item")?
+            .build_raw(),
+    };
     cmd(s, json!({ "cmd": "editItem", "id": id, "text": text }))?;
     Ok(())
 }
@@ -223,7 +247,7 @@ fn set_anoint(s: &mut Dispatcher, t: &Target, want: &J, index: Option<usize>) ->
                 json!({ "cmd": "control", "path": "popup.notableDB", "sel": row }),
             )?;
         }
-        cmd(e, json!({ "cmd": "popupButton", "name": "save" })).map(|_| ())
+        cmd(e, json!({ "cmd": "popupButton", "name": "save" })).map(|_| None)
     })?;
     // The popup's list is by name as this module's; the item says which
     // notable it took

@@ -16,6 +16,8 @@ type Connection = {
   agent_directory: string;
   builds: string[];
   token?: string | null;
+  // Started with `pob agent --no-container`
+  unsandboxed?: boolean;
   since: number;
   calls: number;
 };
@@ -71,6 +73,11 @@ export function AgentsTab({ act, rev }: TabProps) {
                   </td>
                   <td class="label">
                     {c.client ?? c.kind}
+                    {c.unsandboxed ? (
+                      <span class="mark-unsandboxed" title="Started with pob agent --no-container: it runs as you, with your files">
+                        unsandboxed
+                      </span>
+                    ) : null}
                     <span class="muted">
                       {" "}
                       · {c.kind === "http" ? "HTTP, token " + c.token : "this machine"} · builds: {c.builds.length ? c.builds.join(", ") : "none"} · own

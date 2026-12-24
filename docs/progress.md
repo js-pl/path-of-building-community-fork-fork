@@ -193,6 +193,8 @@ State at the handoff:
   group it grants next to a slam and a spell (257). CI runs each gem,
   item, socket group and main skill in one of its templates (287
   variants); `TRIGGERS_FULL=1` runs them in all (1008, half an hour).
+  `MODS_LINES=<file>` adds the lines of a file to the mod variants, such
+  as the uniques' lines a sync changed.
   `mods_match_upstream` gives builds mod lines as custom modifiers.
 
 What remains for the full migration, in order:

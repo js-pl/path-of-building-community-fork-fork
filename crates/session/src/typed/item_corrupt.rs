@@ -5,6 +5,7 @@
 //!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
+use super::item_crafts::{Craft, Make};
 use super::item_enchant::mod_sort_list;
 use super::item_popups::ItemPopup;
 use super::{NOT_PORTED, Result, TypedSession};
@@ -201,6 +202,16 @@ impl CorruptPopup {
             d.sel_by_value(Some(&m));
         }
         Ok(())
+    }
+
+    /// The corrupted implicits of the popup as it opens
+    pub(super) fn crafts(&self) -> Vec<Craft> {
+        self.lists
+            .get(&self.current)
+            .into_iter()
+            .flatten()
+            .map(|e| Craft::of("corrupted", &e.m, Make::Corrupt(e.m.clone())))
+            .collect()
     }
 
     /// `setImplicitControlsShown(implicitNum, canChangeImplicits)`
@@ -451,6 +462,30 @@ impl<'d> TypedSession<'d> {
             p.build_corrupt_lists(&current)?;
         }
         Ok(())
+    }
+
+    /// The display item corrupted with one implicit, as Corrupt makes it
+    pub(super) fn item_corrupted_with(&self, m: &Arc<Affix>) -> Result<Item> {
+        let p = CorruptPopup {
+            source_list: vec!["Corrupted"],
+            source_sel: 1,
+            sources_shown: true,
+            sort_sel: 1,
+            current: "Corrupted".into(),
+            max_implicits: 2.0,
+            unique: false,
+            cannot_be_changed: false,
+            lists: BTreeMap::new(),
+            implicits: vec![Drop {
+                list: vec![None, Some(m.clone())],
+                sel: 2,
+                shown: true,
+            }],
+            rolls: Vec::new(),
+            rolls_shown: false,
+            corrupted_ranges: HashMap::new(),
+        };
+        self.corrupt_item(&p, true)
     }
 
     /// `corruptItem(addingImplicits)`
