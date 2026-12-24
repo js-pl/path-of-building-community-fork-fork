@@ -6,6 +6,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { TabProps } from "../app";
 import { engine } from "../app";
+import { ConfirmDialog } from "./Dialog";
 
 type Steps = {
   version: number;
@@ -46,8 +47,9 @@ export function HistoryTab({ act, rev }: TabProps) {
     host.host<History>("history", { n: 100 }).then(setHistory, (e) => setError(String(e.message ?? e)));
   }, [rev]);
 
+  const [asked, setAsked] = useState<Version | null>(null);
+
   const restore = async (v: Version) => {
-    if (!confirm(`Restore the build as it was at "${v.label}"? This adds a new version; nothing is lost.`)) return;
     try {
       const r = await host.host<{ unchanged?: boolean }>("restore", { version: v.version });
       setError(r.unchanged ? "That version is the build as it is now: nothing changed." : null);
@@ -116,7 +118,7 @@ export function HistoryTab({ act, rev }: TabProps) {
                     <td>
                       <code>{v.version.slice(0, 7)}</code>
                     </td>
-                    <td>{i === 0 && !history?.pending ? <span class="muted">current</span> : <button onClick={() => restore(v)}>Restore</button>}</td>
+                    <td>{i === 0 && !history?.pending ? <span class="muted">current</span> : <button onClick={() => setAsked(v)}>Restore</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -124,6 +126,14 @@ export function HistoryTab({ act, rev }: TabProps) {
           </>
         )}
       </section>
+      {asked ? (
+        <ConfirmDialog
+          title="Restore"
+          text={`Restore the build as it was at "${asked.label}"? This adds a new version; nothing is lost.`}
+          choices={[{ label: "Restore", run: () => void restore(asked) }]}
+          onClose={() => setAsked(null)}
+        />
+      ) : null}
     </div>
   );
 }

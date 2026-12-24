@@ -4,7 +4,11 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
-export function Dialog({ title, onClose, children, class: cls }: { title: string; onClose: () => void; children: ComponentChildren; class?: string }) {
+// `heading` shows in place of the title; `keep` leaves the dialog open on a
+// click beside it, where closing loses what was entered
+type Props = { title: string; heading?: ComponentChildren; keep?: boolean; onClose: () => void; children: ComponentChildren; class?: string };
+
+export function Dialog({ title, heading, keep, onClose, children, class: cls }: Props) {
   const el = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = el.current!;
@@ -24,10 +28,10 @@ export function Dialog({ title, onClose, children, class: cls }: { title: string
         e.preventDefault();
         onClose();
       }}
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onMouseDown={(e) => !keep && e.target === e.currentTarget && onClose()}
     >
       <div class="modal-body">
-        <h3>{title}</h3>
+        <h3>{heading ?? title}</h3>
         {children}
       </div>
     </dialog>

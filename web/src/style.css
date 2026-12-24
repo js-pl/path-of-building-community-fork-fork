@@ -106,12 +106,16 @@ input[type="range"] {
 select {
   cursor: pointer;
 }
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-button:focus-visible {
+:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+/* Where the box around would cut the outline off */
+.tabs button:focus-visible,
+.stats-toggle:focus-visible,
+.row:focus-visible,
+.calc-sub :is(h4, td, select):focus-visible {
+  outline-offset: -2px;
 }
 button {
   cursor: pointer;
@@ -210,14 +214,21 @@ input[type="search"] {
 }
 .toasts {
   position: fixed;
-  right: 16px;
-  bottom: 34px;
+  inset: auto 16px 34px auto;
   z-index: 40;
-  display: flex;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: none;
+  color: inherit;
   flex-direction: column;
   gap: 8px;
   max-width: min(520px, calc(100vw - 32px));
   pointer-events: none;
+}
+.toasts:popover-open {
+  display: flex;
 }
 .toast {
   pointer-events: auto;
@@ -498,16 +509,6 @@ input[type="search"] {
   from {
     opacity: 0;
   }
-}
-.modal-back {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(2px);
-  display: grid;
-  place-items: center;
-  z-index: 30;
-  animation: fade-in 0.15s ease-out;
 }
 .modal {
   background: var(--panel);
@@ -970,9 +971,24 @@ label.inline {
 .group-list li,
 .item-list li,
 .item-db li {
-  padding: 3px 6px;
-  cursor: pointer;
   border-radius: 4px;
+}
+/* A list's row: a button that looks like text */
+.row {
+  flex: 1;
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  text-align: left;
+  white-space: normal;
+}
+.row:hover,
+.row:active {
+  background: none;
 }
 .group-list li:hover,
 .item-list li:hover,
@@ -987,7 +1003,7 @@ label.inline {
 .group-list li {
   display: flex;
   align-items: baseline;
-  gap: var(--s1);
+  padding-left: 6px;
 }
 .group-list .toolbar {
   padding: 0 0 var(--s2);
@@ -1007,7 +1023,7 @@ label.inline {
   flex: 1;
   min-width: 0;
 }
-.group-editor .row {
+.group-editor .fields {
   display: flex;
   gap: 12px;
   flex-wrap: wrap;
@@ -1276,6 +1292,8 @@ label.inline {
   .item-list li,
   .item-db li {
     align-items: center;
+  }
+  .row {
     padding-block: 7px;
   }
   .import-tab .file {
