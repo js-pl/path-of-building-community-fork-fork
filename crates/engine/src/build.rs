@@ -4,8 +4,8 @@
 //! The calculations' inputs, without the UI.
 //!
 //! The character level's auto mode sets the level after a calculation
-//! ([`Build::set_character_level`]). Not ported yet: notes and the import section other than `exportParty`, the Calcs tab's inputs other than the
-//! calculations'.
+//! ([`Build::set_character_level`]). The notes and the rest
+//! of the import section are the session's.
 //!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
@@ -107,7 +107,7 @@ impl CalcsInput {
 }
 
 /// What loading a build reads
-pub struct LoadContext<'a> {
+pub struct LoadContext<'a, 't> {
     pub items: ItemContext<'a>,
     pub skill_data: &'a SkillData,
     pub config_data: &'a ConfigData,
@@ -118,9 +118,8 @@ pub struct LoadContext<'a> {
     /// `data.weaponTypeInfo[type].oneHand`
     pub one_hand: &'a dyn Fn(&str) -> Option<bool>,
     pub minions: &'a dyn Fn(&str) -> bool,
-    /// The timeless jewels' data, without which conquered nodes are not
-    /// ported
-    pub timeless: Option<Arc<crate::timeless::Timeless>>,
+    /// The timeless jewels' data, which conquered nodes need
+    pub timeless: crate::timeless::Source<'t>,
     /// `ModFlag` and `KeywordFlag`, for the Party tab's mods
     pub setup: &'a crate::calc_setup::SetupData,
 }
@@ -178,20 +177,6 @@ impl Build<'_> {
     }
 }
 
-/// Whether a build file has a timeless jewel, whose nodes need the
-/// timeless jewels' data
-pub fn has_timeless_jewel(root: &Element) -> bool {
-    pob(root)
-        .and_then(|p| p.child("Items"))
-        .is_some_and(|items| {
-            items.elements().any(|i| {
-                i.text().is_some_and(|t| {
-                    t.contains("Timeless Jewel") || t.contains("Conquered by the Abyssal")
-                })
-            })
-        })
-}
-
 /// The version of the active spec's tree, which loading the build needs
 pub fn tree_version(root: &Element) -> String {
     active_spec(root)
@@ -243,7 +228,7 @@ impl<'t> Build<'t> {
     /// Loads a build file. `tree` is the tree of [`tree_version`].
     pub fn load(
         root: &Element,
-        ctx: &LoadContext,
+        ctx: &LoadContext<'_, 't>,
         tree: &'t PassiveTree,
         parser: &'t ModParser,
     ) -> Result<Build<'t>> {
@@ -283,7 +268,7 @@ impl<'t> Build<'t> {
             &|id| ctx.skill_data.skills.contains_key(id),
         )?;
         let mut spec = PassiveSpec::new(tree, parser)?;
-        spec.timeless = ctx.timeless.clone();
+        spec.timeless = Some(ctx.timeless.clone());
         if let Some(s) = active_spec(root) {
             spec.load_with(s, Some(&items))?;
             spec.build_cluster_jewel_graphs(&items, ctx.items.data)?;

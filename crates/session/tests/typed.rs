@@ -5757,6 +5757,108 @@ fn items_tab_controls_match() {
     assert!(out.is_empty(), "{}", out.join("\n"));
 }
 
+/// Timeless jewels put in a build loaded without one, two of them over
+/// their limit: the second conquers its nodes until the calculation marks
+/// it (`jewelData.limitDisabled`), from the next change of the tree on it
+/// does not, and does again once the first is taken out
+#[test]
+fn timeless_jewels_over_their_limit_match() {
+    let data = data();
+    let mut d = Dispatcher::new(session(), data);
+    let mut out = Vec::new();
+    let jewel = |name: &str, line: &str| {
+        format!(
+            "Rarity: UNIQUE\n{name}\nTimeless Jewel\nLimited to: 1 Historic\nRadius: Large\nImplicits: 0\n{line}\nHistoric"
+        )
+    };
+    let first = jewel(
+        "Lethal Pride",
+        "Commanded leadership over 12345 warriors under Kaom\nPassives in radius are Conquered by the Karui",
+    );
+    let second = jewel(
+        "Elegant Hubris",
+        "Commissioned 80000 coins to commemorate Cadiro\nPassives in radius are Conquered by the Eternal Empire",
+    );
+    let mut compared = 0;
+    for (id, path) in corpus() {
+        if compared == 3 {
+            break;
+        }
+        let xml = std::fs::read_to_string(path).unwrap();
+        if !id.starts_with("gen-")
+            || xml.contains("Timeless Jewel")
+            || xml.contains("Conquered by the Abyssal")
+        {
+            continue;
+        }
+        answer(
+            d.request(&json!({"cmd": "loadXml", "xml": xml}).to_string()),
+            "load",
+        );
+        assert!(d.typed_active(), "{id} load: {:?}", d.typed_error);
+        let state = answer(d.request(r#"{"cmd":"treeState"}"#), "treeState");
+        let alloc: Vec<u64> = state["ok"]["alloc"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(J::as_u64)
+            .collect();
+        let tree = answer(d.request(r#"{"cmd":"tree"}"#), "tree");
+        let nodes: Vec<&J> = tree["ok"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["id"].as_u64().is_some_and(|i| alloc.contains(&i)))
+            .collect();
+        let sockets: Vec<&&J> = nodes.iter().filter(|n| n["kind"] == "Socket").collect();
+        // Two Large radii (1800) apart: which of two jewels conquers a node
+        // both reach follows the order `PopulateSlots` fills `spec.jewels`
+        // in, `pairs` by slot name, which LuaJIT seeds per process
+        let apart = |a: &J, b: &J| {
+            let d = |k: &str| a[k].as_f64().unwrap() - b[k].as_f64().unwrap();
+            d("x").hypot(d("y")) > 2.0 * 1800.0
+        };
+        let pair = sockets.iter().enumerate().find_map(|(i, a)| {
+            let b = sockets[i + 1..].iter().find(|b| apart(a, b))?;
+            Some((a, b))
+        });
+        let Some((a, b)) = pair else {
+            continue;
+        };
+        let (a, b) = (format!("Jewel {}", a["id"]), format!("Jewel {}", b["id"]));
+        // A node to take out and back in: a change of the tree
+        let leaf = nodes
+            .iter()
+            .filter(|n| n["kind"] == "Normal" && n["ascendancy"].is_null())
+            .find_map(|n| {
+                let r = json!({"cmd": "nodePath", "id": n["id"]}).to_string();
+                let path = answer(d.request(&r), "nodePath");
+                let alone = path["ok"]["path"].as_array().is_some_and(|p| p.len() == 1);
+                alone.then(|| n["id"].clone())
+            });
+        let Some(leaf) = leaf else {
+            continue;
+        };
+        compared += 1;
+        for r in [
+            json!({"cmd": "addItem", "text": first, "slot": a}),
+            json!({"cmd": "addItem", "text": second, "slot": b}),
+            json!({"cmd": "clickNode", "id": leaf}),
+            json!({"cmd": "clickNode", "id": leaf}),
+            json!({"cmd": "equipItem", "slot": a, "id": 0}),
+            json!({"cmd": "clickNode", "id": leaf}),
+        ] {
+            answer(d.request(&r.to_string()), "typed");
+            assert!(d.typed_active(), "{id} {r}: {:?}", d.typed_error);
+            let label = format!("{id} {}", r["cmd"]);
+            compare_views(&mut d, &["state", "treeState", "outputs"], &label, &mut out);
+        }
+        compare_saves(&mut d, &id, &mut out);
+    }
+    assert_eq!(compared, 3, "builds with two allocated sockets apart");
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
 /// The build's own controls: their descriptions, the level box's, main
 /// socket group's and minion drop-down's tooltips, level scaling, the view
 /// modes, and each entry of the loadouts drop-down (Manage's New Loadout

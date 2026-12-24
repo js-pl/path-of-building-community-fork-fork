@@ -11,6 +11,7 @@ use super::item_popups::{Deletion, ItemPopup};
 use super::{NOT_PORTED, Result, TypedSession, num};
 use engine::spec::PassiveSpec;
 use engine::tree::NodeType;
+use lua::ljtab::LjMap;
 use serde_json::{Value as J, json};
 use std::sync::Arc;
 
@@ -212,7 +213,7 @@ impl<'d> TypedSession<'d> {
     /// has none
     pub(super) fn copied_spec(&self, i: usize) -> Result<PassiveSpec<'d>> {
         let src = self.spec_at(i);
-        self.restored_spec(src, src.jewels.clone())
+        self.restored_spec(src, src.jewels.copied())
     }
 
     /// `RestoreUndoState` of another spec's undo state on a new spec with
@@ -220,7 +221,7 @@ impl<'d> TypedSession<'d> {
     pub(super) fn restored_spec(
         &self,
         src: &PassiveSpec<'d>,
-        jewels: std::collections::BTreeMap<u32, f64>,
+        jewels: LjMap<f64>,
     ) -> Result<PassiveSpec<'d>> {
         // `PassiveSpec::new` selects class 0, as upstream's constructor
         let (Some(class), Some(ascend)) = (src.cur_class_id, src.cur_ascend_class_id) else {

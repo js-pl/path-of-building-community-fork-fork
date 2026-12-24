@@ -154,10 +154,7 @@ impl<'d> TypedSession<'d> {
             None
         };
         let ascendancy = spec.ascend_class_name();
-        let t = self
-            .data
-            .timeless()
-            .ok_or_else(|| format!("{NOT_PORTED}: timeless jewels without their data"))?;
+        let t = self.data.timeless()?;
         let td = &self.tree_tab.timeless;
         let total_mod = super::timeless_search::total_mod(jewel);
         // The desired list, then the fallback rows it does not have
@@ -1153,10 +1150,7 @@ impl<'d> TypedSession<'d> {
     /// weighed by what it adds to the fallback mode's stat, written to the
     /// fallback list
     pub(super) fn timeless_generate(&mut self, p: &mut FindTimeless) -> Result<()> {
-        let t = self
-            .data
-            .timeless()
-            .ok_or_else(|| format!("{NOT_PORTED}: timeless jewels without their data"))?;
+        let t = self.data.timeless()?;
         let jewel = p.jewel();
         let variable = jewel == 1 || jewel >= 7;
         // Each passive's mod lists: one, or with several stats one per

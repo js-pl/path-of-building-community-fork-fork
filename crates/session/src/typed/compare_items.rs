@@ -215,11 +215,11 @@ impl TypedSession<'_> {
     fn compare_jewels<'a>(&'a self, entry: &'a Self) -> Vec<Row<'a>> {
         let (ps, cs) = (&self.build.spec, &entry.build.spec);
         let jewels = ps.jewels.iter().chain(cs.jewels.iter());
-        let ids: BTreeSet<u32> = jewels.filter(|(_, i)| **i > 0.0).map(|(n, _)| *n).collect();
+        let ids: BTreeSet<u32> = jewels.filter(|(_, i)| **i > 0.0).map(|(n, _)| n).collect();
         let mut rows = Vec::new();
         for id in ids {
             let item = |s: &'a Self| {
-                let i = s.build.spec.jewels.get(&id)?;
+                let i = s.build.spec.jewels.get(id)?;
                 s.build.items.item(*i)
             };
             let (p, c) = (item(self), item(entry));

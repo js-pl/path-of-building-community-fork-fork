@@ -207,7 +207,7 @@ impl<'a> Ctx<'a> {
         } else {
             None
         };
-        let missing = || format!("{NOT_PORTED}: a main skill copied from a mirage");
+        let missing = || "a main skill copied without its calculation";
         Ok(match (store, cfg_name) {
             (Some(s), _) => (self.r.query(), s, cfg),
             // `mainSkill.skillModList`: a mirage's copy's in its calculation
@@ -1062,12 +1062,8 @@ impl TypedSession<'_> {
                     if let Some(&i) = spec.index.get(&id) {
                         return Ok(Some(spec.dn(i).to_string()));
                     }
-                    let node = spec.tree.node(id).or_else(|| {
-                        self.data
-                            .tree(self.data.game.latest_tree_version())
-                            .ok()?
-                            .node(id)
-                    });
+                    let node = spec.tree.node(id);
+                    let node = node.or_else(|| self.data.latest_tree.node(id));
                     Some(node.ok_or("attempt to index local 'node'")?.dn.to_string())
                 }
                 None => match rest("Tree:([%w_]+)") {
@@ -1080,7 +1076,8 @@ impl TypedSession<'_> {
                         .find(|t| *t.id == *text)
                     {
                         Some(t) => Some(t.dn.to_string()),
-                        None => return Err(format!("{NOT_PORTED}: timeless jewel sources")),
+                        // A timeless jewel's passive (`legion.nodes`)
+                        None => self.data.timeless()?.node_name(&text),
                     },
                     None => None,
                 },

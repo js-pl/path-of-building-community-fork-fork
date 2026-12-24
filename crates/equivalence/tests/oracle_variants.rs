@@ -35,6 +35,8 @@ fn family(name: &str, data: &mut TypedData) -> Vec<(String, String)> {
         "timeless" => variants::timeless_variants(data),
         "mirages" => variants::mirage_variants(data),
         "jewels" => variants::jewel_variants(data),
+        "jewel_functions" => variants::jewel_function_variants(data),
+        "granted" => variants::granted_variants(data),
         "calcs_inputs" => variants::calcs_input_variants(data),
         "config" => variants::config_variants(),
         _ => panic!("no variant family {name}"),
@@ -165,6 +167,18 @@ fn mirages_match_oracle() {
 #[test]
 fn jewels_match_oracle() {
     run("jewels_match_oracle", "jewels", 1);
+}
+
+/// Every radius jewel function of the mod parser
+#[test]
+fn jewel_functions_match_oracle() {
+    run("jewel_functions_match_oracle", "jewel_functions", 2);
+}
+
+/// Curses over their limits, and passives only the latest tree has
+#[test]
+fn granted_match_oracle() {
+    run("granted_match_oracle", "granted", 2);
 }
 
 /// The Calcs tab's buff modes, main socket groups, skill parts and

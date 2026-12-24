@@ -30,7 +30,16 @@ struct Case {
     name: String,
     typed: Override,
     oracle: Value,
+    /// Whether upstream itself answers differently from run to run: an item
+    /// that uses both hand slots, worn in both, disables itself both ways,
+    /// and which of the two stays follows `pairs(itemDisablers)` over the
+    /// slots' names, which LuaJIT seeds per process
+    seeded: bool,
 }
+
+/// Fresh oracles asked for a build that differs only in its `seeded` cases:
+/// each of upstream's two answers comes about every other time
+const SEEDED_ORACLES: usize = 12;
 
 fn cases(b: &engine::build::Build) -> Vec<Case> {
     let spec = &b.spec;
@@ -59,6 +68,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             name: format!("add {}", spec.nodes[i].id),
             typed: Override::default().add_node(i),
             oracle: table(vec![("addNodes", json!([lnode(i)]))]),
+            seeded: false,
         });
     }
     let removes: Vec<usize> = by_id
@@ -73,6 +83,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             name: format!("remove {}", spec.nodes[i].id),
             typed: Override::default().remove_node(i),
             oracle: table(vec![("removeNodes", json!([lnode(i)]))]),
+            seeded: false,
         });
     }
     if let [a, b, ..] = removes[..] {
@@ -90,6 +101,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             name: "remove two, add one".into(),
             typed,
             oracle: table(lua),
+            seeded: false,
         });
     }
     let tab = &b.items;
@@ -109,6 +121,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
                     ..Override::default()
                 },
                 oracle: table(vec![("repSlotName", json!(slot))]),
+                seeded: false,
             });
         }
     }
@@ -121,6 +134,10 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
                     ..Override::default()
                 },
                 oracle: table(vec![("repSlotName", json!(slot)), ("repItem", litem(id))]),
+                seeded: slot == "Weapon 1"
+                    && tab
+                        .item(id)
+                        .is_some_and(|i| i.raw.contains("Uses both hand slots")),
             });
         }
     }
@@ -149,6 +166,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             name: format!("toggle {key} {n}"),
             typed,
             oracle: table(vec![(key, litem(id))]),
+            seeded: false,
         });
     }
     out.push(Case {
@@ -158,6 +176,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             ..Override::default()
         },
         oracle: table(vec![("conditions", json!(["Onslaught"]))]),
+        seeded: false,
     });
     out
 }
@@ -253,6 +272,15 @@ fn differences(
     fail
 }
 
+/// Whether all differences are in cases upstream answers by its seed
+fn only_seeded(fail: &[String], cases: &[Case]) -> bool {
+    fail.iter().all(|f| {
+        cases
+            .iter()
+            .any(|c| c.seeded && f.starts_with(&format!("{}: ", c.name)))
+    })
+}
+
 /// Shards of the corpus, each with an oracle of its own
 const SHARDS: usize = 4;
 
@@ -325,13 +353,17 @@ fn run_shard(k: usize, n: usize) {
         // clears a triggered granted skill's level cost), so a build loaded
         // earlier can change the oracle's answers: a build that differs is
         // asked of a fresh oracle, and aligned when that one agrees
-        if !fail.is_empty() {
+        let mut tries = 0;
+        while !fail.is_empty()
+            && (tries == 0 || tries < SEEDED_ORACLES && only_seeded(&fail, &cases))
+        {
+            tries += 1;
             oracle = Session::oracle(&upstream_src()).unwrap_or_else(|e| panic!("{e}"));
             let (base, answers) =
                 ask(&oracle, &id, &xml, &cases).unwrap_or_else(|e| panic!("{id}: oracle: {e}"));
-            if differences(&calc, &cases, &base, &answers).is_empty() {
+            fail = differences(&calc, &cases, &base, &answers);
+            if fail.is_empty() {
                 aligned.push(id.clone());
-                fail.clear();
             }
         }
         if !fail.is_empty() {

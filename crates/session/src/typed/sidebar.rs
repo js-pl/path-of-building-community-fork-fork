@@ -927,12 +927,7 @@ impl TypedSession<'_> {
                 .items
                 .get(&(id as i64))
                 .map(|i| (i.name.clone(), ds::rarity_color(&i.rarity))),
-            Some(ExplodeSource::Node(id)) => self
-                .build
-                .spec
-                .index
-                .get(&id)
-                .map(|&i| (self.build.spec.tree_node(i).dn.to_string(), ds::NORMAL)),
+            Some(ExplodeSource::Node(id)) => self.source_node_name(id).map(|n| (n, ds::NORMAL)),
             None => None,
         };
         match named {

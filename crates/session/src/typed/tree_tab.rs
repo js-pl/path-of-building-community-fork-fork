@@ -11,7 +11,7 @@
 
 use super::item_popups::ItemPopup;
 use super::tooltip::{Outputs, Tooltip};
-use super::{NOT_PORTED, Result, TypedSession};
+use super::{NOT_PORTED, Result, TypedSession, UPSTREAM_ERROR};
 use engine::calc_override::Override;
 use engine::calculator::MiscCalculator;
 use engine::spec::PassiveSpec;
@@ -260,7 +260,7 @@ impl TypedSession<'_> {
             let mut build = self.build.clone();
             for s in &mut build.items.ordered_slots {
                 if let Some(node) = s.node_id {
-                    s.sel_item_id = spec.jewels.get(&node).copied().unwrap_or(0.0);
+                    s.sel_item_id = spec.jewels.get(node).copied().unwrap_or(0.0);
                 }
             }
             build.spec = std::sync::Arc::new(spec.clone());
@@ -391,9 +391,8 @@ impl TypedSession<'_> {
             .map(|(id, _)| *id)
             .collect();
         if ids.iter().any(|id| !spec.index.contains_key(id)) {
-            return Err(format!(
-                "{NOT_PORTED}: a tattoo on a node the tree does not have"
-            ));
+            // `RemoveTattooFromNode(nil)`
+            return Err(format!("{UPSTREAM_ERROR}attempt to index a nil value"));
         }
         for id in &ids {
             // `ReplaceNode(node, tree.nodes[id])` brings the tree node's
@@ -495,7 +494,7 @@ impl TypedSession<'_> {
             .collect();
         let (title, jewels, overrides) = (
             src.title.clone(),
-            src.jewels.clone(),
+            src.jewels.copied(),
             src.hash_overrides.clone(),
         );
         let tree = self.data.tree(&version)?;
