@@ -30,6 +30,7 @@
 +10 to maximum mana per allocated journey tattoo of the mind
 +10 to maximum snipe stages
 +10 to maximum virulence
++10 to number of sacred wisps summoned
 +10 weapon range per 10% quality
 +10% additional chance fire damage
 +10% additional fire damage
@@ -53,13 +54,14 @@
 +10% to fire of socketed a gems
 +10% to fire resistance when socketed with a red gem
 +10% to lightning resistance when socketed with a blue gem
++10% to maximum effect of chill
 +10% to off hand critical strike multiplier per murderous eye jewel affecting you, up to a maximum of +10%
 +10% to quality
-+10% to quality of all skill gems
 +10% to wave of conviction damage over time multiplier per 10 seconds of duration expired
 -10 to maximum number of sacred wisps
 -10 to maximum number of summoned mirage archers
 -10% of toxic rain physical damage converted to chaos damage
+1 added passive skill is fire
 10 added passive skills are jewel sockets
 10 additional arrows
 10 additional hits fire damage
@@ -184,6 +186,7 @@
 10% increased damage against enemies that are on low life
 10% increased damage against enemies with a higher percentage of their life remaining than you
 10% increased damage against enemies with fire exposure
+10% increased damage against enemies within 10 metres
 10% increased damage against excommunicated enemies
 10% increased damage against frozen enemies
 10% increased damage against frozen, shocked or ignited enemies
@@ -409,6 +412,7 @@
 10% increased damage if you'have used a travel skill recently
 10% increased damage if you'have used a vaal skill recently
 10% increased damage if you'have used a warcry recently
+10% increased damage if you'have used an attack movement skill recently
 10% increased damage if you'have warcried in the past 8 seconds
 10% increased damage if you'have warcried recently
 10% increased damage if you've been channelling for at least 10 seconds
@@ -834,6 +838,7 @@
 10% increased golem damage for each type of golem you have summoned
 10% increased golem damage per summoned golem
 10% increased ice spear critical strike chance in second form
+10% increased life recovery rate per 10% missing unreserved life
 10% increased lightning trap lightning ailment effect
 10% increased magnitude of hallowing flame you inflict
 10% increased main hand critical strike chance per murderous eye jewel affecting you, up to a maximum of 10%
@@ -873,7 +878,6 @@
 10% more fire damage
 10% more frozen legion and general's cry cooldown recovery rate
 10% more maximum life if you have at least 10 life masteries allocated
-10% of chaos damage taken does not bypass energy shield
 10% of cold damage taken as lightning
 10% of consecrated path and purifying flame fire damage converted to chaos damage
 10% of damage dealt by your mines is leeched to you as life
@@ -1104,7 +1108,6 @@ castgers level 10 fire when you attack
 castgers level 10 fire when you deal a critical strike
 castgers level 10 fire when you kill an enemy
 castgers level 10 fire when you use a skill
-causes bleeding on melee critical strike
 causes double fire damage
 caustic arrow and scourge arrow fire 10% more projectiles
 caustic arrow has 10% chance to inflict withered on hit for 10 seconds base duration
@@ -1140,6 +1143,8 @@ consumes a void charge to trigger level 10 fire when you fire arrows
 consumes a void charge to trigger level 10 fire when you fire arrows with a non-triggered skill
 costs +10 fire damage
 counterattacks have a 10% chance to debilitate on hit for 10 seconds
+cover enemies in ash for 10 seconds when you ignite them
+cover enemies in frost for 10 seconds when you freeze them
 critical strike chance is 10% for hits with this weapon
 critical strike chance is increased by lightning resistance
 critical strike chance is increased by uncapped lightning resistance
@@ -1148,6 +1153,7 @@ critical strikes do not alwaysinherently freeze
 critical strikes with daggers have a 10% chance to poison the enemy
 culling strike during flask effect
 culling strike with melee weapons
+curse enemies with fire on hit if 10 fire items are equipped
 curse enemies with level 10 fire on fire
 curse skills have 10% increased damage
 cursed enemies you or your minions kill have a 10% chance to explode, dealing a fire of their maximum life as fire damage
@@ -1157,6 +1163,7 @@ damage penetrates fire resistance equal to your overcapped fire resistance
 damage penetrates fire resistance equal to your overcapped fire resistance, up to a maximum of 10%
 damage taken bypasses unbroken ward if the hit deals less damage than 10% of ward
 damage taken recouped as fire is also recouped as energy shield
+damaging ailments inflicted by minions deal damage 10% faster
 damaging ailments you inflict deal damage 10% faster while affected by malevolence
 deal 10% increased damage
 deal 10% more damage with hits and ailments to rare and unique enemies for each second they've ever been in your presence, up to a maximum of 10%
@@ -1208,6 +1215,7 @@ enemies ignited by you have 10% of fire damage they deal converted to fire
 enemies ignited or chilled by you have -10% to elemental resistances
 enemies in your chilling areas take 10% increased lightning damage
 enemies in your link beams have 10% increased damage
+enemies inflict elemental ailments on you instead of nearby allies
 enemies killed near corpses affected by your curses explode, dealing 10% of their life as fire damage
 enemies killed with attack hits have a 10% chance to explode, dealing a fire of their life as fire damage
 enemies killed with wand hits have a 10% chance to explode, dealing a fire of their life as fire damage
@@ -1224,6 +1232,8 @@ enemies take 10% increased elemental damage from your hits for each withered you
 enemies taunted by your warcries explode on death, dealing 10% of their maximum life as fire damage
 enemies taunted by your warcries take 10% increased damage
 enemies withered by you tave 10% increased damage
+enemies within 10 metres are scorched
+enemies you blind while in sand stance take 10% increased damage
 enemies you curse 10% increased damage
 enemies you hit with elemental damage temporarily get +10% resistance to those elements and -10% resistance to other elements
 enemies you kill during effect have a 10% chance to explode, dealing a fire of their maximum life as damage of a random element
@@ -1329,6 +1339,7 @@ gain 10% of physical damage as extra damage of each element if 10 fire items are
 gain 10% of physical damage as extra damage of each element per spirit charge
 gain 10% of weapon physical damage as extra damage of an random element
 gain 10% of weapon physical damage as extra damage of each element
+gain a random shrine buff for 10 seconds when you blind a non-blinded rare or unique enemy
 gain a random shrine buff for 10 seconds when you kill a rare or unique enemy
 gain adrenaline for 1 second when you change stance
 gain arcane surge after spending a total of 10 life
@@ -1358,6 +1369,8 @@ golem skills have 10% increased damage
 golems have 10% increased damage
 golems regenerate 1% of their maximum life per second
 golems summoned in the past 8 seconds deal 10% increased damage
+goreblossom has +10 maximum blooms
+granite flasks applied to you have 10% increased effect
 grant bonuses to non-channelling skills you use by consuming 10 charges from a flask of each of the following types, if possible:
 grants +10 to dexterity per 10% quality
 grants +10 to intelligence per 10% quality
@@ -1405,7 +1418,10 @@ hits from socketed vaal skills ignore enemy monster physical damage reduction
 hits have 10% chance to deal 10% more area damage
 hits have 10% chance to ignore enemy monster physical damage reduction
 hits have 10% chance to ignore enemy physical damage reduction while you have sacrificial zeal
+hits have 10% chance to treat enemy monster cold resistance values as inverted
 hits have 10% chance to treat enemy monster elemental resistance values as inverted
+hits have 10% chance to treat enemy monster fire resistance values as inverted
+hits have 10% chance to treat enemy monster lightning resistance values as inverted
 hits have 10% increased critical strike chance against you
 hits ignore enemy monster physical damage reduction if you'have blocked in the past 10 seconds
 hits overwhelm 10% of physical damage reduction while you have sacrificial zeal
@@ -1422,6 +1438,7 @@ ice golems have 10% increased damage
 ice trap and lightning trap damage penetrates 10% of enemy elemental resistances
 if amethyst flask charges are consumed, 10% of physical damage as extra chaos damage
 if bismuth flask charges are consumed, penetrate 10% elemental resistances
+if diamond flask charges are consumed, +10% to critical strike multiplier
 if diamond flask charges are consumed, 10% increased critical strike chance
 if you consumed a corpse recently, you and nearby allies regenerate 10% of life per second
 if you have 3 primordial jewels, can summon up to 1 additional golems at a time
@@ -1465,6 +1482,7 @@ increases and reductions to armour also apply to energy shield recharge rate at 
 increases and reductions to cast speed apply to attack speed at 10% of their value
 increases and reductions to effect of flasks applied to you also applies to effect of arcane surge on you at 10% of their value
 increases and reductions to fire damage also apply to effect of auras from fire skills at 10% of their value, up to a maximum of 10%
+increases and reductions to mana regeneration rate also apply to energy shield recharge rate at 10% of their value
 increases and reductions to mana regeneration rate instead apply to rage regeneration rate
 increases and reductions to maximum mana also apply to shock effect at 10% of their value
 increases and reductions to minion attack speed also affects you
@@ -1482,6 +1500,7 @@ inflict decay on enemies you curse with hex skills, dealing 10 chaos damage per 
 inflict fire exposure on hit against enemies with 10 cinderflame, applying -10% to fire resistance
 inflict fire exposure on hit if you've cast fire in the past 10 seconds
 inflict fire exposure on hit, applying -10% to fire resistance
+inflict fire, cold and lightning exposure on nearby enemies when used
 inflict non-damaging ailments as though dealing 10% more damage
 inflict withered for 10 seconds on hit if you've cast fire in the past 10 seconds
 inflict withered for 10 seconds on hit with this weapon
@@ -1492,6 +1511,7 @@ intelligence provides no bonus to maximum mana
 intimidate enemies for 10 seconds on block while holding a shield
 intimidate enemies for 10 seconds on hit with attacks while at maximum endurance charges
 intimidate enemies on hit if you've cast fire in the past 10 seconds
+iron flasks applied to you have 10% increased effect
 iron flasks gain 10 charges when your ward breaks
 is -10% fire damage
 is doubled fire damage
@@ -1564,6 +1584,7 @@ minions convert 10% of fire damage to fire damage per fire socket
 minions convert 10% of fire damage to fire damage per socketed fire gem
 minions created recently have 10% increased damage
 minions deal 10% increased damage if you have warcried recently
+minions deal 10% increased damage if you've hit recently
 minions deal 10% increased damage if you've used a minion skill recently
 minions deal 10% increased damage per 10 dexterity
 minions deal 10% more damage while they are on low life
@@ -1579,6 +1600,7 @@ minions have 10% increased attack and cast speed if you or your minions have kil
 minions have 10% increased attack and cast speed while you are affected by a herald
 minions have 10% increased critical strike chance per maximum power charge you have
 minions have 10% increased damage
+minions have 10% increased movement speed if you've used a minion skill recently
 minions have a 10% chance to impale on hit with attacks
 minions hits have 10% chance to ignore enemy physical damage reduction
 minions leech 10% increased damage
@@ -1602,16 +1624,26 @@ nearby allies have 10% chance to block attack damage per 10 strength you have
 nearby allies have 10% increased cast speed per 10 intelligence you have
 nearby allies have 10% increased damage
 nearby allies have 10% increased defences per 10 strength you have
+nearby allies have culling strike
+nearby allies' action speed cannot be modified to below base value
+nearby allies' damage with hits is lucky
 nearby corpses explode when you warcry, dealing 10% of their life as fire damage
+nearby enemies are blinded while physical aegis is not depleted
+nearby enemies are covered in ash
 nearby enemies are covered in ash if you haven't moved in the past 10 seconds
+nearby enemies are crushed
 nearby enemies are crushed while you have at least 10 rage
+nearby enemies are scorched
+nearby enemies cannot deal critical strikes
 nearby enemies convert 10% of their fire damage to fire
 nearby enemies deal 10% increased damage
+nearby enemies have -10% to all resistances
 nearby enemies have 10% increased damage
 nearby enemies have 10% increased fire and cold resistances
 nearby enemies have 10% less accuracy rating while you have phasing
 nearby enemies have an additional 10% chance to receive a critical strike
 nearby enemies have cold exposure
+nearby enemies have fire exposure while at maximum rage
 nearby enemies have fire resistance equal to yours
 nearby enemies have fire, cold and lightning exposure while you have phasing, applying -10% to those resistances
 nearby enemies have lightning exposure
@@ -1645,6 +1677,7 @@ non-vaal strike skills target 10 additional nearby enemyes
 nova spells have 10% increased damage
 offering skills have 10% increased duration
 offering skills have 10% reduced duration
+offerings you create also grant 10% increased damage
 on non-channelling attack, set a life flask with greater than 10% of maximum charges remaining to 10% for each charge removed this way, that attack gains +10% to damage over time multiplier
 pact skills have 10% increased damage
 passives skills in radius can be allocated without being connected to your tree
@@ -1658,8 +1691,10 @@ physical damage reduction from hits is based off of 10% of your ward instead of 
 physical skills have 10% increased duration per 10 intelligence
 placed banners also grant 10% increased attack damage to you and allies
 plague bearer buff grants +10% to poison damage over time multiplier while infecting
+players 10% increased damage
 poisons inflicted by sunder or ground slam on non-poisoned enemies deal 10% increased damage
 poisons on you expire 10% slower
+poisons you inflict deal damage 10% slower
 poisons you inflict during any flask effect have 10% chance to deal 10% more damage
 poisons you inflict on non-poisoned enemies deal 10% increased damage
 poisons you inflict with critical strikes have 10% increased damage
@@ -1674,7 +1709,6 @@ projectile attack skills have 10% increased damage
 projectiles 10% increased damage
 projectiles chain +1 times
 projectiles deal 10% increased damage for each remaining chain
-projectiles deal 10% increased damage with hits and ailments for each enemy pierced
 projectiles deal 10% increased damage with hits and ailments for each remaining chain
 projectiles deal 10% increased damage with hits and ailments for each remaining chain, up to 10%
 projectiles deal 10% increased damage with hits and ailments for each remaining chain, up to a maximum of 10%
@@ -1692,7 +1726,7 @@ projectiles pierce 10 additional targets
 projectiles pierce 10 additional targets if 10 fire items are equipped
 projectiles pierce 10 additional targets while you have phasing
 projectiles pierce 10 targets
-projectiles that have chained gain 10% of non-chaos damage as extra chaos damage
+quicksilver flasks you use also apply to nearby allies
 rage grants cast speed instead of attack speed
 raging spirits have 10% increased damage
 rain of arrows and toxic rain deal 10% more damage with bleeding
@@ -1758,6 +1792,8 @@ right ring slot: 10% increased damage
 right ring slot: cover enemies in frost for 10 seconds when you freeze them
 right ring slot: shockwave has +10 to cooldown uses
 rightmost 10 magic utility flasks constantly apply their flask effects to you
+ruby flasks applied to you have 10% increased effect
+sapphire flasks applied to you have 10% increased effect
 scion: 10% increased damage
 scourge arrow has 10% chance to poison per stage
 sentinels of purity deal 10% increased damage
@@ -1781,6 +1817,7 @@ skills cost +10 rage
 skills cost life instead of 10% of mana cost
 skills deal 10% more damage for each warcry exerting them
 skills fire 10 additional projectiles for 4 seconds after you consume a total of 12 steel shards
+skills fire 10 additional projectiles for 4 seconds after you consume a total of 8 steel shards
 skills fire an additional projectile if 10 fire items are equipped
 skills from equipped fire are supported by level 10 fire
 skills gain a base energy shield cost equal to 10% of base mana cost
@@ -1789,9 +1826,11 @@ skills gain added chaos damage equal to 10% of life cost, if life cost is not hi
 skills gain added chaos damage equal to 10% of mana cost, if mana cost is not higher than the maximum you could spend
 skills granted by your passive tree are supported by level 10 fire
 skills have 10% increased damage
+skills socketed in equipped boots have 10% increased mana cost efficiency
 skills socketed in your fire are supported by level 10 fire
 skills supported by nightblade have 10% increased effect of elusive
 skills supported by spellslinger have 10% increased damage
+skills that cost life have 10% chance to deal double damage
 skills that have dealt a critical strike in the past 8 seconds deal 10% increased damage
 skills used by mines have 10% increased damage
 skills used by totems have 10% increased damage
@@ -1806,6 +1845,7 @@ socketed  spells are supported by level 10 fire
 socketed attacks have 10% increased damage
 socketed curse gems have 10% increased damage
 socketed fire abyssal jewels will be consumed
+socketed gems deal 10% more damage per socketed skill gem
 socketed gems fire 10 additional projectiles
 socketed gems gain 10% of physical damage as extra lightning damage
 socketed gems have 10% increased damage
@@ -1816,6 +1856,7 @@ socketed golem skills have 10% increased damage
 socketed golem skills have minions 10% increased damage
 socketed lightning spells have 10% increased spell damage if triggered
 socketed melee gems have 10% increased damage
+socketed non-channelling bow skills are triggered by snipe
 socketed projectile spells have +10 seconds to cooldown
 socketed projectile spells have 10% increased damage
 socketed skill gems get a 10% cost & reservation multiplier
@@ -1904,6 +1945,7 @@ tinctures applied to you have 10% increased effect while affected by no flasks
 tinctures applied to you have 10% less mana burn rate
 tinctures deactivate when you have 10 or more mana burn
 tinctures have 10% increased effect while at or above 10 stacks of mana burn
+topaz flasks applied to you have 10% increased effect
 tornado shot fires 2 additional secondary projectiles
 totems explode on death, dealing 10% of their life as fire damage
 totems fire 10 additional projectiles
@@ -1934,6 +1976,7 @@ trigger a socketed spell when you use a skill
 trigger a socketed spell when you use a skill, with a 10 second cooldown
 trigger a socketed spell when you use a skill, with a 10 second cooldown and 10% more cost
 trigger fire on critical strike
+trigger level 10 fire after spending 10% of your maximum life on spells
 trigger level 10 fire after spending a total of 10 mana
 trigger level 10 fire every 10 seconds
 trigger level 10 fire every 10 seconds while phasing
@@ -1975,6 +2018,7 @@ trigger level 10 fire when you use a travel skill while a unique enemy is in you
 trigger level 10 fire when your trap is triggered
 trigger level 10 fire when your ward breaks
 trigger level 10 fire, fire or fire every 10 seconds
+trigger level 10 temporal mirage on using a movement attack
 trigger socketed curse spell when you cast a curse spell, with a 10 second cooldown
 trigger socketed spells when you focus, with a 10 second cooldown
 triggers fire when you take a critical strike
@@ -1986,6 +2030,7 @@ triggers level 10 summon triggerbots when allocated
 unaffected by brittle
 unaffected by fire if 10 fire items are equipped
 unaffected by freeze
+unaffected by ignite or shock if maximum life and maximum mana are within 10
 unaffected by sap
 unaffected by scorch
 unarmed attacks have 10% increased damage
@@ -2071,6 +2116,7 @@ you and allies affected by auras from your skills have 10% increased damage
 you and allies affected by your placed banners regenerate 10% of life per second for each stage
 you and allies have 10% increased damage
 you and allies near your banner regenerate 10% of life per second for each valour consumed for that banner
+you and allies within 10 metres deal 10 to 10 additional cold damage
 you and nearby allies 10% increased damage
 you and nearby allies have 10% increased damage
 you and nearby party members gain 10 rage when you warcry
@@ -2083,6 +2129,7 @@ you are unaffected by fire if you've cast fire in the past 10 seconds
 you can apply an additional curse if 10 fire items are equipped
 you can apply up to 10 shocks to each enemy
 you can cast 10 additional brands
+you can have 10 additional tinctures active
 you can have two different banners at the same time
 you can inflict +10 hallowing flame on enemies
 you can inflict bleeding on an enemy up to 10 times
@@ -2140,6 +2187,7 @@ your maximum resistances are 10%
 your minimum frenzy, endurance and power charges are equal to your maximum while you are stationary
 your minions spread caustic ground on death, dealing 10% of their maximum life as chaos damage per second
 your movement speed is 10% of its base value
+your nearby party members maximum endurance charges is equal to yours
 your offerings have 10% increased effect on you
 your offerings have 10% reduced effect on you
 your shocks can increase damage taken by up to a maximum of 10%

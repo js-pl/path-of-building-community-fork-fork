@@ -144,6 +144,13 @@ impl Env {
         let mut out = HashMap::new();
         for (stat, line) in block.stats.iter().zip(&block.lines) {
             ev.line = *line;
+            // The tables may name a local function; natives stand in for the
+            // ones their constructors call
+            if let Stat::LocalFunction { name, .. } = stat
+                && !ev.scopes[0].contains_key(name)
+            {
+                ev.stat(stat)?;
+            }
             if let Stat::Local {
                 names: lnames,
                 values,

@@ -2,8 +2,9 @@
 //! does not: each trigger configuration of `CalcTriggers.lua`
 //! (`configTable`), by the gems and uniques its keys name.
 
+use crate::oracle::{J, parse};
 use crate::typed_build::TypedData;
-use crate::{corpus_builds, gem_variants, skill_variants, upstream_src, with_group};
+use crate::{corpus_builds, gem_variants, root, skill_variants, upstream_src, with_group};
 use engine::skill_data::{Gem, GrantedEffect};
 use std::sync::Arc;
 
@@ -370,19 +371,64 @@ pub fn trigger_sample(all: Vec<(String, String)>) -> Vec<(String, String)> {
 
 /// Mod lines the corpus does not reach, each given to a few generated
 /// corpus builds as the Configuration tab's custom modifiers; ids
-/// `mod-<k>-<template>`
+/// `mod-<k>-<template>`. `MODS_LINES=<file>` adds the lines of a file, such
+/// as `corpus/synthetic_mod_lines.txt` or what a sync brought, each on two
+/// builds.
 pub fn mod_variants() -> Vec<(String, String)> {
-    const LINES: [&str; 1] = [
+    const LINES: [&str; 8] = [
         "Mana is increased by 50% of Overcapped Lightning Resistance&#10;+60% to Lightning Resistance",
+        "Increases and Reductions to Mana Regeneration Rate also apply to Energy Shield Recharge Rate at 50% of their value",
+        "5% increased Life Recovery Rate per 10% missing Unreserved Life",
+        "Hits have 60% chance to treat Enemy Monster Cold Resistance values as inverted",
+        "Curse Enemies with Despair on Hit if 1 Shaper Items are Equipped",
+        "Socketed Gems deal 10% more Damage per Socketed Skill Gem",
+        "Minions deal 30% increased Damage if you've Hit Recently&#10;Offerings you create also grant 20% increased Damage",
+        "+30% chance to Suppress Spell Damage&#10;Your Minions gain your chance to Suppress Spell Damage",
     ];
-    let builds: Vec<(String, String)> = corpus_builds()
+    let generated: Vec<(String, String)> = corpus_builds()
         .into_iter()
         .filter(|(id, _)| id.starts_with("gen-"))
-        .step_by(12)
         .collect();
-    let mut out = Vec::new();
+    // Builds with a minion, for the lines about minions
+    let with_minion: Vec<(String, String)> = generated
+        .iter()
+        .filter(|(id, _)| {
+            let path = root().join(format!("tests/oracle/{id}.json"));
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            matches!(parse(text.as_bytes(), &mut 0), J::Obj(o) if matches!(&o["MAIN"], J::Obj(m) if m.contains_key("minion")))
+        })
+        .cloned()
+        .collect();
+    let builds = |line: &str| match line.contains("inion") {
+        true => &with_minion,
+        false => &generated,
+    };
+    let mut jobs: Vec<(String, String, &(String, String))> = Vec::new();
     for (k, line) in LINES.iter().enumerate() {
-        for (id, xml) in &builds {
+        let from = builds(line);
+        for b in from.iter().step_by(from.len().div_ceil(5)) {
+            jobs.push((k.to_string(), line.to_string(), b));
+        }
+    }
+    if let Ok(file) = std::env::var("MODS_LINES") {
+        let lines = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let lines = lines
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'));
+        for (k, line) in lines.enumerate() {
+            for i in 0..2 {
+                let from = builds(line);
+                let b = &from[(k * 7 + i * 29) % from.len()];
+                let line = line.replace('&', "&amp;").replace('"', "&quot;");
+                let line = line.replace('<', "&lt;");
+                jobs.push((format!("line{}", k + 1), line, b));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (k, line, (id, xml)) in &jobs {
+        {
             let Some(at) = xml.find("<ConfigSet id=\"1\">") else {
                 continue;
             };

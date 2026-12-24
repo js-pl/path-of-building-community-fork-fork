@@ -8,7 +8,7 @@
 //! calculation caches its main skill's results by the skill's id
 //! (`cacheSkillUUID`).
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::actor::OutVal;
 use crate::build::Build;
@@ -219,7 +219,6 @@ impl Recalc for Recalculator<'_, '_> {
         let mut copy = crate::calc_skills::copy_active_skill(
             &ext.skill,
             &env.groups,
-            &env.skills.from_item,
             &crate::calc_skills::ActorWeapons::new(&weapons),
             data.skills,
         );
@@ -448,6 +447,7 @@ impl<'a> Perform<'a> {
         }
         self.player_offence()?;
         if let Some(a) = self.minion_actor() {
+            self.give_spell_suppression(a)?;
             self.defence(a)?;
             if !skip {
                 self.defence_estimations(a)?;

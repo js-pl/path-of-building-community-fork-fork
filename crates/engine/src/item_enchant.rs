@@ -3,7 +3,7 @@
 //! `data.enchantmentSource` (`Modules/Data.lua`) and an enchantment
 //! line put in an enchantment slot.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::item::{Item, ModLine};
 
@@ -40,8 +40,9 @@ fn insert_at<T>(t: &mut Vec<T>, pos: usize, v: T) -> Result<(), String> {
 }
 
 /// The enchantment lines of `enchantItem`: `line` (two lines when
-/// joined by "/") put in `slot` (1-based), or the slot's line removed;
-/// the item is to be built and parsed again after
+/// joined by "/") put in `slot` (1-based), or the slot's line removed, or
+/// all of them of an item with a single enchantment (it can span several
+/// lines); the item is to be built and parsed again after
 pub fn enchant(
     item: &mut Item,
     slot: usize,
@@ -50,8 +51,10 @@ pub fn enchant(
 ) -> Result<(), String> {
     let lines = &mut item.enchant_mod_lines;
     if remove {
+        if !item.can_have_two_enchants {
+            lines.clear();
         // `t_remove(t, pos)` removes nothing past the list's end
-        if slot >= 1 && slot <= lines.len() {
+        } else if slot >= 1 && slot <= lines.len() {
             lines.remove(slot - 1);
         }
         return Ok(());

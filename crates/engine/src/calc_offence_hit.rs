@@ -2,7 +2,7 @@
 //! often the skill hits (speed, accuracy, block), then its hit damage
 //! (exerts, crits, resistances, leech, gains on hit, DPS).
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 // Lua's `math.min` and `math.max`, which `clamp` is not for NaN
 #![allow(clippy::manual_clamp)]
@@ -1957,6 +1957,9 @@ impl<'a> Perform<'a> {
                     if self.c.flag(list, sc, &["Every5UseCrit"])? {
                         crit = (4.0 * crit + 100.0) / 5.0;
                     }
+                    if self.c.flag(list, sc, &["Every6UseCrit"])? {
+                        crit = (5.0 * crit + 100.0) / 6.0;
+                    }
                     pre_hit_check = crit;
                     crit = crit * self.po(o, "AccuracyHitChance").unwrap_or(f64::NAN) / 100.0;
                 }
@@ -2021,6 +2024,7 @@ impl<'a> Perform<'a> {
                         }
                         let e3 = self.c.flag(list, sc, &["Every3UseCrit"])?;
                         let e5 = self.c.flag(list, sc, &["Every5UseCrit"])?;
+                        let e6 = self.c.flag(list, sc, &["Every6UseCrit"])?;
                         if e3 {
                             l.push(sf!(
                                 "+ %.2f%% ^8(crit every 3rd use)",
@@ -2033,7 +2037,13 @@ impl<'a> Perform<'a> {
                                 (4.0 * pre_skill_use + 100.0) / 5.0 - pre_skill_use
                             ));
                         }
-                        if e3 || e5 {
+                        if e6 {
+                            l.push(sf!(
+                                "+ %.2f%% ^8(crit every 6th use)",
+                                (5.0 * pre_skill_use + 100.0) / 6.0 - pre_skill_use
+                            ));
+                        }
+                        if e3 || e5 || e6 {
                             l.push(sf!("= %.2f%%", pre_hit_check));
                         }
                     }
@@ -2094,6 +2104,9 @@ impl<'a> Perform<'a> {
                     }
                     if self.c.flag(list, sc, &["Every5UseCrit"])? {
                         use_chance = use_chance * 4.0 / 5.0;
+                    }
+                    if self.c.flag(list, sc, &["Every6UseCrit"])? {
+                        use_chance = use_chance * 5.0 / 6.0;
                     }
                     multi_chance *= use_chance;
                     let conditional = if effective_crit > 0.0 {
@@ -2669,20 +2682,25 @@ impl<'a> Perform<'a> {
                         lucky_chance -= 1.0;
                     }
                     let mut rolls = lucky_chance;
+                    // Extra rolls when lucky, apart from the chance:
+                    // partially lucky hits are averaged
+                    let mut luck_rolls = 1.0;
                     if self.c.flag(list, sc, &["ExtremeLuck"])? {
                         rolls *= 2.0;
+                        luck_rolls = 2.0;
                     }
                     if self.c.flag(list, sc, &["Unexciting"])? {
                         rolls = 0.0;
+                        luck_rolls = 0.0;
                     }
                     self.set_po(o, "DamageRolls", rolls);
                     if pass == 1 {
                         self.set_po(o, "CritDamageRolls", rolls);
                     }
-                    let rolls = rolls.abs() + 2.0;
-                    let not_lucky = hit_min / rolls + hit_max / rolls;
-                    let avg_lucky = hit_min / rolls + (rolls - 1.0) * hit_max / rolls;
-                    let avg_unlucky = (rolls - 1.0) * hit_min / rolls + hit_max / rolls;
+                    let rolls = luck_rolls + 2.0;
+                    let not_lucky = (hit_min + hit_max) / 2.0;
+                    let avg_lucky = (hit_min + (rolls - 1.0) * hit_max) / rolls;
+                    let avg_unlucky = ((rolls - 1.0) * hit_min + hit_max) / rolls;
                     hit_avg = if lucky_chance >= 0.0 {
                         not_lucky * (1.0 - lucky_chance) + avg_lucky * lucky_chance
                     } else {
@@ -3467,7 +3485,12 @@ impl<'a> Perform<'a> {
         let chance = ModType::Other(Sym::new("CHANCE"));
         let invert_ele = m_max(
             m_min(
-                self.c.sum(list, chance, c, &["HitsInvertEleResChance"])?,
+                self.c.sum(
+                    list,
+                    chance,
+                    c,
+                    &["HitsInvertEleResChance", &format!("HitsInvert{t}ResChance")],
+                )?,
                 1.0,
             ),
             0.0,
@@ -3486,6 +3509,12 @@ impl<'a> Perform<'a> {
         } else {
             0.0
         };
+        // An inverted negative resistance is still capped at 100%
+        let inverted = if invert > 0.0 {
+            m_min(-resist, 100.0)
+        } else {
+            -resist
+        };
         if self.has_flag(i, "projectile") {
             taken_inc += self.c.inc(edb, None, &["ProjectileDamageTaken"])?;
         }
@@ -3501,14 +3530,14 @@ impl<'a> Perform<'a> {
         let mut effective_resist = resist;
         if cannot {
             effective_resist = if invert > 0.0 {
-                resist - 2.0 * invert * resist
+                resist * (1.0 - invert) + inverted * invert
             } else {
                 resist
             };
             eff *= 1.0 - effective_resist / 100.0;
         } else if use_chance > 0.0 {
             effective_resist = if invert > 0.0 {
-                ((resist - pen) * (1.0 - invert) + (-resist - pen) * invert) * use_chance
+                ((resist - pen) * (1.0 - invert) + (inverted - pen) * invert) * use_chance
             } else {
                 (resist - pen) * use_chance
             };
@@ -3542,6 +3571,7 @@ impl<'a> Perform<'a> {
             use_res: use_chance > 0.0,
             invert_chance: Some(invert),
             effective_resist: Some(effective_resist),
+            inverted_resist: inverted,
         });
         Ok((eff, Some(l)))
     }

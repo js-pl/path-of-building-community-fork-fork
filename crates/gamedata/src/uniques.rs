@@ -1,11 +1,11 @@
-//! The texts of the unique and rare item databases (`data.uniques`,
-//! `data.rares`), with the uniques `Data/Uniques/Special/Generated.lua`
-//! builds from other data at load: its literal tables come from the
+//! The texts of the unique, rare and viscera item databases (`data.uniques`,
+//! `data.rares`, `data.viscera`), with the uniques
+//! `Data/Uniques/Special/Generated.lua` builds from other data at load: its literal tables come from the
 //! importer's evaluation of the file, the code around them is ported here.
 //! The uniques it builds from the latest tree (`buildTreeDependentUniques`)
 //! are made by the engine from the typed tree.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::{Result, Source};
 use engine::pat::{self, gsub, gsub_fn, is_match};
@@ -15,10 +15,12 @@ use std::collections::{BTreeMap, HashMap};
 
 const GENERATED: &str = "Data/Uniques/Special/Generated.lua";
 
+#[track_caller]
 fn text(v: &Value) -> Result<String> {
+    let at = std::panic::Location::caller();
     v.as_str()
         .map(|s| s.to_str_lossy().into_owned())
-        .ok_or_else(|| format!("expected a string, got {v:?}"))
+        .ok_or_else(|| format!("expected a string, got {v:?} at {at}"))
 }
 
 fn table(v: &Value) -> Result<TableRef> {
@@ -27,7 +29,7 @@ fn table(v: &Value) -> Result<TableRef> {
         .ok_or_else(|| format!("expected a table, got {v:?}"))
 }
 
-fn strings(v: &Value) -> Result<Vec<String>> {
+pub(crate) fn strings(v: &Value) -> Result<Vec<String>> {
     table(v)?.array().iter().map(text).collect()
 }
 
@@ -106,7 +108,8 @@ impl Source {
             .collect()
     }
 
-    /// `data.vestigialModMappings`: each mod id's unique title, by id
+    /// `data.vestigialModMappings`: each mod id's unique title, by id,
+    /// where it has one
     pub fn vestigial_mod_mappings(&self) -> Result<Vec<(String, String)>> {
         let mut im = self.importer();
         let t = im
@@ -114,8 +117,11 @@ impl Source {
             .map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for (k, v) in sorted_by_key(&table(&t)?)? {
+            // Without one, no unique has the mod
             let title = table(&v)?.get_int(1);
-            out.push((k, text(&title)?));
+            if title.truthy() {
+                out.push((k, text(&title)?));
+            }
         }
         Ok(out)
     }
@@ -125,6 +131,15 @@ impl Source {
         let mut im = self.importer();
         let rares = im.load1("Data/Rares", vec![]).map_err(|e| e.to_string())?;
         strings(&rares)
+    }
+
+    /// `data.viscera`
+    pub fn viscera(&self) -> Result<Vec<String>> {
+        let mut im = self.importer();
+        let viscera = im
+            .load1("Data/Viscera", vec![])
+            .map_err(|e| e.to_string())?;
+        strings(&viscera)
     }
 
     /// The uniques `Generated.lua` adds when it loads, in its order
@@ -540,6 +555,11 @@ fn pearl_describer(src: &Source) -> Result<PearlDescriber> {
         &im.load1("Data/StatDescriptions/stat_descriptions", vec![])
             .map_err(|e| e.to_string())?,
     )?;
+    // Functions that name a value (`Data/StatDescriptionFormatters.lua`)
+    let formatters = table(
+        &im.load1("Data/StatDescriptionFormatters", vec![])
+            .map_err(|e| e.to_string())?,
+    )?;
     if scope.get_str("parent").truthy() {
         return Err("stat_descriptions has a parent scope".into());
     }
@@ -607,7 +627,15 @@ fn pearl_describer(src: &Source) -> Result<PearlDescriber> {
                     shown[v - 1] = gem.map(|g| gsub(g, " Support", "")).unwrap_or_default();
                 }
                 "reminderstring" | "canonical_line" | "canonical_stat" | "_stat" => {}
-                k => return Err(format!("Pearl of Tsoatha: description function {k}")),
+                k => {
+                    let names = formatters.get_str(k);
+                    let names = names
+                        .as_table()
+                        .ok_or_else(|| format!("Pearl of Tsoatha: description function {k}"))?;
+                    if let Some(name) = names.get(&Value::Number(vals[v - 1])).as_str() {
+                        shown[v - 1] = name.to_str_lossy().into_owned();
+                    }
+                }
             }
         }
         let out = gsub_fn(text, "{(%d)}", |c| {
