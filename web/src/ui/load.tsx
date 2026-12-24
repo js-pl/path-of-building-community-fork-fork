@@ -4,6 +4,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { isNotPorted } from "../engine/client";
+import { sinceNow } from "../engine/edits";
 import { NotPorted } from "./NotPorted";
 
 export type Load<T> = { data: T | null; error: unknown; retry: () => void };
@@ -13,9 +14,10 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Load<T> {
   const [tries, setTries] = useState(0);
   useEffect(() => {
     let stale = false;
+    const current = sinceNow();
     load().then(
-      (data) => !stale && setGot({ data, error: null }),
-      (error) => !stale && setGot({ data: null, error }),
+      (data) => !stale && current() && setGot({ data, error: null }),
+      (error) => !stale && current() && setGot({ data: null, error }),
     );
     return () => {
       stale = true;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Engine, isNotPorted } from "./engine/client";
+import { editSent, sinceNow } from "./engine/edits";
 import type { State } from "./engine/types";
 import { Sidebar } from "./ui/Sidebar";
 import { TreeTab } from "./ui/TreeTab";
@@ -92,7 +93,9 @@ export function App() {
   }, [error, notice, gone, !!state]);
 
   const refresh = useCallback(async () => {
+    const current = sinceNow();
     const [s, more] = await Promise.all([engine.call<State>("state"), engine.call<State["controls"]>("controls", { paths: SIDEBAR_MORE }).catch(() => ({}))]);
+    if (!current()) return;
     setState({ ...s, controls: { ...s.controls, ...more } });
     setRev((r) => r + 1);
   }, []);
@@ -103,6 +106,7 @@ export function App() {
   const act = useCallback(
     async <T,>(cmd: string, args: Record<string, unknown> = {}) => {
       waiting.current++;
+      editSent();
       setBusy(true);
       setNotice(null);
       let answered = false;

@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { reportContext } from "./context";
 import type { TabProps } from "../app";
 import { engine } from "../app";
+import { sinceNow } from "../engine/edits";
 import type { DisplayItem, Item, Items, TooltipLine } from "../engine/types";
 import { ColorText } from "./ColorText";
 import { ControlView } from "./Control";
@@ -63,10 +64,11 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
   }, [selected, rev]);
 
   useEffect(() => {
+    const current = sinceNow();
     engine
       .call<DisplayItem>("displayItem")
-      .then(setDisplay)
-      .catch(() => setDisplay(null));
+      .catch(() => null)
+      .then((d) => current() && setDisplay(d));
   }, [rev]);
 
   // An opened list is for searching
