@@ -172,6 +172,95 @@ fn front_is_exhaustive_on_small_sets(d: &'static TypedData) {
     assert_eq!(a.store().log(&BuildId::user("RF"), 10).unwrap().len(), 1);
 }
 
+/// The anoints: the front of single ones is `eval`'s of all of them, and
+/// combinations take no more than the amulet has room for
+fn anoint_fronts(d: &'static TypedData) {
+    let mut a = agent(d, corpus(BUILD));
+    let g = grant();
+    let keys = ["FullDPS", "TotalEHP"];
+    let r = ok(
+        &mut a,
+        &g,
+        json!({
+            "verb": "front", "generators": ["anoints"], "objectives": keys,
+            "candidates": 500, "combine": 1, "limit": 50, "seconds": 300, "wait": 120,
+        }),
+    );
+    assert_eq!(r["search"]["complete"], true, "{r}");
+    let found = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "search", "kind": "anoints", "limit": 200 }),
+    );
+    let mut variants: Vec<J> = Vec::new();
+    // `search` gives 200 at most: by letter then, each notable once
+    let mut seen = std::collections::BTreeSet::new();
+    let total = found["total"].as_u64().unwrap() as usize;
+    for c in 'a'..='z' {
+        let r = ok(
+            &mut a,
+            &g,
+            json!({ "verb": "search", "kind": "anoints", "query": c.to_string(), "limit": 200 }),
+        );
+        for f in r["found"].as_array().unwrap() {
+            let name = f["anoint"].as_str().unwrap().to_string();
+            if seen.insert(name.clone()) && f["allocated"] == false {
+                variants.push(json!([{ "verb": "craft", "slot": "Amulet", "anoint": name }]));
+            }
+        }
+    }
+    assert_eq!(seen.len(), total);
+    let singles = r["search"]["candidates"].as_u64().unwrap() as usize;
+    assert_eq!(variants.len(), singles, "{r}");
+    let all = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "eval", "variants": variants, "stats": keys }),
+    );
+    let points: Vec<Vec<f64>> = all["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| values(row, 2))
+        .collect();
+    let base = values(&json!({ "values": r["base"] }), 2);
+    let mut want: Vec<Vec<f64>> = points
+        .iter()
+        .filter(|p| !dominates(&base, p) && !points.iter().any(|q| dominates(q, p)))
+        .cloned()
+        .collect();
+    want.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    want.dedup();
+    let mut got: Vec<Vec<f64>> = r["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| values(row, 2))
+        .collect();
+    got.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    got.dedup();
+    assert_eq!(got, want, "{r}");
+    // Four fit on this amulet: a set of five is never tried
+    let r = ok(
+        &mut a,
+        &g,
+        json!({
+            "verb": "dominating", "generators": ["anoints"], "objectives": keys,
+            "candidates": 5, "combine": 5, "beam": 100, "limit": 50, "seconds": 300, "wait": 120,
+        }),
+    );
+    // 5 + 10 + 10 + 5
+    assert_eq!(r["search"]["candidates"], 30, "{r}");
+    assert_eq!(r["search"]["effort"]["failed"], 0, "{r}");
+    let most = r["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["moves"]);
+    assert_eq!(most.max_by_key(|m| m.as_u64()).unwrap(), 4, "{r}");
+    check_rows(d, &r, &keys, 2);
+}
+
 fn dominating_beats_the_build(d: &'static TypedData) {
     let mut a = agent(d, corpus(BUILD));
     let g = grant();
@@ -454,6 +543,11 @@ fn respec() {
     let d = data();
     respec_swaps(d);
     keystone_constraints(d);
+}
+
+#[test]
+fn anoints() {
+    anoint_fronts(data());
 }
 
 #[test]

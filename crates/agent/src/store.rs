@@ -46,6 +46,8 @@ pub struct Step {
     pub restore: bool,
     /// A step undone before, applied again
     pub redo: bool,
+    /// The user's own, committed at once (an import into the build)
+    pub user: bool,
     pub trailers: Vec<(String, String)>,
 }
 
@@ -114,6 +116,8 @@ impl MemStore {
             "restore".to_string()
         } else if step.redo {
             "redo".to_string()
+        } else if step.user {
+            "user".to_string()
         } else {
             format!("agent {}", step.agent)
         };
@@ -179,6 +183,7 @@ impl Store for MemStore {
             agent: String::new(),
             restore: false,
             redo: false,
+            user: true,
             trailers: Vec::new(),
         };
         // Committed at once: memory has nothing to coalesce

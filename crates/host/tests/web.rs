@@ -358,6 +358,59 @@ fn ui_client(port: u16, key: String, msgs: mpsc::Sender<Msg>, xml: String, build
     );
     assert!(builds.join("RF (2)/build.xml").exists());
 
+    // An import into the build shown replaces it: the build as it was is
+    // committed first, with the edits still waiting, and undo takes the
+    // import back
+    let file = builds.join("RF (2)/build.xml");
+    let read = || std::fs::read_to_string(&file).unwrap();
+    let mut req = |id: u64, mut m: J| -> J {
+        m["id"] = json!(id);
+        ui.send(&m.to_string()).unwrap();
+        loop {
+            let a = ui.recv().unwrap();
+            if a["id"] == id {
+                return a;
+            }
+        }
+    };
+    let before = read();
+    let edit = json!({ "req": { "cmd": "control", "path": "build.characterLevel", "text": "33" } });
+    assert!(req(20, edit).get("error").is_none());
+    let edited = read();
+    assert_ne!(edited, before);
+    let bad = json!({ "host": "import", "args": { "code": "nonsense" } });
+    assert_eq!(req(21, bad)["error"], "not a build code");
+    assert_eq!(read(), edited);
+    let import = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/generated/gen-0004.xml"),
+    )
+    .unwrap();
+    let a = req(22, json!({ "host": "import", "args": { "xml": import } }));
+    assert!(
+        a["ok"]["label"].as_str().unwrap().starts_with("import"),
+        "{a}"
+    );
+    assert_ne!(read(), edited);
+    let log = git_log(&builds.join("RF (2)"));
+    assert_eq!(log.len(), 3, "{log:?}");
+    assert!(
+        log[0].starts_with("import") && log[0].ends_with("|user"),
+        "{log:?}"
+    );
+    let kept = std::process::Command::new("git")
+        .arg("-C")
+        .arg(builds.join("RF (2)"))
+        .args(["show", "HEAD~1:build.xml"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(kept.stdout).unwrap(), edited);
+    assert!(
+        req(23, json!({ "req": { "cmd": "undo" } }))
+            .get("error")
+            .is_none()
+    );
+    assert_eq!(read(), edited);
+
     drop(stop);
 }
 

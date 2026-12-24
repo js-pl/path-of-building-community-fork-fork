@@ -405,8 +405,8 @@ impl<'d, S: Store> Agent<'d, S> {
     }
 
     fn search(&mut self, id: &BuildId, req: &J) -> R<J> {
-        let kind =
-            opt_str(req, "kind")?.ok_or("kind is one of nodes, gems, uniques, bases, config")?;
+        let kind = opt_str(req, "kind")?
+            .ok_or("kind is one of nodes, gems, uniques, bases, anoints, config")?;
         let query = opt_str(req, "query")?.unwrap_or("").to_lowercase();
         let limit = opt_u64(req, "limit")?.unwrap_or(20).clamp(1, 200) as usize;
         let matches = |s: &str| s.to_lowercase().contains(&query);
@@ -462,6 +462,26 @@ impl<'d, S: Store> Agent<'d, S> {
                     }
                 }
             }
+            "anoints" => {
+                let o = self.open(id)?;
+                let spec = &o.session.typed_build().ok_or("no build is open")?.spec;
+                for n in crate::craft::anointable(spec.tree) {
+                    let stats: Vec<String> =
+                        n.sd.iter().map(|l| clean(l, LINE_CAP, false)).collect();
+                    if matches(&n.dn) || stats.iter().any(|l| matches(l)) {
+                        let oils: Vec<&str> = n.recipe.iter().map(|o| &**o).collect();
+                        push(
+                            &n.dn,
+                            json!({
+                                "anoint": crate::craft::notable_label(n),
+                                "stats": stats,
+                                "oils": oils,
+                                "allocated": spec.alloc_nodes.contains(n.id),
+                            }),
+                        );
+                    }
+                }
+            }
             "gems" => {
                 let o = self.open(id)?;
                 let list = cmd(&mut o.session, json!({ "cmd": "gemList" }))?;
@@ -514,7 +534,7 @@ impl<'d, S: Store> Agent<'d, S> {
             }
             k => {
                 return Err(format!(
-                    "no search kind {k:?}: nodes, gems, uniques, bases, config"
+                    "no search kind {k:?}: nodes, gems, uniques, bases, anoints, config"
                 ));
             }
         }
