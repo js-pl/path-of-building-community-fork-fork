@@ -466,6 +466,14 @@ input[type="search"] {
 .sidebar .control {
   margin: 0;
 }
+.loadout-picker {
+  display: flex;
+  gap: var(--s1);
+}
+.loadout-picker .control {
+  flex: 1;
+  min-width: 0;
+}
 /* The skill of the main socket group belongs to the drop-down above it */
 .sidebar .control > :is(select, button):only-child {
   margin-left: 92px;
@@ -1243,6 +1251,22 @@ label.inline {
 .compare-build .control > :last-child {
   max-width: 260px;
   min-width: 0;
+}
+.bring-over {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bring-over li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  border-top: 1px solid var(--border);
+}
+.bring-over button {
+  flex: none;
 }
 .subtabs {
   display: flex;

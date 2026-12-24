@@ -456,6 +456,34 @@ impl<'d> TypedSession<'d> {
         Ok(id)
     }
 
+    /// Everything of the set `src` but its title in place of what `dst` has
+    pub(super) fn overwrite_set(&mut self, kind: SetKind, src: f64, dst: f64) -> Result<()> {
+        let title = self.set_title_opt(kind, dst).ok_or("no set to replace")?;
+        let (from, to) = (src as i64, dst as i64);
+        let missing = "no set to copy";
+        match kind {
+            SetKind::Item => {
+                let sets = &mut self.build.items.item_sets;
+                let mut set = sets.get(&from).cloned().ok_or(missing)?;
+                (set.id, set.title) = (dst, title);
+                sets.insert(to, set);
+            }
+            SetKind::Skill => {
+                let sets = &mut self.build.skills.as_mut().ok_or(missing)?.skill_sets;
+                let mut set = sets.get(&from).cloned().ok_or(missing)?;
+                (set.id, set.title) = (dst, title);
+                sets.insert(to, set);
+            }
+            SetKind::Config => {
+                let sets = &mut Arc::make_mut(&mut self.build.config).config_sets;
+                let mut set = sets.get(&from).cloned().ok_or(missing)?;
+                (set.id, set.title) = (dst, title);
+                sets.insert(to, set);
+            }
+        }
+        Ok(())
+    }
+
     /// A new set's title, key and row
     fn add_set(&mut self, kind: SetKind, id: f64, title: &str) -> Result<()> {
         self.write_set_title(kind, id, title.to_string());

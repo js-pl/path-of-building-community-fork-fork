@@ -135,7 +135,7 @@ export function ImportTab({ act, state, rev, openTab }: TabProps) {
     const { args } = checked;
     if (!("link" in args)) return startImportOf(args);
     void run(async () => {
-      const got = await downloadBuild(args.link);
+      const got = await downloadBuild(args.link, !!engine.hosted);
       const read = await readImport(got);
       if (!read?.valid || "link" in read.args) throw new Error(`${args.link.label} gave no build at this link.`);
       startImportOf(read.args);

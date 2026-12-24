@@ -243,14 +243,19 @@ impl<'d> TypedSession<'d> {
         Ok(spec)
     }
 
-    /// A spec's row (`GetRowValue`), without its mark
-    pub(super) fn spec_row(&self, i: usize) -> String {
-        let s = self.spec_at(i);
-        let version = if &*s.tree.version != self.data.game.latest_tree_version() {
+    /// What lists show before the name of a spec of an older tree
+    pub(super) fn version_prefix(&self, s: &PassiveSpec<'d>) -> String {
+        if &*s.tree.version != self.data.game.latest_tree_version() {
             format!("[{}] ", version_display(&s.tree.version))
         } else {
             String::new()
-        };
+        }
+    }
+
+    /// A spec's row (`GetRowValue`), without its mark
+    pub(super) fn spec_row(&self, i: usize) -> String {
+        let s = self.spec_at(i);
+        let version = self.version_prefix(s);
         format!(
             "{version}{} ({}, {} points)",
             s.title.as_deref().unwrap_or("Default"),

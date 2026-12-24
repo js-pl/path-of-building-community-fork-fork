@@ -228,6 +228,12 @@ fn label_of(req: &J) -> String {
         "editItem" => "edit item".into(),
         "deleteItem" => "delete item".into(),
         "setNotes" => "notes".into(),
+        "bringOver" => {
+            let part = req["part"].as_str().unwrap_or_default();
+            let parts = ["tree", "gear", "gems", "config"];
+            let part = parts.iter().find(|p| **p == part).unwrap_or(&"part");
+            format!("bring over the {part} of another loadout")
+        }
         "selectTreeSpec" => "tree set".into(),
         "selectSkillSet" => "skill set".into(),
         "selectItemSet" => "item set".into(),
