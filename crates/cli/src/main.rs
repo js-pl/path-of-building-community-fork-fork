@@ -15,20 +15,24 @@
 //!                               log [n]                the last n versions (20)
 //!                               show <version>         the build's XML at a version
 //!                               restore <version>      a version again, as a new commit
-//!                               push <remote>          a backup, never forced
+//!                               push <remote>          a backup, to a branch named after
+//!                                                      the build's directory, never forced
 //!   pob settings [key [value]]
 //!                             the settings file (`POB_SETTINGS` picks another): all of
 //!                             it and the git it gives, one setting, or sets one
 //!   pob host [--headless] [--builds <dir>] [--socket <path>] [--listen <addr>|none]
 //!           [--tls-cert <pem> --tls-key <pem>] [--tokens <file>]
 //!           [--web <addr>] [--app <dir>] [--build <name>] [--no-open]
+//!           [--backup <remote>|none]
 //!                             owns the builds in <dir> (`POB_BUILDS`) with their history
 //!                             and answers the agent API on the control socket
 //!                             (`POB_SOCKET`) and as MCP over HTTP with tokens (on
 //!                             127.0.0.1:8731 by default); unless --headless, serves the
 //!                             web app (the bundle in <dir>, `POB_APP`, web/dist by
 //!                             default) on 127.0.0.1:8730 and opens the browser, showing
-//!                             <name>; see docs/agent.md
+//!                             <name>; pushes the builds' versions to <remote>, a
+//!                             private repository or a folder with one, instead of the
+//!                             one in the settings; see docs/agent.md
 //!   pob ctl [--socket <path>] [--build <name>]... [--agent <dir>] [--json]
 //!           <verb> [key=value]... | <verb> '<json fields>'
 //!                             calls one agent API verb on a running host, with a grant
@@ -377,7 +381,25 @@ fn history(dir: &Path, args: &[String]) {
             found();
             done(repo.restore(&v).unwrap_or_else(|e| die(e)));
         }
-        ("push", [remote]) => repo.push(remote).unwrap_or_else(|e| die(e)),
+        ("push", [remote]) => {
+            // A folder's full path, whatever directory this runs in
+            let remote = match std::path::absolute(remote) {
+                Ok(p) if p.is_dir() => p.display().to_string(),
+                _ => remote.clone(),
+            };
+            let dir = std::path::absolute(repo.dir()).unwrap_or_else(|e| die(e));
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            let ask = history::backup::Ask {
+                user: true,
+                limit: std::time::Duration::from_secs(600),
+                cancel: &std::sync::atomic::AtomicBool::new(false),
+            };
+            match repo.back_up(&remote, &name, &ask) {
+                Ok(Some(p)) => println!("{} in branch {}", p.version.short(), p.branch),
+                Ok(None) => die("no versions yet"),
+                Err(e) => die(e),
+            }
+        }
         _ => usage(),
     }
 }
@@ -477,6 +499,7 @@ fn host_cmd(args: &[String]) {
             "--web",
             "--app",
             "--build",
+            "--backup",
         ],
         &["--headless", "--no-open"],
     );
@@ -494,6 +517,16 @@ fn host_cmd(args: &[String]) {
         host::lock::BuildsLock::take(&builds).unwrap_or_else(|e| die(format!("pob host: {e}")));
     let http = http_endpoint(&flags);
     let (settings_path, settings) = load_settings();
+    let backup = match flag(&flags, "--backup") {
+        Some("none") => String::new(),
+        Some(r) => r.to_string(),
+        None => settings.history.backup.clone(),
+    };
+    if !backup.is_empty()
+        && let Err(e) = history::backup::check_remote(&backup)
+    {
+        die(format!("pob host: {e}"));
+    }
     let git = match settings.history.git() {
         Ok(g) => g,
         Err(e) => {
@@ -510,7 +543,16 @@ fn host_cmd(args: &[String]) {
         Some(web_app(&flags))
     };
     let tokens = tokens_path(&flags);
-    serve_host(builds, socket, git, http, web, tokens, settings_path);
+    serve_host(
+        builds,
+        socket,
+        git,
+        http,
+        web,
+        tokens,
+        settings_path,
+        &backup,
+    );
 }
 
 /// The web app as the flags ask for it: where its bundle is, the address
@@ -616,6 +658,22 @@ fn http_endpoint(flags: &[(&str, &str)]) -> Option<HttpEndpoint> {
     })
 }
 
+/// Stops the host on Ctrl-C or when it is told to end: the edits waiting
+/// are committed and backed up. A second time ends it at once.
+fn stop_on_signal(msgs: std::sync::mpsc::Sender<host::ui::Msg>) {
+    let mut asked = false;
+    let r = ctrlc::set_handler(move || {
+        if asked || msgs.send(host::ui::Msg::Stop).is_err() {
+            std::process::exit(130);
+        }
+        asked = true;
+    });
+    if let Err(e) = r {
+        eprintln!("pob host: Ctrl-C ends it at once: {e}");
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn serve_host(
     builds: PathBuf,
     socket: PathBuf,
@@ -624,6 +682,7 @@ fn serve_host(
     web: Option<WebApp>,
     tokens: PathBuf,
     settings: PathBuf,
+    backup: &str,
 ) {
     let listener = host::local::listen(&socket).unwrap_or_else(|e| die(e));
     let (tx, rx) = std::sync::mpsc::channel();
@@ -650,6 +709,10 @@ fn serve_host(
     h.registry = Some(listed);
     h.tokens = Some(host::tokens::Tokens::new(tokens));
     h.settings = Some(settings);
+    if let Err(e) = h.set_backup(backup) {
+        eprintln!("pob host: no backup: {e}");
+    }
+    stop_on_signal(msgs.clone());
     if let Some(w) = web {
         h.default_build = w.build.clone();
         let key = host::web::new_key().unwrap_or_else(|e| die(e));

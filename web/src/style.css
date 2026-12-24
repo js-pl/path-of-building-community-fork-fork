@@ -1821,6 +1821,10 @@ label.inline {
 .option-note {
   margin-top: 10px;
 }
+.option-note .backup-error {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .options-buttons {
   justify-content: center;
   margin-top: 14px;

@@ -4,6 +4,7 @@
 //! ([`mcp`]), and serves the web app with its WebSocket ([`web`], [`ui`])
 //! unless `--headless`.
 
+pub mod backup;
 pub mod connections;
 pub mod control;
 pub mod download;

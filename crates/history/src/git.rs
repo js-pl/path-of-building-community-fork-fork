@@ -193,7 +193,7 @@ impl Git {
     }
 
     /// Git in `dir` with `args` and our settings
-    fn command<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S]) -> Command {
+    pub(crate) fn command<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S]) -> Command {
         let mut cmd = command(&self.program);
         cmd.arg("-C").arg(dir);
         // The user's settings must not change a build's bytes (line

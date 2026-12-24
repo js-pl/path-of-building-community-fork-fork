@@ -24,6 +24,7 @@
 //! as one step on top of its history.
 
 use crate::FsStore;
+use crate::backup::{Backup, News};
 use crate::control::Call;
 use crate::store::{AGENTS_DIR, Page};
 use crate::ws::Out;
@@ -88,6 +89,8 @@ struct Client {
 /// app's clients
 pub struct Host<'d> {
     pub agent: Agent<'d, FsStore>,
+    /// Pushes the user's builds to a second place, if they chose one
+    pub backup: Backup,
     data: &'d TypedData,
     clients: BTreeMap<u64, Client>,
     /// The client the user used last: its build is the one "the UI shows"
@@ -134,6 +137,7 @@ pub fn parse_name(name: &str) -> R<BuildId> {
 impl<'d> Host<'d> {
     pub fn new(data: &'d TypedData, store: FsStore) -> Host<'d> {
         Host {
+            backup: Backup::new(store.git().cloned()),
             agent: Agent::new(data, store),
             data,
             clients: BTreeMap::new(),
@@ -162,8 +166,36 @@ impl<'d> Host<'d> {
             // What other programs wrote to the open builds, and the commits
             self.agent.look_outside();
             self.broadcast();
+            self.poll_backup();
         }
         self.agent.store_mut().close();
+        // The commits just made too
+        self.broadcast();
+        let store = self.agent.store();
+        self.backup.finish(|n| store.dir(&BuildId::user(n)).ok());
+    }
+
+    /// Backs the user's builds up at `remote` from now on; empty for not
+    pub fn set_backup(&mut self, remote: &str) -> R<()> {
+        let names = self.agent.store().list(&Owner::User)?;
+        self.backup.set_remote(remote, names)
+    }
+
+    /// Goes on with the backup and tells the clients how it went
+    fn poll_backup(&mut self) {
+        let store = self.agent.store();
+        let news = self.backup.poll(|n| store.dir(&BuildId::user(n)).ok());
+        for n in news {
+            let v = match n {
+                News::Build(name, error) => {
+                    json!({ "event": "backup", "build": name, "error": error })
+                }
+                News::Try(error) => json!({ "event": "backupTry", "error": error }),
+            };
+            for k in self.clients.keys() {
+                self.send(*k, &v);
+            }
+        }
     }
 
     pub fn handle(&mut self, m: Msg) {
@@ -341,15 +373,23 @@ impl<'d> Host<'d> {
                 self.send(*k, &v);
             }
         }
-        let changes: Vec<String> = self
-            .agent
-            .take_events()
+        let events = self.agent.take_events();
+        let commits = self.agent.take_commits();
+        // A step's own commit comes with its event, the user's edits'
+        // later. An agent's own copies aren't pushed.
+        let stepped = events.iter().filter(|e| e.commit.is_some());
+        for id in stepped
+            .map(|e| &e.build)
+            .chain(commits.iter().map(|c| &c.build))
+            .filter(|b| b.owner == Owner::User)
+        {
+            self.backup.touched(&id.name);
+        }
+        let changes: Vec<String> = events
             .iter()
             .map(|e| event_json(e, &ui_name(&e.build)).to_string())
             .collect();
-        let commits: Vec<String> = self
-            .agent
-            .take_commits()
+        let commits: Vec<String> = commits
             .iter()
             .map(|c| committed_json(c, &ui_name(&c.build)).to_string())
             .collect();
@@ -415,6 +455,7 @@ impl<'d> Host<'d> {
             _ => "import",
         };
         store.add(&id, &xml, label)?;
+        self.backup.touched(&id.name);
         Ok(id)
     }
 
@@ -520,7 +561,17 @@ impl<'d> Host<'d> {
                         })
                     })
                     .collect();
+                let backup = match build.owner {
+                    Owner::User => self.backup.status(&build.name, store.dir(&build)?),
+                    Owner::Agent(_) => None,
+                };
                 json!({
+                    "backup": backup.map(|(last, error)| json!({
+                        "time": last.as_ref().map(|l| l.time),
+                        "version": last.as_ref().map(|l| l.version.as_str()),
+                        "branch": last.as_ref().map(|l| &l.branch),
+                        "error": error,
+                    })),
                     "build": ui_name(&build),
                     "enabled": store.has_history(),
                     "pending": store.pending(&build),
@@ -555,7 +606,12 @@ impl<'d> Host<'d> {
                 json!({})
             }
             "newHistory" => {
+                // It has the repository's files open
+                self.backup.stop();
                 let old = self.agent.store_mut().start_new_history(&build)?;
+                if build.owner == Owner::User {
+                    self.backup.touched(&build.name);
+                }
                 json!({ "old": old })
             }
             "restore" => {
@@ -585,6 +641,7 @@ impl<'d> Host<'d> {
                 let name = req["name"].as_str().unwrap_or(&from.name).to_string();
                 self.agent.close(&from);
                 let (to, warning) = self.agent.store_mut().keep(&from, &name)?;
+                self.backup.touched(&to.name);
                 self.moved(|b| *b == from, Some(&to))?;
                 json!({ "build": ui_name(&to), "warning": warning })
             }
@@ -634,10 +691,12 @@ impl<'d> Host<'d> {
             "setSettings" => {
                 let path = self.settings.clone().ok_or("no settings file")?;
                 let mut s = settings::Settings::load(&path).map_err(|e| e.to_string())?;
+                let backup = s.history.backup.clone();
                 for (key, field) in [
                     ("history.enabled", "enabled"),
                     ("history.git", "git"),
                     ("history.gitConfig", "gitConfig"),
+                    ("history.backup", "backup"),
                 ] {
                     let v = match &req[field] {
                         J::Null => continue,
@@ -647,7 +706,28 @@ impl<'d> Host<'d> {
                     s.set(key, &v).map_err(|e| e.to_string())?;
                 }
                 s.save(&path).map_err(|e| e.to_string())?;
+                // At once, unless it is as it was: `--backup` may differ
+                if s.history.backup != backup {
+                    self.set_backup(&s.history.backup)?;
+                    // The pages look again
+                    for (k, c) in &self.clients {
+                        if let Some(b) = &c.build {
+                            let v =
+                                json!({ "event": "backup", "build": ui_name(b), "error": null });
+                            self.send(*k, &v);
+                        }
+                    }
+                }
                 self.settings_json(&path, &s)?
+            }
+            // How it went comes as an event, `backupTry`
+            "tryBackup" => {
+                let remote = req["remote"].as_str().ok_or("tryBackup has a remote")?;
+                let store = self.agent.store();
+                let names = store.list(&Owner::User)?.into_iter();
+                let dirs = names.filter_map(|n| store.dir(&BuildId::user(n)).ok());
+                self.backup.start_try(remote, dirs.collect())?;
+                json!({})
             }
             "open" => {
                 let name = req["build"].as_str().ok_or("open names a build")?;
@@ -678,6 +758,7 @@ impl<'d> Host<'d> {
             "enabled": h.enabled,
             "git": h.git,
             "gitConfig": h.git_config,
+            "backup": h.backup,
             "found": git,
             "active": self.agent.store().has_history(),
         }))

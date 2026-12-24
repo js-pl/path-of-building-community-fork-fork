@@ -355,11 +355,25 @@ try {
   await dialog.getByText("The host keeps a history now.").waitFor();
   await page.waitForTimeout(300);
   if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "options.png") });
+  // The backup: tried where nothing is, then where a repository is
+  const backup = join(dir, "backup.git");
+  const test = dialog.getByRole("button", { name: "Test the backup" });
+  assert.ok(await test.isDisabled());
+  await dialog.getByLabel("Back up to:").fill(backup);
+  await test.click();
+  await dialog.locator(".backup-error", { hasText: "not appear to be a git repository" }).waitFor({ timeout: 30_000 });
+  execFileSync("git", ["init", "--quiet", "--bare", backup]);
+  await test.click();
+  await dialog.getByText("It works").waitFor({ timeout: 30_000 });
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "backup.png") });
   await dialog.getByLabel("Git config file:").fill("/tmp/pob-gitconfig");
   await dialog.getByRole("button", { name: "Save" }).click();
   await dialog.waitFor({ state: "detached" });
   const saved = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
   assert.equal(saved.history.gitConfig, "/tmp/pob-gitconfig");
+  assert.equal(saved.history.backup, backup);
+  await page.getByRole("tab", { name: "History" }).click();
+  await page.getByText("Not backed up yet.").waitFor({ timeout: 30_000 });
   if (process.env.SHOTS) {
     await page.getByRole("tab", { name: "History" }).click();
     await page.locator(".history-tab .versions tr").first().waitFor();

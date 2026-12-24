@@ -7,7 +7,8 @@
 //!   "history": {
 //!     "enabled": true,
 //!     "git": "",
-//!     "gitConfig": ""
+//!     "gitConfig": "",
+//!     "backup": ""
 //!   }
 //! }
 //! ```
@@ -42,6 +43,10 @@ pub const KEYS: &[(&str, &str)] = &[
     (
         "history.gitConfig",
         "a gitconfig used instead of your global ~/.gitconfig; empty for yours",
+    ),
+    (
+        "history.backup",
+        "a private repository your builds' versions are pushed to; empty for none",
     ),
 ];
 
@@ -98,6 +103,9 @@ pub struct HistorySettings {
     pub git: String,
     /// A gitconfig used instead of the user's global one; empty for theirs
     pub git_config: String,
+    /// The repository the host backs the versions up to, an address or a
+    /// folder's full path, never with a password; empty for none
+    pub backup: String,
     /// Keys this version doesn't know, kept
     #[serde(flatten)]
     pub other: Map<String, Value>,
@@ -109,6 +117,7 @@ impl Default for HistorySettings {
             enabled: true,
             git: String::new(),
             git_config: String::new(),
+            backup: String::new(),
             other: Map::new(),
         }
     }
@@ -210,6 +219,7 @@ impl Settings {
             "history.enabled" => h.enabled.to_string(),
             "history.git" => h.git.clone(),
             "history.gitConfig" => h.git_config.clone(),
+            "history.backup" => h.backup.clone(),
             _ => return Err(Error::UnknownKey(key.to_string())),
         })
     }
@@ -223,6 +233,14 @@ impl Settings {
             "history.enabled" => h.enabled = switch(key, value)?,
             "history.git" => h.git = value.trim().to_string(),
             "history.gitConfig" => h.git_config = value.trim().to_string(),
+            "history.backup" => {
+                let value = value.trim();
+                if !value.is_empty() {
+                    history::backup::check_remote(value)
+                        .map_err(|e| Error::Invalid(e.to_string()))?;
+                }
+                h.backup = value.to_string();
+            }
             _ => return Err(Error::UnknownKey(key.to_string())),
         }
         Ok(())

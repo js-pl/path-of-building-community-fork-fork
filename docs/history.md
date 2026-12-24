@@ -117,8 +117,8 @@ and why: [history-review.md](history-review.md).
   its socket. `pob history <dir> commit` and `restore` take the same lock
   and refuse while a host has the directory. Two PCs on one synced folder
   aren't covered by it.
-- **Backup.** `push(remote)` pushes `main` to a URL, a path or a remote's
-  name, never forced. Off unless the caller asks for it.
+- **The backup** is off unless the user names a place for it
+  ([below](#backup)).
 
 ## On the command line
 
@@ -129,6 +129,9 @@ pob history <dir> show <version>
 pob history <dir> restore <version>
 pob history <dir> push <remote>
 ```
+
+`push` takes the address or folder of the [backup](#backup) and may ask
+for a login.
 
 A version is anything git names a commit by: a hash or its prefix,
 `HEAD~2`, a tag.
@@ -142,6 +145,46 @@ first and an empty one takes it away; those tags are the only thing of the
 history that is ever replaced. Tags the user makes with git show as names
 too and are left alone. Agents can read the names, as untrusted text, and
 can't give any.
+
+## Backup
+
+The history is on one disk. With `history.backup` in the
+[settings](settings.md) ("Back up to" in the web app's Options), or
+`pob host --backup <remote>`, the host pushes every build of the user's to
+a second place: a private repository online, or a folder on another disk
+with a bare repository (`git init --bare <folder>`). Agents' copies are not
+pushed.
+
+- **One repository, a branch per build:** `builds/<name>`
+  (`history::backup::branch`; what a branch can't have in its name is `%`
+  and two hex digits, a space `%20`).
+- **Never forced.** When the branch has another history (a new history was
+  started, another PC has a build of that name), this one goes to
+  `builds/<name>@2`, `@3` and so on, and the other stays.
+- **When** (`host::backup::Pace`): 3 minutes after the last commit, at most
+  15 after the first one waiting, 15 after a push that failed, and when the
+  host stops (Ctrl-C, or told to end), for at most 20 seconds. At its start
+  the host pushes what an earlier run didn't. `.git/pob-backup` has the
+  version pushed last, so one that is there already costs nothing.
+- **Nothing waits for it.** Pushes run one at a time on a thread of their
+  own; one that takes over 2 minutes is stopped with all it started.
+- **The login is the user's git's:** its credential helper or an SSH key.
+  We keep no password or token: an address with one in it is refused, and
+  addresses are cut from error messages. Pushes in the background never
+  ask, they fail; "Test the backup" in Options may open the helper's
+  window, and pushes nothing.
+- **What is shown:** the History tab says when the build was last backed
+  up, and why it fails when it does.
+- **Not in the backup:** the versions' names, as a name can change and
+  taking one back would need a forced push.
+
+A build back from the backup, with its versions, into the builds
+directory:
+
+```text
+git clone --single-branch --branch "builds/RF" <remote> RF
+git -C RF branch -m main
+```
 
 ## On the host
 
