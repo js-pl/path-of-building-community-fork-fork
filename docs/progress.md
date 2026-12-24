@@ -454,6 +454,11 @@ What remains for the full migration, in order:
    when other loadouts use it, where upstream's Copy takes those off the
    list, and the tree keeps its bloodline. The tests open the results in
    upstream (`loadouts_are_duplicated`).
+   `compareLoadout` (`compare_loadout`) puts another loadout beside the
+   build in the Compare tab: a copy of the build switched to it, made again
+   when the tab is asked after an edit. The test compares its views with
+   upstream's of the build saved with that loadout open
+   (`loadouts_are_compared`).
 
    Tooltips, notes and the party view are typed
    (`session::typed::tooltip`, `node_tooltip`, `item_tooltip`, `notes`,

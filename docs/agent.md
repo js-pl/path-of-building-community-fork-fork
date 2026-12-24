@@ -622,6 +622,10 @@ step and commit, taken by `apply` and `eval`.
   with no history yet is first committed as it was found, so the agent's
   first step can be undone from the history too. With the history off the
   files are still written.
+- **One host per builds directory.** The host holds a lock on
+  `host.lock` in it until it ends; another one on the same directory,
+  with another `--socket` too, stops with a message
+  ([history.md](history.md), "One writer").
 - **The control socket** (`--socket`, `POB_SOCKET`, else `control.sock`
   in the data directory): a Unix socket, mode 0600 in a directory made
   0700. One JSON line per request and per answer; the first line is the
