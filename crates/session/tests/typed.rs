@@ -1510,7 +1510,7 @@ fn compare_views(d: &mut Dispatcher, cmds: &[&str], label: &str, out: &mut Vec<S
 }
 
 /// The Compare tab's views
-const COMPARE_VIEWS: [&str; 2] = ["compare", "compareSummary"];
+const COMPARE_VIEWS: [&str; 4] = ["compare", "compareSummary", "compareSkills", "compareItems"];
 
 /// A random change of the Compare tab's selectors: another set, spec, main
 /// skill or part of it on the build compared with, or another build
@@ -1539,6 +1539,7 @@ fn compare_edit(d: &mut Dispatcher, rng: &mut Lcg) -> Option<J> {
 /// Compare tab's selectors and of the open build, and the removal of one
 /// give the oracle's Compare tab after each step
 fn compare_tab_matches(d: &mut Dispatcher) {
+    let mut mirages = 0;
     let (mut failures, mut steps, mut times) = (Vec::new(), 0, [Duration::ZERO; 2]);
     let steps_per_build: usize = std::env::var("SESSION_STEPS")
         .ok()
@@ -1557,10 +1558,16 @@ fn compare_tab_matches(d: &mut Dispatcher) {
         }
         let mut rng = Lcg(seed(&id) + 17);
         let mut out = Vec::new();
+        // The Saviour's mirage picks its skill from the global cache, which
+        // upstream's builds share and importing one wipes: afterwards the
+        // tooltips of the other depend on LuaJIT's string hash, so they are
+        // left out
+        let mut mirage = xml.contains("The Saviour");
         let mut log = Vec::new();
         for label in [Some("Imported - A - B"), None] {
             let (other, file) = &all[rng.below(all.len())];
             let xml = std::fs::read_to_string(file).unwrap();
+            mirage |= xml.contains("The Saviour");
             let mut r = json!({"cmd": "compareImport", "xml": xml});
             if let Some(l) = label {
                 r["label"] = json!(l);
@@ -1581,6 +1588,16 @@ fn compare_tab_matches(d: &mut Dispatcher) {
             if step > 0 {
                 let r = if step == steps_per_build {
                     Some(json!({"cmd": "control", "path": "compare.removeBtn", "click": true}))
+                } else if rng.below(4) == 0
+                    && let Some(slot) = {
+                        let items = answer(d.request(r#"{"cmd":"compareItems"}"#), "items");
+                        let slots = items["ok"]["slots"].as_array().cloned().unwrap_or_default();
+                        let slots: Vec<J> =
+                            slots.into_iter().filter(|s| s.get("c").is_some()).collect();
+                        slots.get(rng.below(slots.len())).map(|s| s["slot"].clone())
+                    }
+                {
+                    Some(json!({"cmd": "compareCopyItem", "slot": slot, "use": rng.below(3) > 0}))
                 } else if rng.below(5) == 0 {
                     // The open build changes under the comparison
                     Some(json!({"cmd": "control", "path": "build.mainSocketGroup",
@@ -1596,15 +1613,34 @@ fn compare_tab_matches(d: &mut Dispatcher) {
                 }
             }
             let label = format!("step {step}");
-            for cmd in COMPARE_VIEWS {
-                let q = json!({ "cmd": cmd }).to_string();
+            let mut queries: Vec<J> = COMPARE_VIEWS.map(|c| json!({ "cmd": c })).into();
+            // An item's tooltip on either side and that of equipping the
+            // other build's
+            let items = answer(d.request(r#"{"cmd":"compareItems"}"#), "items");
+            let slots = items["ok"]["slots"].as_array().cloned().unwrap_or_default();
+            let slot = &slots[rng.below(slots.len())];
+            if mirage {
+                mirages += 1;
+            }
+            if slot.get("p").is_some() && !mirage {
+                queries.push(json!({"cmd": "compareItemTooltip", "slot": slot["slot"]}));
+            }
+            if slot.get("c").is_some() && !mirage {
+                let slot = &slot["slot"];
+                queries.push(json!({"cmd": "compareItemTooltip", "slot": slot, "compare": true}));
+                queries.push(json!({"cmd": "compareEquipTooltip", "slot": slot}));
+            }
+            for q in queries {
+                let cmd = q["cmd"].as_str().unwrap_or("");
+                let text = q.to_string();
                 let t = Instant::now();
-                let typed = answer(d.request(&q), cmd);
+                let typed = answer(d.request(&text), cmd);
                 times[0] += t.elapsed();
+                assert!(d.typed_active(), "{id} {text}: {:?}", d.typed_error);
                 let t = Instant::now();
-                let tr = answer(d.reference_request(&q), cmd);
+                let tr = answer(d.reference_request(&text), cmd);
                 times[1] += t.elapsed();
-                diff(&typed, &tr, &format!("{label} {cmd}"), &mut out);
+                diff(&typed, &tr, &format!("{label} {text}"), &mut out);
             }
             steps += 1;
         }
@@ -1619,7 +1655,7 @@ fn compare_tab_matches(d: &mut Dispatcher) {
         }
     }
     eprintln!(
-        "{steps} compare edits, typed {:.1?}, oracle {:.1?}",
+        "{steps} compare edits ({mirages} without tooltips for a mirage), typed {:.1?}, oracle {:.1?}",
         times[0], times[1]
     );
     assert!(
