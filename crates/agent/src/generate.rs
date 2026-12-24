@@ -709,7 +709,7 @@ fn slots(s: &mut Dispatcher, o: &Options) -> R<Vec<(String, Option<f64>)>> {
 }
 
 /// Those that hold an item
-fn equipped(s: &mut Dispatcher, o: &Options) -> R<Vec<(String, f64)>> {
+pub(crate) fn equipped(s: &mut Dispatcher, o: &Options) -> R<Vec<(String, f64)>> {
     Ok(slots(s, o)?
         .into_iter()
         .filter_map(|(n, id)| Some((n, id?)))

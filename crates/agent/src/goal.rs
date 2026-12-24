@@ -400,6 +400,25 @@ impl Constraint {
         }
     }
 
+    /// Whether the engine's output alone tells if it holds, which the misc
+    /// calculator estimates
+    pub fn of_output(&self) -> bool {
+        matches!(
+            self,
+            Constraint::Min(..)
+                | Constraint::Max(..)
+                | Constraint::Keep(_)
+                | Constraint::ResCapped
+                | Constraint::Immune(_)
+                | Constraint::Immunities
+        )
+    }
+
+    /// Whether it is about Full DPS, which the calculator does only asked
+    pub fn full_dps(&self) -> bool {
+        matches!(self, Constraint::Min(s, _) | Constraint::Max(s, _) | Constraint::Keep(s) if s.key == "FullDPS")
+    }
+
     /// The constraint as answers name it
     pub fn describe(&self) -> String {
         match self {
