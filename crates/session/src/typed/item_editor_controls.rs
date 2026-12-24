@@ -2,7 +2,7 @@
 //! display item's Save, Edit and Cancel buttons): the handlers of
 //! `ItemsTab`'s editor controls on the display item.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::item_display::{mod_lines, mod_lines_mut, range_line_index};
 use super::item_editor::{div_val, verify_range};

@@ -1,7 +1,8 @@
 #!/bin/sh
 # `pob agent` end to end with Podman: it starts a host, mints a token for
 # one build, builds the images and runs a check in the container instead
-# of the harness (`--exec`). From inside, the MCP endpoint answers through
+# of the harness (`--exec`), once with Linux's route to the host and once
+# with the relay of WSL's mirrored mode, which works on Linux too. From inside, the MCP endpoint answers through
 # the proxy's route with the token and refuses another; the host's files
 # and control socket aren't there. After the run the token is revoked.
 #
@@ -51,6 +52,10 @@ then no "no host files or control socket"; else ok "no host files or control soc
 exit $fail
 '
 "$pob" agent claude --build RF --exec -- sh -c "$check"
+echo "with the relay:"
+POB_AGENT_ROUTE=relay "$pob" agent claude --build RF --exec -- sh -c "$check"
+[ -z "$(podman volume ls -q --filter name=pob-relay)$(podman ps -aq --filter name=pob-relay)" ] \
+    && echo "ok    the relay is gone" || { echo "FAIL  the relay is gone"; exit 1; }
 
 left=$("$pob" agents tokens --json)
 echo "$left"

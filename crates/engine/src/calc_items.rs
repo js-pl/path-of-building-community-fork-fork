@@ -6,7 +6,7 @@
 //! Not ported yet: the item warnings and the names of the skills items
 //! grant (`nameSpec`).
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::calc_override::{Override, REP_ITEM_ID, TOGGLE_ITEM_ID};
 use crate::calc_setup::WeaponTypeInfo;
@@ -122,22 +122,10 @@ pub struct ItemWarnings {
 
 /// `ItemsTab:getMissingAnointCount(item)`
 fn missing_anoints(item: &Item) -> usize {
-    let Some(base) = &item.base else { return 0 };
-    if base.cannot_be_anointed
-        || base.sub_type.as_deref() == Some("Talisman")
-        || !(item.can_be_anointed || base.typ == "Amulet")
-    {
+    let max = item.anoint_slots();
+    if max == 0 {
         return 0;
     }
-    let max = if item.can_have_four_enchants {
-        4
-    } else if item.can_have_three_enchants {
-        3
-    } else if item.can_have_two_enchants {
-        2
-    } else {
-        1
-    };
     let anoints = [
         &item.enchant_mod_lines,
         &item.scourge_mod_lines,

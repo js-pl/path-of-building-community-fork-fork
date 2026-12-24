@@ -4,7 +4,7 @@
 //! and breakdowns (`Classes/CalcBreakdownControl.lua`), on the `CALCS`
 //! calculation's [`engine::calcs::CalcsView`].
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::sidebar::Drop;
 use super::{NOT_PORTED, Result, TypedSession, num};
@@ -887,12 +887,14 @@ impl TypedSession<'_> {
                     r
                 })
                 .collect();
-            out.push(Section::Table {
-                label: None,
-                footer: None,
-                rows: table_rows(&rows, &cols),
-                cols,
-            });
+            if !rows.is_empty() {
+                out.push(Section::Table {
+                    label: None,
+                    footer: None,
+                    rows: table_rows(&rows, &cols),
+                    cols,
+                });
+            }
         }
         if let Some(mods) = &b.mod_list
             && !mods.is_empty()

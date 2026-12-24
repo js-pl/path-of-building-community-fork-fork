@@ -16,7 +16,7 @@ use lua::{Key, Value};
 use session::Session;
 use std::collections::BTreeMap;
 
-const VERSIONS: &[&str] = &["3_29", "3_13", "3_12", "3_6"];
+const VERSIONS: &[&str] = &["3_30", "3_29", "3_13", "3_12", "3_6"];
 
 fn s(x: &str) -> Value {
     Value::str(x)

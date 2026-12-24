@@ -3,7 +3,7 @@
 //! and `ConfigTabClass:BuildModList`, which turns the options set into
 //! mods for the player and the enemy.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::mod_parser::ModParser;
 use crate::mods::convert::{Converter, array, get, number};

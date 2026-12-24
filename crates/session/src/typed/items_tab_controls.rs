@@ -4,7 +4,7 @@
 //! `weaponSwap2`), Craft item... and Create custom..., and the Manage...
 //! buttons' descriptions.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{NOT_PORTED, Result, TypedSession, num};
 use serde_json::{Value as J, json};

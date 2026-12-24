@@ -3,7 +3,7 @@
 //! Loads the items and item sets, and settles which item each slot holds,
 //! as the tab's slot lists do.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::item::{Item, ItemContext, ModLine};
 use crate::spec::PassiveSpec;
