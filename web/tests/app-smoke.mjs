@@ -185,6 +185,40 @@ async function states(page) {
   assert.equal(await level.inputValue(), "72");
 }
 
+// Tooltips under the mouse and the keyboard, whole on screen
+async function tooltips(page) {
+  const tip = page.locator(".floating");
+  const inside = async (what) => {
+    await tip.waitFor();
+    await page.waitForFunction(() => document.querySelector(".floating")?.style.visibility === "visible");
+    const b = await tip.boundingBox();
+    const v = page.viewportSize();
+    assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.width <= v.width && b.y + b.height <= v.height, `${what}: tooltip off screen ${JSON.stringify(b)}`);
+  };
+  const gone = () => tip.waitFor({ state: "detached" });
+  await page.getByRole("tab", { name: "Items" }).click();
+  const row = page.locator('.item-list .row[aria-pressed="false"]').last();
+  await row.hover();
+  await inside("item");
+  const name = (await row.textContent()).split(",")[0];
+  assert.ok((await tip.textContent()).includes(name), "the item's own tooltip");
+  await page.keyboard.press("Escape");
+  await gone();
+  await page.locator(".slots tr", { has: page.locator('option:checked:not([value="0"])') }).last().hover();
+  await inside("slot");
+  await page.getByRole("button", { name: "Uniques..." }).click();
+  await page.locator(".item-db input:focus").waitFor();
+  await gone();
+  await page.keyboard.press("Tab");
+  await inside("unique, by keyboard");
+  await page.getByRole("tab", { name: "Config" }).click();
+  await gone();
+  await page.locator(".config-section .control:has([aria-description])").last().hover();
+  await inside("option");
+  await page.mouse.move(0, 0);
+  await gone();
+}
+
 async function noEngine(browser) {
   const page = await browser.newPage();
   await page.route("**/engine.wasm", (r) => r.abort());
@@ -202,6 +236,7 @@ try {
       await layout(page, 1440);
       await keyboard(page);
       await tree(page, false);
+      await tooltips(page);
       await states(page);
     })(),
     (async () => {

@@ -53,6 +53,8 @@ pub(crate) struct Job {
     pub build: BuildId,
     /// The build's name for the connection that started it
     pub name: String,
+    /// The connection that started it
+    pub by: String,
     /// The build's version it searches
     pub version: u64,
     pub started: Instant,
@@ -177,6 +179,7 @@ pub(crate) struct Start {
     pub verb: String,
     pub build: BuildId,
     pub name: String,
+    pub by: String,
     pub version: u64,
     pub seconds: f64,
     pub wait: f64,
@@ -301,6 +304,7 @@ impl<'d, S: Store> Agent<'d, S> {
             verb: s.verb,
             build: s.build,
             name: s.name,
+            by: s.by,
             version: s.version,
             started: Instant::now(),
             seconds: s.seconds,
@@ -397,9 +401,17 @@ impl<'d, S: Store> Agent<'d, S> {
             })
     }
 
-    /// The host's list of jobs, for the UI
-    pub fn jobs_json(&self) -> J {
-        J::Array(self.jobs.list.iter().map(|j| j.json()).collect())
+    /// The host's list of jobs, for the UI, newest first: each job's
+    /// build, and its state with the connection that started it (`by`),
+    /// which agents aren't told
+    pub fn jobs(&self) -> Vec<(BuildId, J)> {
+        let of = |j: &Arc<Job>| {
+            let mut v = j.json();
+            v["by"] = json!(j.by);
+            v["running"] = json!(!j.done());
+            (j.build.clone(), v)
+        };
+        self.jobs.list.iter().rev().map(of).collect()
     }
 
     /// Cancels a job by its id, for the UI; whether there was one running

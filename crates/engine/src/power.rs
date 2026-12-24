@@ -8,8 +8,10 @@
 //! Candidates with equal mods share one calculation (`node.modKey`), as
 //! upstream's do. Natively the candidates' calculations run on a thread
 //! pool ahead of the sequential pass that combines them, so results and
-//! their order do not depend on the thread count; the browser stays on
-//! one thread.
+//! their order do not depend on the thread count. The browser's workers
+//! share no memory: each lists the same candidates ([`power_jobs`]), they
+//! split the calculations ([`measure_jobs`]), and one combines the numbers
+//! they send ([`node_power_from`]) in the same sequential pass.
 //!
 //! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
 
@@ -295,67 +297,62 @@ fn spec_mod_key(spec: &PassiveSpec, i: usize) -> String {
     }
 }
 
-/// The calculator's results by candidate, calculated once per `modKey`.
-/// Recording, it lists the calculations asked for instead, answering
-/// with the base calculation; calculations made ahead are taken by key.
+/// What the power's stat reads of a candidate's calculation
+#[derive(Clone, Debug)]
+enum Measure {
+    /// The power by the stat
+    Stat(f64),
+    /// The combined offence and defence; its error counts only where the
+    /// power is used
+    Combined(Result<(f64, f64)>),
+    None,
+}
+
+/// The candidates' results, calculated once per `modKey`. Recording, it
+/// lists the calculations asked for instead, answering with the base
+/// calculation's; calculations made ahead are taken by key.
 struct Candidates<'c, 'a, 't> {
     calc: &'c MiscCalculator<'a, 't>,
-    full_dps: bool,
-    cache: HashMap<String, Arc<CalcOutput>>,
-    ready: HashMap<String, Result<CalcOutput>>,
-    record: Option<(Arc<CalcOutput>, Vec<Job>)>,
+    mode: Mode<'c>,
+    cache: HashMap<String, Measure>,
+    ready: HashMap<String, Result<Measure>>,
+    record: Option<Vec<Job>>,
 }
 
 /// A calculation asked for, by key
-type Job = (String, Override);
+pub type Job = (String, Override);
 
-impl Candidates<'_, '_, '_> {
-    fn calculate(&mut self, key: &str, ovr: Override) -> Result<CalcOutput> {
-        match self.ready.remove(key) {
-            Some(out) => out,
-            None => self.calc.calculate(&ovr, self.full_dps),
+impl<'c, 'a, 't> Candidates<'c, 'a, 't> {
+    fn new(calc: &'c MiscCalculator<'a, 't>, opts: &'c PowerOptions) -> Self {
+        Candidates {
+            calc,
+            mode: Mode::of(opts),
+            cache: HashMap::new(),
+            ready: HashMap::new(),
+            record: None,
         }
     }
 
-    fn get(&mut self, key: String, ovr: impl FnOnce() -> Override) -> Result<Arc<CalcOutput>> {
-        if let Some(out) = self.cache.get(&key) {
-            return Ok(out.clone());
+    fn get(&mut self, key: String, ovr: impl FnOnce() -> Override) -> Result<Measure> {
+        if let Some(m) = self.cache.get(&key) {
+            return Ok(m.clone());
         }
-        let out = match &mut self.record {
-            Some((base, jobs)) => {
-                jobs.push((key.clone(), ovr()));
-                base.clone()
-            }
-            None => Arc::new(self.calculate(&key, ovr())?),
-        };
-        self.cache.insert(key, out.clone());
-        Ok(out)
+        let m = self.uncached(key.clone(), ovr)?;
+        self.cache.insert(key, m.clone());
+        Ok(m)
     }
 
     /// A calculation used once, by a key no `modKey` takes
-    fn uncached(&mut self, key: String, ovr: impl FnOnce() -> Override) -> Result<Arc<CalcOutput>> {
-        match &mut self.record {
-            Some((base, jobs)) => {
-                jobs.push((key, ovr()));
-                Ok(base.clone())
-            }
-            None => self.calculate(&key, ovr()).map(Arc::new),
+    fn uncached(&mut self, key: String, ovr: impl FnOnce() -> Override) -> Result<Measure> {
+        if let Some(jobs) = &mut self.record {
+            jobs.push((key, ovr()));
+            return Ok(self.mode.measure(self.calc.base(), self.calc.base()));
+        }
+        match self.ready.remove(&key) {
+            Some(m) => m,
+            None => self.mode.calculate(self.calc, &ovr()),
         }
     }
-}
-
-/// The calculations of `jobs`, by key, on `threads`
-fn calculate_all(
-    calc: &MiscCalculator,
-    full_dps: bool,
-    jobs: Vec<Job>,
-    threads: crate::parallel::Threads,
-) -> HashMap<String, Result<CalcOutput>> {
-    crate::parallel::map(jobs, threads, |(k, ovr)| {
-        (k, calc.calculate(&ovr, full_dps))
-    })
-    .into_iter()
-    .collect()
 }
 
 /// How the power is measured
@@ -364,6 +361,104 @@ enum Mode<'s> {
     Stat(&'s PowerStat),
     Combined,
     None,
+}
+
+impl<'s> Mode<'s> {
+    fn of(opts: &'s PowerOptions) -> Mode<'s> {
+        match &opts.stat {
+            Some(s) if s.ignore_for_nodes => Mode::None,
+            Some(s) if s.stat.is_some() => Mode::Stat(s),
+            _ => Mode::Combined,
+        }
+    }
+
+    fn calculate(self, calc: &MiscCalculator, ovr: &Override) -> Result<Measure> {
+        let full_dps = matches!(self, Mode::Stat(s) if s.stat.as_deref() == Some("FullDPS"));
+        Ok(self.measure(&calc.calculate(ovr, full_dps)?, calc.base()))
+    }
+
+    fn measure(self, out: &CalcOutput, base: &CalcOutput) -> Measure {
+        match self {
+            Mode::Stat(stat) => Measure::Stat(stat.power(out, base)),
+            Mode::Combined => Measure::Combined(combined_off_def(out, base)),
+            Mode::None => Measure::None,
+        }
+    }
+
+    /// How many numbers a calculation gives [`measure_jobs`]
+    fn width(self) -> usize {
+        match self {
+            Mode::Stat(_) => 1,
+            Mode::Combined => 2,
+            Mode::None => 0,
+        }
+    }
+}
+
+/// The calculations node power needs, in the order the sequential pass
+/// asks for them: the same list for the same build and options, wherever
+/// it is made
+pub fn power_jobs(calc: &MiscCalculator, opts: &PowerOptions) -> Result<Vec<Job>> {
+    let (jobs, end) = record_jobs(calc, opts);
+    end.map(|()| jobs)
+}
+
+/// The calculations listed until the pass ends or stops at an error
+fn record_jobs(calc: &MiscCalculator, opts: &PowerOptions) -> (Vec<Job>, Result<()>) {
+    let mut cands = Candidates::new(calc, opts);
+    cands.record = Some(Vec::new());
+    let end = power_pass(calc, opts, &mut cands).map(drop);
+    (cands.record.unwrap_or_default(), end)
+}
+
+/// Some of [`power_jobs`]' calculations, as the numbers
+/// [`node_power_from`] takes, the same count for each
+pub fn measure_jobs(calc: &MiscCalculator, opts: &PowerOptions, jobs: &[Job]) -> Result<Vec<f64>> {
+    let mode = Mode::of(opts);
+    let mut out = Vec::with_capacity(jobs.len() * mode.width());
+    for (_, ovr) in jobs {
+        match mode.calculate(calc, ovr)? {
+            Measure::Stat(v) => out.push(v),
+            Measure::Combined(r) => {
+                let (offence, defence) = r?;
+                out.extend([offence, defence]);
+            }
+            Measure::None => {}
+        }
+    }
+    Ok(out)
+}
+
+/// [`node_power`] from the numbers of all of [`power_jobs`]' calculations,
+/// in their order
+pub fn node_power_from(
+    calc: &MiscCalculator,
+    opts: &PowerOptions,
+    jobs: &[Job],
+    values: &[f64],
+) -> Result<NodePowers> {
+    let mut cands = Candidates::new(calc, opts);
+    let width = cands.mode.width();
+    if values.len() != jobs.len() * width {
+        return Err(format!(
+            "{} numbers for {} calculations",
+            values.len(),
+            jobs.len()
+        ));
+    }
+    cands.ready = jobs
+        .iter()
+        .enumerate()
+        .map(|(i, (key, _))| {
+            let m = match &values[i * width..(i + 1) * width] {
+                [v] => Measure::Stat(*v),
+                [offence, defence] => Measure::Combined(Ok((*offence, *defence))),
+                _ => Measure::None,
+            };
+            (key.clone(), Ok(m))
+        })
+        .collect();
+    power_pass(calc, opts, &mut cands)
 }
 
 /// `CalcsTab:PowerBuilder()` on a calculator of the build: natively on as
@@ -396,24 +491,15 @@ pub fn node_power_on(
     opts: &PowerOptions,
     threads: crate::parallel::Threads,
 ) -> Result<NodePowers> {
-    let full_dps = opts
-        .stat
-        .as_ref()
-        .is_some_and(|s| s.stat.as_deref() == Some("FullDPS"));
-    let mut cands = Candidates {
-        calc,
-        full_dps,
-        cache: HashMap::new(),
-        ready: HashMap::new(),
-        record: None,
-    };
+    let mut cands = Candidates::new(calc, opts);
     if threads != crate::parallel::Threads::Sequential {
-        cands.record = Some((Arc::new(calc.base().clone()), Vec::new()));
         // A recording that stops at an error leaves the rest to the replay
-        let _ = power_pass(calc, opts, &mut cands);
-        let (_, jobs) = cands.record.take().expect("recording");
-        cands.cache.clear();
-        cands.ready = calculate_all(calc, full_dps, jobs, threads);
+        let (jobs, _) = record_jobs(calc, opts);
+        let mode = cands.mode;
+        cands.ready =
+            crate::parallel::map(jobs, threads, |(k, ovr)| (k, mode.calculate(calc, &ovr)))
+                .into_iter()
+                .collect();
     }
     power_pass(calc, opts, &mut cands)
 }
@@ -424,13 +510,7 @@ fn power_pass(
     cands: &mut Candidates,
 ) -> Result<NodePowers> {
     let spec = &calc.build().spec;
-    let base = calc.base();
     let granted = calc.granted_passives();
-    let mode = match &opts.stat {
-        Some(s) if s.stat.is_some() && !s.ignore_for_nodes => Mode::Stat(s),
-        Some(s) if s.ignore_for_nodes => Mode::None,
-        _ => Mode::Combined,
-    };
     let mut max = PowerMax::default();
     let mut powers: Vec<NodePower> = vec![NodePower::default(); spec.nodes.len()];
     // `distanceMap`: the nodes by distance, each a table by node id
@@ -482,25 +562,25 @@ fn power_pass(
                      power: &mut Power,
                      distance: f64,
                      on_path: bool,
-                     out: &CalcOutput,
+                     out: Measure,
                      path_key: String,
                      path: &dyn Fn() -> Override|
      -> Result<()> {
-        match mode {
-            Mode::Stat(stat) => {
-                let single = stat.power(out, base);
+        match out {
+            Measure::Stat(single) => {
                 power.single_stat = Some(single);
                 if on_path {
                     max.single_stat = m_max(max.single_stat, single);
                     power.path_power = Some(single);
-                    if distance > 1.0 {
-                        let out = cands.uncached(path_key, path)?;
-                        power.path_power = Some(stat.power(&out, base));
+                    if distance > 1.0
+                        && let Measure::Stat(v) = cands.uncached(path_key, path)?
+                    {
+                        power.path_power = Some(v);
                     }
                 }
             }
-            Mode::Combined => {
-                let (offence, defence) = combined_off_def(out, base)?;
+            Measure::Combined(r) => {
+                let (offence, defence) = r?;
                 power.offence = Some(offence);
                 power.defence = Some(defence);
                 power.single_stat = Some(offence);
@@ -511,7 +591,7 @@ fn power_pass(
                     max.defence_per_point = m_max(max.defence_per_point, defence / distance);
                 }
             }
-            Mode::None => {}
+            Measure::None => {}
         }
         Ok(())
     };
@@ -547,15 +627,14 @@ fn power_pass(
                     &mut power,
                     *distance,
                     on_path(i),
-                    &out,
+                    out,
                     format!("\0path {i}"),
                     &path,
                 )?;
                 powers[i].power = power;
             } else {
                 let out = cands.get(key + "_remove", || Override::default().remove_node(i))?;
-                if let Mode::Stat(stat) = mode {
-                    let single = stat.power(&out, base);
+                if let Measure::Stat(single) = out {
                     let p = &mut powers[i].power;
                     p.single_stat = Some(single);
                     if spec.tree_node(i).ascendancy_name.is_none() {
@@ -565,7 +644,9 @@ fn power_pass(
                                 remove_nodes: n.depends.clone(),
                                 ..Override::default()
                             })?;
-                            p.path_power = Some(stat.power(&out, base));
+                            if let Measure::Stat(v) = out {
+                                p.path_power = Some(v);
+                            }
                         }
                     }
                 }
@@ -624,7 +705,7 @@ fn power_pass(
                 &mut ep,
                 n.path_dist,
                 on_path(i),
-                &out,
+                out,
                 format!("\0mastery {i} {}", effect.to_bits()),
                 &path,
             )?;
@@ -633,7 +714,7 @@ fn power_pass(
                 let e = e.ok_or("attempt to compare nil with number")?;
                 Ok(Some(m_max(v.unwrap_or(0.0), e)))
             };
-            match mode {
+            match cands.mode {
                 Mode::Stat(_) => {
                     ep.path_power = ep.path_power.or(ep.single_stat);
                     p.single_stat = at_least(p.single_stat, ep.single_stat)?;
@@ -669,8 +750,8 @@ fn power_pass(
                     .collect(),
                 ..Override::default()
             })?;
-            if let Mode::Stat(stat) = mode {
-                p.single_stat = Some(stat.power(&out, base));
+            if let Measure::Stat(v) = out {
+                p.single_stat = Some(v);
             }
         }
         cluster.push((id, p));

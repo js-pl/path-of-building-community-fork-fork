@@ -1,5 +1,6 @@
 // On the host only: the agents connected now, each closed or its token
-// revoked at once, and the agent directories with their builds: open one
+// revoked at once; the searches they run, with what each has found so far
+// and a cancel (the agent then gets the best found); and the agent directories with their builds: open one
 // to look at it, keep one (it moves, with its history, among your
 // builds), or clean a directory up (it moves to the builds' trash/, which
 // only you empty). See docs/agent.md, "Agent directories".
@@ -22,6 +23,22 @@ type Connection = {
   since: number;
   calls: number;
 };
+// A search job (`front`, `dominating`, `respec`) on the host
+type Job = {
+  id: string;
+  verb: string;
+  build: string;
+  by: string;
+  running: boolean;
+  status: string;
+  seconds: number;
+  budget_seconds: number;
+  evaluations: number;
+  phase?: string;
+  best_so_far?: { changes?: string; change?: string[] };
+};
+// Finished searches shown below the running ones
+const FINISHED = 5;
 type Dir = { dir: string; size: number; builds: { name: string; build: string; size: number }[] };
 
 function size(n: number): string {
@@ -38,6 +55,24 @@ export function AgentsTab({ act, rev }: TabProps) {
   const [tick, setTick] = useState(0);
   // The directory asked about before it is cleaned up; "" for all
   const [cleaning, setCleaning] = useState<string | null>(null);
+  const [jobs, setJobs] = useState<Job[]>([]);
+
+  // Looked at every second while one runs
+  useEffect(() => {
+    let stop = false;
+    let t: ReturnType<typeof setTimeout>;
+    const look = async () => {
+      const list = await host.host<{ jobs: Job[] }>("jobs").then((r) => r.jobs, () => null);
+      if (stop) return;
+      if (list) setJobs(list);
+      t = setTimeout(look, list?.some((j) => j.running) ? 1000 : 3000);
+    };
+    void look();
+    return () => {
+      stop = true;
+      clearTimeout(t);
+    };
+  }, [tick]);
 
   // Connections come and go without changing the build: looked at again
   // every few seconds
@@ -111,6 +146,48 @@ export function AgentsTab({ act, rev }: TabProps) {
           </p>
         )}
       </section>
+      {jobs.length ? (
+        <section>
+          <h3>Searches</h3>
+          <table class="versions jobs">
+            <tbody>
+              {[...jobs.filter((j) => j.running), ...jobs.filter((j) => !j.running).slice(0, FINISHED)].map((j) => (
+                <tr key={j.id}>
+                  <td>
+                    <span class="source source-agent">{j.by}</span>
+                  </td>
+                  <td class="label">
+                    {j.verb} on {j.build}
+                    <span class="muted">
+                      {" "}
+                      · {j.running && j.status === "running" ? j.phase : j.status} · {j.evaluations} evaluations · {Math.round(j.seconds)} s
+                      {j.running ? ` of ${Math.round(j.budget_seconds)} s` : ""}
+                    </span>
+                    {j.running ? <progress max={j.budget_seconds} value={Math.min(j.seconds, j.budget_seconds)} aria-label={`${j.verb}: time used`} /> : null}
+                    {j.running && j.best_so_far?.changes ? (
+                      <div class="muted">
+                        Best so far: {j.best_so_far.changes}
+                        {j.best_so_far.change?.length ? ` (${j.best_so_far.change.join(", ")})` : ""}
+                      </div>
+                    ) : null}
+                  </td>
+                  <td>
+                    {j.running ? (
+                      <button
+                        disabled={j.status === "cancelling"}
+                        title="The agent gets the best found so far"
+                        onClick={() => run("cancel_job", { job: j.id }, (r) => (r.cancelled ? `Cancelled ${j.verb}.` : `${j.verb} had finished already.`))}
+                      >
+                        Cancel
+                      </button>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
       <section>
         <h3>Agent directories</h3>
         <p class="muted">Builds the agents made for themselves. Keep one to make it yours; clean up what you don't need.</p>

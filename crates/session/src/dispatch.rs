@@ -20,6 +20,9 @@ pub const READ_ONLY: &[&str] = &[
     "sharedLists",
     "powerStats",
     "nodePower",
+    "nodePowerStart",
+    "nodePowerPart",
+    "nodePowerFinish",
     "skills",
     "copySocketGroup",
     "gemList",
@@ -644,17 +647,31 @@ impl<'d> Dispatcher<'d> {
                 self.edit(json, |s| s.popup_button())
             }
             "closePopup" => self.edit(json, |s| Ok(s.close_popup())),
-            "nodePower" => {
+            "nodePower" | "nodePowerStart" => {
                 let index = req["index"].as_f64().unwrap_or(1.0);
                 let cluster: Option<Vec<u32>> = req["cluster"].as_array().map(|a| {
                     a.iter()
                         .filter_map(|v| v.as_u64().map(|n| n as u32))
                         .collect()
                 });
-                view(
-                    &mut self.typed_error,
-                    self.typed.as_ref()?.node_power(index, cluster),
-                )
+                let s = self.typed.as_mut()?;
+                let r = match req["cmd"].as_str() {
+                    Some("nodePower") => s.node_power(index, cluster),
+                    _ => s.node_power_start(index, cluster),
+                };
+                view(&mut self.typed_error, r)
+            }
+            // Of the search started, with the numbers of all its parts
+            "nodePowerPart" => {
+                let (from, to) = (req["from"].as_u64()?, req["to"].as_u64()?);
+                let r = self.typed.as_ref()?;
+                let r = r.node_power_part(from as usize, to as usize);
+                view(&mut self.typed_error, r)
+            }
+            "nodePowerFinish" => {
+                let values = req["values"].as_str()?;
+                let r = self.typed.as_mut()?.node_power_finish(values);
+                view(&mut self.typed_error, r)
             }
             // Notes, party and tooltips
             "notes" => Some(ok(self.typed.as_ref()?.notes())),
