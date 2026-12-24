@@ -6,6 +6,7 @@
 
 pub mod connections;
 pub mod control;
+pub mod download;
 pub mod http;
 pub mod local;
 pub mod lock;
