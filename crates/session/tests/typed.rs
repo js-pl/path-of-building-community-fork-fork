@@ -560,7 +560,7 @@ fn typed_session_matches_oracle() {
         "new" => new_build_matches(&mut d),
         "power" => power_sorts_match(&mut d),
         "nodepower" => node_power_match(data, &mut d),
-        "compare" => compare_tab_matches(&data, &mut d),
+        "compare" => compare_tab_matches(data, &mut d),
         _ => panic!("unknown phase {phase}"),
     }
     at_build(&mut d, "");

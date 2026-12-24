@@ -15,7 +15,6 @@ use crate::typed::compare::short_name;
 use crate::typed::tooltip::{Tooltip, cc};
 use engine::sf;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 /// The lines under the skill selection: an output of the player and the
 /// breakdown it shows when hovered
@@ -162,7 +161,7 @@ impl<'d> TypedSession<'d> {
     fn with_sides<R>(&mut self, f: impl FnOnce(&Side, &Side) -> Result<R>) -> Result<R> {
         self.compare_entry()?;
         let mut tab = self.compare.take().unwrap();
-        let entry = Rc::make_mut(&mut tab.entries[tab.active]);
+        let entry = &mut tab.entries[tab.active];
         let r = entry.with_side(|c| self.with_side(|p| f(p, c)));
         self.compare = Some(tab);
         r

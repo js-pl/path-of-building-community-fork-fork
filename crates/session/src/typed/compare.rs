@@ -21,12 +21,11 @@ use engine::sf;
 use engine::sidebar::SkillInfo;
 use engine::xml::Node;
 use serde_json::{Map, Value as J, json};
-use std::rc::Rc;
 
-/// The builds to compare with. Copies of the session share them.
+/// The builds to compare with
 #[derive(Clone)]
 pub(super) struct CompareTab<'d> {
-    pub entries: Vec<Rc<TypedSession<'d>>>,
+    pub entries: Vec<TypedSession<'d>>,
     /// `activeCompareIndex`, from 0
     pub active: usize,
 }
@@ -127,7 +126,7 @@ impl<'d> TypedSession<'d> {
                 active: 0,
             })
         });
-        tab.entries.push(Rc::new(entry));
+        tab.entries.push(entry);
         tab.active = tab.entries.len() - 1;
         Ok(json!({ "imported": true }))
     }
@@ -137,7 +136,6 @@ impl<'d> TypedSession<'d> {
         self.compare
             .as_ref()
             .and_then(|t| t.entries.get(t.active))
-            .map(|e| &**e)
             .ok_or_else(|| format!("{}no comparison build", super::UPSTREAM_ERROR))
     }
 
@@ -146,7 +144,6 @@ impl<'d> TypedSession<'d> {
         self.compare
             .as_mut()
             .and_then(|t| t.entries.get_mut(t.active))
-            .map(Rc::make_mut)
             .ok_or_else(|| format!("{}no comparison build", super::UPSTREAM_ERROR))
     }
 

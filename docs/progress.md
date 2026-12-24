@@ -21,7 +21,7 @@ the work up:
    `tree`, `game_data`), the mod parser and the data tables.
 3. `cargo test --release -p session --test typed` runs the session test
    against upstream's own session (`oracle/session.lua`), as CI does;
-   `SESSION_PHASES=calcs,tree` limits it to some of its 16 phases.
+   `SESSION_PHASES=calcs,tree` limits it to some of its phases.
 4. Upstream to sync with: the `sync` skill (`.claude/skills/sync/SKILL.md`).
 
 ## State
@@ -420,6 +420,18 @@ What remains for the full migration, in order:
    after each step and its file at the end (357 edits: typed 7 s,
    translated 71 s with its replays). Saving first makes the Calcs
    tab's calculation, as a frame does, for its write-backs to the gems.
+
+   The Compare tab (`session::typed::compare` and its siblings): the
+   builds imported to compare with (`compareImport`), each a session of
+   its own without a Party tab, calculated when it is imported or changed
+   itself and never by an edit of the open build; their set and skill
+   selectors, the summary of the stats, skills, items with their tooltips
+   and copies, the options of both builds and their changes, the calcs
+   with their tooltips and buffs. The `compare` phase imports two corpus
+   builds into each other one, changes either and compares every view.
+   Two quirks of upstream's shared tables are aligned in the test: a
+   keystone's mods with the source an earlier build gave them, and the
+   order of mods with the same value.
 
    Tooltips, notes and the party view are typed
    (`session::typed::tooltip`, `node_tooltip`, `item_tooltip`, `notes`,
