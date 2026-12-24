@@ -325,9 +325,7 @@ impl<'d> TypedSession<'d> {
                     let line = e.text.clone();
                     let config = Arc::make_mut(&mut self.build.config);
                     let list = &mut config.active_mut().custom_mods;
-                    let b = list
-                        .get_mut(p.block)
-                        .ok_or_else(|| format!("{NOT_PORTED}: Add Mod on a group that is gone"))?;
+                    let b = list.get_mut(p.block).ok_or("no custom modifier group")?;
                     if !b.text.is_empty() && !b.text.ends_with('\n') {
                         b.text.push('\n');
                     }

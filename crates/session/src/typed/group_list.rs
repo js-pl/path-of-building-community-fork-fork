@@ -11,8 +11,8 @@
 
 use super::item_popups::{Deletion, ItemPopup};
 use super::tooltip::cc;
-use super::{NOT_PORTED, Result, TypedSession, num};
-use engine::skills::{SocketGroup, process_socket_group};
+use super::{NOT_PORTED, Result, TypedSession, UPSTREAM_ERROR, num};
+use engine::skills::{SkillSet, SocketGroup, process_socket_group};
 use serde_json::{Value as J, json};
 
 /// The list's selection: `selIndex`, and `selValue` by its group
@@ -31,6 +31,25 @@ impl GroupSel {
     }
 }
 
+/// The group of an identity: in the active set's list, or kept
+pub(super) fn find_group<'a>(
+    sets: &'a mut std::collections::BTreeMap<i64, SkillSet>,
+    active: f64,
+    kept: &'a mut [SocketGroup],
+    uid: Option<u64>,
+) -> Option<&'a mut SocketGroup> {
+    sets.get_mut(&(active as i64))
+        .into_iter()
+        .flat_map(|s| &mut s.socket_group_list)
+        .chain(kept)
+        .find(|g| Some(g.uid.0) == uid)
+}
+
+/// What reading the shown group gives without one
+pub(super) fn no_group() -> String {
+    format!("{UPSTREAM_ERROR}attempt to index field 'displayGroup' (a nil value)")
+}
+
 const PATHS: [&str; 4] = [
     "skills.groupList",
     "skills.groupList.new",
@@ -46,6 +65,40 @@ impl<'d> TypedSession<'d> {
     /// The row of a group in the active set's list
     pub(super) fn group_row(&self, uid: u64) -> Option<usize> {
         self.groups().iter().position(|g| g.uid.0 == uid)
+    }
+
+    /// Before an edit: the shown and the selected group are kept as they
+    /// are, for when it takes them off the list: upstream's tab goes on
+    /// showing and editing them.
+    pub fn keep_groups(&mut self) {
+        let kept = std::mem::take(&mut self.kept_groups);
+        let mut now: Vec<SocketGroup> = Vec::new();
+        for uid in [self.display_group, self.group_sel.value]
+            .into_iter()
+            .flatten()
+        {
+            if now.iter().any(|k| k.uid.0 == uid) {
+                continue;
+            }
+            match self.groups().iter().find(|g| g.uid.0 == uid) {
+                Some(g) => now.push(g.clone()),
+                None => now.extend(kept.iter().find(|k| k.uid.0 == uid).cloned()),
+            }
+        }
+        self.kept_groups = now;
+    }
+
+    /// The group of an identity, in the list or kept
+    fn group_by_uid(&self, uid: u64) -> Option<&SocketGroup> {
+        self.groups()
+            .iter()
+            .chain(&self.kept_groups)
+            .find(|g| g.uid.0 == uid)
+    }
+
+    /// `displayGroup`, in the list or no longer
+    pub(super) fn shown_group(&self) -> Option<&SocketGroup> {
+        self.group_by_uid(self.display_group?)
     }
 
     /// `SetDisplayGroup(group)`: the group is processed and shown
@@ -149,14 +202,14 @@ impl<'d> TypedSession<'d> {
                     .enumerate()
                     .map(|(i, g)| self.group_row_label(i, g))
                     .collect();
-                let sel = match (self.group_sel.value, self.group_sel.index) {
-                    (Some(_), Some(i)) => num(i as f64),
-                    _ => J::Null,
-                };
-                json!({
+                let mut list = json!({
                     "class": "SkillListControl", "shown": true, "enabled": true,
-                    "label": "^7Socket Groups:", "list": rows, "sel": sel,
-                })
+                    "label": "^7Socket Groups:", "list": rows,
+                });
+                if let (Some(_), Some(i)) = (self.group_sel.value, self.group_sel.index) {
+                    list["sel"] = num(i as f64);
+                }
+                list
             }
             "skills.groupList.new" => button("New", true),
             "skills.groupList.delete" => button(
@@ -201,7 +254,9 @@ impl<'d> TypedSession<'d> {
             "skills.groupList.delete" if click => {
                 // `OnSelDelete(selIndex, selValue)`, enabled or not
                 if self.group_sel.value.is_none() {
-                    return Err(format!("{NOT_PORTED}: Delete without a group"));
+                    return Err(format!(
+                        "{UPSTREAM_ERROR}attempt to index local 'socketGroup' (a nil value)"
+                    ));
                 }
                 self.delete_selected_group()?;
             }
@@ -290,19 +345,23 @@ impl<'d> TypedSession<'d> {
         let (Some(index), Some(uid)) = (self.group_sel.index, self.group_sel.value) else {
             return Ok(());
         };
-        let Some(row) = self.group_row(uid) else {
-            return Err(format!(
-                "{NOT_PORTED}: deleting a group no longer in the list"
-            ));
-        };
-        let g = &self.groups()[row];
+        let g = self.group_by_uid(uid).ok_or("no group")?;
         if g.source.is_some() {
-            return Err(format!(
-                "{NOT_PORTED}: the message that an item's group stays"
-            ));
+            self.editor.popups.insert(
+                0,
+                ItemPopup::Message {
+                    title: "Delete Socket Group".into(),
+                    lines: vec![
+                        "This socket group cannot be deleted as it is created by an equipped item."
+                            .into(),
+                    ],
+                },
+            );
+            self.refresh_item_popups();
+            return Ok(());
         }
         if g.gem_list.is_empty() {
-            self.remove_group_at(index, uid, false)?;
+            self.remove_group_at(index, uid)?;
         } else {
             let label = g.display_label.clone().unwrap_or_default();
             self.editor.popups.insert(
@@ -321,23 +380,16 @@ impl<'d> TypedSession<'d> {
     /// `t_remove(self.list, index)`, the shown group cleared if it went
     /// (`SetDisplayGroup()` when confirmed), the main socket group and the
     /// Calcs tab's skill moved up past the selection
-    pub(super) fn remove_group_at(
-        &mut self,
-        index: usize,
-        uid: u64,
-        _confirmed: bool,
-    ) -> Result<()> {
-        let list = self
-            .skills_tab()?
-            .socket_group_list_mut()
-            .ok_or("no skill set")?;
-        if index == 0 || index > list.len() {
-            return Err(format!(
-                "{NOT_PORTED}: removing row {index} of {}",
-                list.len()
-            ));
+    pub(super) fn remove_group_at(&mut self, index: usize, uid: u64) -> Result<()> {
+        let data = &self.data.game.skills;
+        let tab = self.build.skills.as_mut().ok_or("no skills tab")?;
+        let list = tab.socket_group_list_mut().ok_or("no skill set")?;
+        // The row of a group that left the list may be another's by now,
+        // or none
+        if (1..=list.len()).contains(&index) {
+            list.remove(index - 1);
         }
-        list.remove(index - 1);
+        tab.rebuild_imbued_support(data);
         if self.display_group == Some(uid) {
             self.display_group = None;
         }
@@ -359,9 +411,12 @@ impl<'d> TypedSession<'d> {
 
     /// Delete All, confirmed
     pub(super) fn remove_all_groups(&mut self) -> Result<()> {
-        if let Some(list) = self.skills_tab()?.socket_group_list_mut() {
+        let data = &self.data.game.skills;
+        let tab = self.build.skills.as_mut().ok_or("no skills tab")?;
+        if let Some(list) = tab.socket_group_list_mut() {
             list.clear();
         }
+        tab.rebuild_imbued_support(data);
         self.display_group = None;
         self.group_sel = GroupSel::default();
         self.ui.unsaved = true;

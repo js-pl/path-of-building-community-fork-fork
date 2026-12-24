@@ -3,16 +3,15 @@
 //! (`optimiseSockets`, which rebuilds the item's sockets for the groups
 //! socketed in it) and the imbued support's label, gem box and clear
 //! button (`imbuedSupportLabel`, `imbuedSupport`, `imbuedSupportClear`).
-//! Choosing an imbued support by name (`GemSelectControl`) is not
-//! ported.
+//! Choosing one by name is in `gem_slots.rs`.
 //!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::group_detail::SLOTS;
+use super::group_list::find_group;
 use super::tooltip::cc;
 use super::{NOT_PORTED, Result, TypedSession};
 use engine::item::{Item, Socket};
-use engine::skills::SocketGroup;
 use serde_json::{Value as J, json};
 use std::sync::Arc;
 
@@ -76,14 +75,9 @@ impl<'d> TypedSession<'d> {
         Some((slot.sel_item_id, item, name))
     }
 
-    fn shown_group_ref(&self) -> Option<&SocketGroup> {
-        let uid = self.display_group?;
-        self.groups().iter().find(|g| g.uid.0 == uid)
-    }
-
     /// `isImbuedEnabled()`
     fn imbued_enabled(&self) -> bool {
-        let Some(g) = self.shown_group_ref() else {
+        let Some(g) = self.shown_group() else {
             return false;
         };
         let Some(slot) = &g.slot else {
@@ -128,10 +122,7 @@ impl<'d> TypedSession<'d> {
     }
 
     pub fn skills_sockets_json(&self, path: &str) -> Option<J> {
-        let g = self.shown_group_ref();
-        if self.display_group.is_some() && g.is_none() {
-            return None;
-        }
+        let g = self.shown_group();
         let item = self.selected_socket_item();
         let sockets_shown = g.is_some() && item.is_some();
         let imbued_shown = g.is_some_and(|g| g.source.is_none());
@@ -244,23 +235,21 @@ impl<'d> TypedSession<'d> {
 
     /// The clear button: the shown group's slot loses its imbued support
     fn clear_imbued_support(&mut self) -> Result<()> {
-        let Some(uid) = self.display_group else {
-            return Ok(());
-        };
         let tab = self.build.skills.as_mut().ok_or("no skills tab")?;
-        let Some(g) = tab
-            .socket_group_list_mut()
-            .and_then(|l| l.iter_mut().find(|g| g.uid.0 == uid))
-        else {
-            return Err(format!(
-                "{NOT_PORTED}: clearing the imbued support of a group no longer in the list"
-            ));
+        let imbued = &mut tab.imbued_support_by_slot;
+        let Some(g) = find_group(
+            &mut tab.skill_sets,
+            tab.active_skill_set_id,
+            &mut self.kept_groups,
+            self.display_group,
+        ) else {
+            return Ok(());
         };
         let Some(slot) = g.slot.clone() else {
             return Ok(());
         };
         g.imbued_support = None;
-        let had = tab.imbued_support_by_slot.remove(&slot).is_some();
+        let had = imbued.remove(&slot).is_some();
         // `AddUndoState()`, and a calculation if there was one
         self.ui.unsaved = true;
         if had {

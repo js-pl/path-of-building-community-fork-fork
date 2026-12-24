@@ -6,6 +6,7 @@
 mod build_controls;
 mod calcs;
 mod config;
+mod control_info;
 pub mod display_stats;
 mod gem_select;
 mod gem_slots;
@@ -337,6 +338,11 @@ pub struct TypedSession<'d> {
     gem_options: skills_controls::GemOptions,
     /// `SkillsTab.displayGroup`, the group shown
     display_group: Option<u64>,
+    /// The shown and the selected group as they were last in the list: the
+    /// tab holds on to them ([`TypedSession::keep_groups`])
+    kept_groups: Vec<engine::skills::SocketGroup>,
+    /// `math.random`
+    random: lua::random::Random,
     /// The socket group list's selection
     group_sel: group_list::GroupSel,
     /// The shown group's controls
@@ -405,6 +411,8 @@ impl<'d> TypedSession<'d> {
             gem_quality_nil: false,
             gem_options: skills_controls::GemOptions::load(None, None),
             display_group: None,
+            kept_groups: Vec::new(),
+            random: lua::random::Random::default(),
             group_sel: Default::default(),
             detail: Default::default(),
             display_item: None,
@@ -448,21 +456,48 @@ impl<'d> TypedSession<'d> {
         Ok(s)
     }
 
-    /// `controls`: the sidebar's and the Calcs tab's controls, `None`
-    /// when another is asked for
-    pub fn controls(&self, paths: &[&str]) -> Option<J> {
+    /// `controls`: the descriptions of controls
+    pub fn controls(&self, paths: &[&str]) -> Result<J> {
+        self.controls_json(paths).ok_or_else(|| {
+            // Most of the gem slots' controls and a few of the group's read
+            // the shown group, which fails without one
+            let no_group = self.display_group.is_none()
+                && paths.iter().any(|p| {
+                    (Self::is_group_detail_control(p) && self.group_detail_json(p).is_none())
+                        || (Self::is_gem_slot_control(p)
+                            && self.gem_slot_exists(p)
+                            && self.gem_slot_json(p).is_none())
+                });
+            let no_gem = paths.contains(&"skills.sourceNote")
+                && self.shown_group().is_some_and(|g| g.gem_list.is_empty());
+            if no_group {
+                group_list::no_group()
+            } else if no_gem {
+                format!("{UPSTREAM_ERROR}attempt to index local 'activeGem' (a nil value)")
+            } else {
+                format!("{NOT_PORTED}: controls")
+            }
+        })
+    }
+
+    fn controls_json(&self, paths: &[&str]) -> Option<J> {
         let state = self.state().ok()?;
         let mut out = Map::new();
         for p in paths {
             let c = match p.split_once('.')? {
                 ("calcs", name) => self.calcs_control(name)?,
                 ("build", _) if Self::is_build_control(p) => self.build_control_json(p)?,
-                ("build", _) => state["controls"].get(*p)?.clone(),
-                ("config", var) => self.config_control_json(var)?,
-                ("configTab", name) => match self.custom_block_json(name)? {
-                    Some(c) => c,
+                ("build", _) => match state["controls"].get(*p) {
+                    Some(c) => c.clone(),
                     None => continue,
                 },
+                ("config", var) => self.config_control_json(var)?,
+                ("configTab", name) if Self::is_custom_block(name) => {
+                    match self.custom_block_json(name)? {
+                        Some(c) => c,
+                        None => continue,
+                    }
+                }
                 ("skills", _) if Self::is_skills_control(p) => self.skills_control_json(p)?,
                 ("skills", _) if Self::is_group_list_control(p) => self.group_list_json(p)?,
                 ("skills", _) if Self::is_group_detail_control(p) => self.group_detail_json(p)?,
@@ -482,16 +517,11 @@ impl<'d> TypedSession<'d> {
                 ("items", _) if Self::is_item_list_control(p) => {
                     self.item_list_control_json(p).ok()?
                 }
-                // An input the database's list does not have (the rare
-                // one's sort), which upstream leaves out
-                ("items", name)
-                    if ["uniqueDB.", "rareDB.", "visceraDB."]
-                        .iter()
-                        .any(|db| name.starts_with(db)) =>
-                {
-                    continue;
-                }
-                _ => return None,
+                // One that is not there, or not shown, is left out
+                _ => match self.other_control_json(p) {
+                    Some(c) => c,
+                    None => continue,
+                },
             };
             out.insert(p.to_string(), c);
         }

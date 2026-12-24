@@ -8,12 +8,23 @@
 use super::item_popups::ItemPopup;
 use super::item_tooltip::TipSlot;
 use super::tooltip::{Outputs, Tooltip};
-use super::{NOT_PORTED, Result, TypedSession};
+use super::{Result, TypedSession, UPSTREAM_ERROR};
 use engine::calc_override::Override;
 use engine::calculator::MiscCalculator;
 use engine::item::{Item, ModLine};
 use engine::item_data::Affix;
 use serde_json::Value as J;
+
+/// Edit Item Text's Create and Save on a text that is no item
+const INVALID_ITEM: [&str; 7] = [
+    "The item is invalid.",
+    "Check that the item's title and base name are in the correct format.",
+    "For Rare and Unique items, the first 2 lines must be the title and base name. E.g.:",
+    "Abberath's Horn",
+    "Goat's Horn",
+    "For Normal and Magic items, the base name must be somewhere in the first line. E.g.:",
+    "Scholar's Platinum Kris of Joy",
+];
 
 /// A new item of the popup: upstream compares items by identity, so it is
 /// none of the build's
@@ -106,7 +117,6 @@ impl<'d> TypedSession<'d> {
         let idx = index
             .filter(|i| *i >= 1.0 && i.fract() == 0.0)
             .map(|i| i as usize);
-        let unported = || Err(format!("{NOT_PORTED}: the tooltip of popup.{name}"));
         match (&popup, name.as_str()) {
             (ItemPopup::Enchant(p), "enchantment") => {
                 if let Some(item) = self.enchant_entry_item(p, idx)? {
@@ -190,12 +200,35 @@ impl<'d> TypedSession<'d> {
             (ItemPopup::ManageSets(m), n) if n == m.kind_list() => {
                 return self.set_list_tooltip(m.kind, index);
             }
+            (
+                ItemPopup::Craft {
+                    rarity, title, typ, ..
+                },
+                "base",
+            ) => {
+                let base = idx.and_then(|i| self.base_list(*typ).get(i - 1));
+                let base = base.cloned().ok_or_else(|| {
+                    format!("{UPSTREAM_ERROR}attempt to index local 'base' (a nil value)")
+                })?;
+                let item = self.make_item(&base, *rarity, title)?;
+                self.add_item_tooltip_mode(&mut tip, &item, None, true)?;
+            }
+            (ItemPopup::EditText { rarity, edit, .. }, "save") => {
+                let raw = Self::edit_text_raw(*rarity, edit);
+                match Item::new(&self.data.item_context(), &raw, None, false) {
+                    Ok(item) if item.base.is_some() => {
+                        self.add_item_tooltip_mode(&mut tip, &item, None, true)?;
+                    }
+                    _ => {
+                        for l in INVALID_ITEM {
+                            tip.add_line(14.0, l);
+                        }
+                    }
+                }
+            }
             // The other inputs and buttons have no tooltip function
             (_, _) => {
-                let known = self.describe_item_popup_names(&popup);
-                if !known.contains(&name) {
-                    return unported();
-                }
+                return self.other_tooltip(path);
             }
         }
         Ok(tip.json())

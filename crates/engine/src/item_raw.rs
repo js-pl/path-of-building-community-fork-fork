@@ -257,6 +257,7 @@ impl Item {
         raw.push(format!(
             "Implicits: {}",
             self.enchant_mod_lines.len()
+                + self.lost_enchant_lines
                 + self.implicit_mod_lines.len()
                 + self.scourge_mod_lines.len()
         ));
