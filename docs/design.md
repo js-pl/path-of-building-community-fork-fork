@@ -146,7 +146,7 @@ oracle/  upstream itself, headless on LuaJIT: committed outputs and a live sessi
   reaches every client as a change event.
 - **The default agent container** (`container/`, `crates/proxy`,
   [agent.md](agent.md#built-the-default-container)). `pob agent
-  claude|codex` runs the harness in Podman with defensive defaults, its
+  claude|codex` runs the harness in Podman or Docker with defensive defaults, its
   only way out a proxy container (`pob-proxy`) that allows the harness's
   hosts and routes to the host's MCP endpoint; nothing of PoB's is
   mounted.
