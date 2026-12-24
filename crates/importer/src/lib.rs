@@ -359,6 +359,10 @@ pub fn import(src_dir: &Path) -> Result<Raw> {
             vec![Value::Table(item_bases.clone())],
         )?;
     }
+    im.load(
+        "Data/Bases/wickerman",
+        vec![Value::Table(item_bases.clone())],
+    )?;
     set("itemBases", Value::Table(item_bases));
     let uniques = TableRef::new();
     for t in ITEM_TYPES {

@@ -96,6 +96,7 @@ local bases = { }
 for _, t in ipairs(itemTypes) do
 	load("Bases/" .. t)(bases)
 end
+load("Bases/wickerman")(bases)
 add("Bases", bases)
 for _, t in ipairs(itemTypes) do
 	add("Uniques/" .. t, load("Uniques/" .. t))
