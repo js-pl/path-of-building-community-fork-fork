@@ -252,7 +252,37 @@ local function byKey(t, f)
 	end
 end
 
+-- `pairs` by key, sorted, in the function upstream opens the spectre
+-- library with, whose lists tie in the order they were gathered in
+local function spectreLibraryByKey()
+	local open = build().OpenSpectreLibrary
+	for i = 1, math.huge do
+		local name = debug.getupvalue(open, i)
+		if not name then
+			break
+		end
+		if name == "pairs" then
+			local function sortedPairs(t)
+				local keys = { }
+				for k in pairs(t) do
+					keys[#keys + 1] = k
+				end
+				table.sort(keys)
+				local at = 0
+				return function()
+					at = at + 1
+					return keys[at], t[keys[at]]
+				end
+			end
+			debug.upvaluejoin(open, i, function() return sortedPairs end, 1)
+		end
+	end
+end
+
 function api.control(req)
+	if req.path == "build.mainSkillMinionLibrary" then
+		spectreLibraryByKey()
+	end
 	if main.popups[1] and not tostring(req.path):match("^popup%.") then
 		error(behindPopup(req.path), 0)
 	end
@@ -395,7 +425,10 @@ function api.controlTooltip(req)
 		buildList(control)
 		local node = control.list[req.index]
 		if node and control.AddValueTooltip then
-			control:AddValueTooltip(tooltip, req.index, node)
+			-- The first area of a name, of those that share it
+			byKey(data.worldAreas, function()
+				control:AddValueTooltip(tooltip, req.index, node)
+			end)
 		end
 	elseif control.tooltipFunc then
 		local index = req.index
@@ -478,8 +511,8 @@ local function layoutControls(controls, prefix, filter)
 				local d = describeControl(control)
 				d.path = prefix .. name
 				d.x, d.y = x, y
-				local label = controls[name .. "Label"] or controls[name:gsub("(%d+)$", "Label%1")]
-					or controls[name:gsub("DropDown$", "Label")]
+				local label = controls[name .. "Label"] or (name:find("DropDown$") and controls[name:gsub("DropDown$", "Label")])
+					or controls[name:gsub("(%d+)$", "Label%1")]
 				if label and label ~= control and label._className == "LabelControl" and label:IsShown() then
 					d.label = label:GetProperty("label")
 				end
@@ -516,6 +549,20 @@ local function describePopups()
 		p.controls = layoutControls(popup.controls, "popup.", function(name, control)
 			return control._className ~= "ButtonControl" and control._className ~= "LabelControl"
 		end)
+		-- The spectre library's stats, which its labels draw
+		local c = popup.controls
+		if c.movementSpeedLabel and c.movementSpeedLabel.movementSpeedValue then
+			p.minion = {
+				name = c.minionNameLabel.labelText,
+				life = c.lifeLabel.lifeValue,
+				energyShield = c.energyshieldLabel.energyShieldValue,
+				armour = c.armourLabel.armourValue,
+				evasion = c.evasionLabel.evasionValue,
+				block = c.blockLabel.blockValue,
+				resists = c.resistsLabel.resistsValue,
+				movementSpeed = c.movementSpeedLabel.movementSpeedValue,
+			}
+		end
 		return p
 	end)
 end

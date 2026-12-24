@@ -216,7 +216,9 @@ impl<'d> TypedSession<'d> {
         let mut list: Vec<String> = ["Any Loadout", "Current Loadout", "Unused Items"]
             .map(String::from)
             .to_vec();
-        for v in self.loadout.synced.list.clone() {
+        // Upstream leaves out the drop-down's other entries, but not Manage
+        let manage = super::loadouts::META[2].to_string();
+        for v in self.loadout.synced.list.iter().cloned().chain([manage]) {
             if !list.contains(&v) {
                 list.push(v);
             }

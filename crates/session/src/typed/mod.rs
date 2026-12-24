@@ -313,6 +313,9 @@ pub struct TypedSession<'d> {
     shared_sel: shared_lists::ListSel,
     /// The build's loadouts drop-down
     loadout: loadouts::LoadoutState,
+    /// `buildMode.lastSelectedMinion`: the spectre whose stats a change of
+    /// the spectre library's gem level shows
+    last_minion: Option<String>,
     /// The new or copied spec its name popup holds (`RenameSpec`)
     pending_spec: Option<std::sync::Arc<engine::spec::PassiveSpec<'d>>>,
     /// The jewel sockets' labels `UpdateSockets` last gave
@@ -386,6 +389,7 @@ impl<'d> TypedSession<'d> {
             shared: Some(Default::default()),
             shared_sel: Default::default(),
             loadout: Default::default(),
+            last_minion: None,
             pending_spec: None,
             socket_labels: HashMap::new(),
             notes: notes::load_notes(&root),

@@ -27,6 +27,9 @@ pub struct GameData {
     pub tree_version_info: Vec<TreeVersion>,
     /// `poePlannerVersions`: poeplanner's tree version numbers
     pub poe_planner_versions: Vec<(f64, String)>,
+    /// `data.worldAreas`: the areas spectres are found in, by id, the
+    /// first of each name
+    pub world_areas: Vec<WorldArea>,
     /// `data.monsterExperienceLevelMap`: each area level's effective
     /// monster level for experience
     pub monster_experience_levels: Vec<f64>,
@@ -76,6 +79,13 @@ impl Enchantments {
     }
 }
 
+crate::codec_struct!(WorldArea {
+    name,
+    description,
+    bosses,
+    level,
+    monsters,
+});
 crate::codec_struct!(GameData {
     items,
     skills,
@@ -87,6 +97,7 @@ crate::codec_struct!(GameData {
     tree_versions,
     tree_version_info,
     poe_planner_versions,
+    world_areas,
     monster_experience_levels,
     stat_descriptions,
     uniques,
@@ -144,3 +155,15 @@ pub struct TreeVersion {
 }
 
 crate::codec_struct!(TreeVersion { display, num, url });
+
+/// An area of the game (`data.worldAreas[id]`)
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WorldArea {
+    pub name: String,
+    pub description: Vec<String>,
+    /// `bossVarieties`
+    pub bosses: Vec<String>,
+    pub level: f64,
+    /// `monsterVarieties`
+    pub monsters: Vec<String>,
+}

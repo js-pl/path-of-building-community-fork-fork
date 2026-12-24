@@ -1393,6 +1393,20 @@ the tests align these:
 - the build's `EstimatePlayerProgress` sets the level of the auto mode
   after a calculation and rebuilds the configuration's mods without
   calculating again: the shown outputs are the previous level's
+- the Manage Loadouts popup: deleting the active loadout when it is the
+  first leaves its deleted tree as the build's tree until another is
+  chosen, and a reorder keeps the active tree's number, so another tree is
+  the active one of the list than the build's (`TypedSession::specs`,
+  `other_specs`); a copy or a custom loadout named with another link id
+  fails half-way, as does deleting beside a loadout whose tree is of an
+  older version, whose title the look-up does not find (`not ported: ...
+  (upstream fails)`)
+- the item list's loadout filter leaves out the loadouts drop-down's New
+  Loadout, which is Manage now: `^7^7Manage` is among its loadouts
+- the spectre library filters the list its sort works on in place: the
+  order without a search is the last sorts' (ties), and the row a search
+  selects is the first before it is sorted. A gem level that is no number
+  fails once a spectre was selected
 - `pairs` over string keys (and over `tree.nodes`, whose string key `root`
   mixes in) follows LuaJIT's string hash, seeded per process: upstream
   itself gives these in another order from run to run. The typed engine

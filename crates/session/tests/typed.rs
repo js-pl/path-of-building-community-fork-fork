@@ -5758,7 +5758,11 @@ fn spectre_library_match() {
             if popups.as_array().is_none_or(|p| p.is_empty()) {
                 return;
             }
-            for (path, n) in [("popup.list", 4), ("popup.source", 3)] {
+            for (path, n) in [
+                ("popup.list", 4),
+                ("popup.source", 3),
+                ("popup.spawnLocations", 3),
+            ] {
                 for index in 0..=n {
                     let r = json!({"cmd": "controlTooltip", "path": path, "index": index});
                     let (t, tr) = (
@@ -5810,6 +5814,46 @@ fn spectre_library_match() {
             c("popup.list", json!({"sel": 9})),
             json!({"cmd": "popupButton", "name": "save"}),
             c("build.mainSkillMinionLibrary", json!({"click": true})),
+            // The spectre last shown, at another gem level
+            c("popup.minionGemLevel", json!({"text": "7"})),
+            c("popup.minionGemLevel", json!({"text": "99"})),
+            c("popup.source", json!({"sel": 7})),
+            c("popup.spawnLocations", json!({"sel": 1})),
+            c("popup.sortMonsterCheckboxShowAll", json!({"state": true})),
+            c("popup.source.sortModeDropDown", json!({"sel": 2})),
+            c("popup.source.sortModeDropDown", json!({"sel": 3})),
+            c("popup.source.sortModeDropDown", json!({"sel": 4})),
+            c("popup.source.searchText", json!({"text": "fi"})),
+            c("popup.source.sortModeDropDown", json!({"sel": 5})),
+            c("popup.source.sortModeDropDown", json!({"sel": 6})),
+            c("popup.source.sortModeDropDown", json!({"sel": 7})),
+            c("popup.source.searchText", json!({"text": ""})),
+            c("popup.source.sortModeDropDown", json!({"sel": 8})),
+            c("popup.source.sortModeDropDown", json!({"sel": 9})),
+            c("popup.source.sortModeDropDown", json!({"sel": 10})),
+            c("popup.sortMonsterCheckboxDemon", json!({"state": false})),
+            c(
+                "popup.sortMonsterCheckboxFilterCorpse",
+                json!({"state": true}),
+            ),
+            c("popup.source.sortModeDropDown", json!({"sel": 11})),
+            c("popup.source", json!({"sel": 2})),
+            c("popup.source.sortModeDropDown", json!({"sel": 12})),
+            c(
+                "popup.sortMonsterCheckboxFilterCorpse",
+                json!({"state": false}),
+            ),
+            c("popup.sortMonsterCheckboxBeast", json!({"state": false})),
+            c("popup.sortMonsterCheckboxHumanoid", json!({"state": false})),
+            c("popup.sortMonsterCheckboxEldritch", json!({"state": false})),
+            c("popup.sortMonsterCheckboxUndead", json!({"state": false})),
+            c("popup.source.searchText", json!({"text": "a"})),
+            c(
+                "popup.sortMonsterCheckboxConstruct",
+                json!({"state": false}),
+            ),
+            c("popup.sortMonsterCheckboxShowAll", json!({"state": false})),
+            c("popup.sortMonsterCheckboxBeast", json!({"state": true})),
             c("popup.list", json!({"sel": 1, "key": "DELETE"})),
             c("popup.list", json!({"key": "DELETE"})),
             json!({"cmd": "popupButton", "name": "cancel"}),

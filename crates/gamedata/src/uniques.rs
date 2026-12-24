@@ -29,7 +29,7 @@ fn table(v: &Value) -> Result<TableRef> {
         .ok_or_else(|| format!("expected a table, got {v:?}"))
 }
 
-fn strings(v: &Value) -> Result<Vec<String>> {
+pub(crate) fn strings(v: &Value) -> Result<Vec<String>> {
     table(v)?.array().iter().map(text).collect()
 }
 

@@ -840,6 +840,7 @@ impl TypedSession<'_> {
     pub fn keep_popups(&mut self, prev: &TypedSession) {
         self.ui.popups = prev.ui.popups.clone();
         self.class_popups = prev.class_popups.clone();
+        self.last_minion = prev.last_minion.clone();
     }
 
     /// Whether any popup is open
