@@ -1,14 +1,15 @@
 //! Cluster jewel subgraphs of a passive spec:
 //! `PassiveSpecClass:BuildClusterJewelGraphs` and `BuildSubgraph` of
 //! `Classes/PassiveSpec.lua`, with the conversion of legacy cluster node
-//! ids (`clusterHashFormatVersion` 1).
+//! ids (`clusterHashFormatVersion` 1), and `BuildBlightcoreSubgraph`: the
+//! passives a Putrid Seed grows.
 //!
 //! A subgraph's nodes are synthetic: the spec owns them
 //! ([`SpecNode::synth`](crate::spec::SpecNode)), appended in the order
 //! upstream adds them to `spec.nodes`, each nested subgraph after its
 //! socket.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::item::Item;
 use crate::item_data::{ClusterJewel, ItemData};
@@ -213,6 +214,11 @@ impl<'t> PassiveSpec<'t> {
                 && let Some(&parent) = self.index.get(&socket)
             {
                 self.build_subgraph(&mut b, tab, data, jewel, Parent::Spec(parent), None)?;
+            } else if jewel.is_blightcore()
+                && self.alloc_nodes.contains(socket)
+                && let Some(&parent) = self.index.get(&socket)
+            {
+                self.build_blightcore_subgraph(&mut b, data, jewel, parent)?;
             }
         }
         // The synthetic nodes join the spec
@@ -680,6 +686,81 @@ impl<'t> PassiveSpec<'t> {
         )
     }
 
+    /// `BuildBlightcoreSubgraph(jewel, parentSocket)`: the proxies a Putrid
+    /// Seed grows from its Large Jewel Socket, nodes of the tree; its
+    /// notables allocate the notables the jewel is anointed with
+    fn build_blightcore_subgraph(
+        &mut self,
+        b: &mut Builder,
+        data: &ItemData,
+        jewel: &Item,
+        parent: usize,
+    ) -> Result<()> {
+        let tree = self.tree;
+        let parent_id = self.nodes[parent].id;
+        let Some(layout) = tree.blightcore_layouts.get(&parent_id) else {
+            return Ok(());
+        };
+        let anoints = strings(field(jewel, "blightcoreNotables"));
+        let mut nodes = Vec::new();
+        for tree_node in layout.iter().filter_map(|&id| tree.node(id)) {
+            let mut node = Node {
+                is_proxy: false,
+                is_blightcore: true,
+                ..tree_node.clone()
+            };
+            // Without its anoint the node stays a "Mycelial Growth"
+            let notable = data
+                .blightcore_notable_index
+                .get(&node.id)
+                .and_then(|i| anoints.get(i.checked_sub(1)?))
+                .and_then(|name| tree.notable_map.get(name.as_str()))
+                .and_then(|&id| tree.node(id));
+            if let Some(notable) = notable {
+                node.dn = notable.dn.clone();
+                node.icon = notable.icon.clone();
+                node.sd = vec![format!("Allocates {}", notable.dn).into()];
+                let source = format!("Tree:{}", node.id);
+                let (mods, mod_list, unknown, extra) =
+                    crate::tree::process_stats(self.parser, &mut node.sd, Some(&source))?;
+                node.mods = mods;
+                node.mod_list = mod_list;
+                node.unknown |= unknown;
+                node.extra |= extra;
+            }
+            nodes.push(node);
+        }
+        // Linked to the socket and to each other, each pair once
+        let mut links: Vec<Vec<u32>> = vec![Vec::new(); nodes.len()];
+        let mut connectors = Vec::new();
+        for (k, node) in nodes.iter().enumerate() {
+            for &other in &node.linked_id {
+                let at = nodes.iter().position(|n| n.id == other);
+                if (at.is_none() && other != parent_id) || links[k].contains(&other) {
+                    continue;
+                }
+                links[k].push(other);
+                match at {
+                    Some(o) => links[o].push(node.id),
+                    None => b.spec_links.push((parent, node.id)),
+                }
+                connectors.push((node.id, other));
+            }
+        }
+        self.sub_graphs.insert(
+            parent_id,
+            crate::spec::SubGraph {
+                nodes: nodes.iter().map(|n| n.id).collect(),
+                connectors,
+            },
+        );
+        for (node, linked) in nodes.into_iter().zip(links) {
+            b.by_id.insert(node.id, b.pending.len());
+            b.pending.push(Pending { node, linked });
+        }
+        Ok(())
+    }
+
     /// The end of `BuildSubgraph`: the nodes processed and linked to the
     /// parent socket, added to the spec's nodes, with nested subgraphs
     #[allow(clippy::too_many_arguments)]
@@ -796,6 +877,8 @@ impl<'t> PassiveSpec<'t> {
             linked_id: vec![],
             passive_points_granted: 0.0,
             is_proxy: false,
+            proxy_key: None,
+            is_blightcore: false,
             is_blighted: false,
             is_bloodline: false,
             is_mastery: s.kind == NodeType::Mastery,

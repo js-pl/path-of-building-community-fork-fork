@@ -10,7 +10,7 @@
 //! Configuration tab reads (`env.conditionsUsed`, ...; of them only
 //! `env.multipliersUsed`). The calculators are in `calculator.rs`.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::actor::OutVal;
 use crate::breakdown::{Breakdown, Breakdowns, ModEntry};

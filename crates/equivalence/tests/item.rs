@@ -1,13 +1,13 @@
 //! Typed items (`engine::item`) equal upstream's `Item` on the oracle
 //! (`oracle/values.lua`'s `items` and `buildItems`): every item of every
-//! corpus build loaded from XML, and every unique and rare template of the
-//! data as upstream's item databases parse them. Compared are the item's
+//! corpus build loaded from XML, and every unique, rare and viscera template
+//! of the data as upstream's item databases parse them. Compared are the item's
 //! properties, its mod lines and their mods, its sockets and requirements,
 //! the mods it grants in each slot and its weapon, armour, flask, tincture
 //! and jewel data.
 //!
 //! `CALCS_FILTER=<substring>` limits the builds run; `ITEM_UNIQUES=0` skips
-//! the uniques and rares.
+//! the templates.
 
 use engine::item::{Fields, INFLUENCES, Item, ItemContext, LineFlags, ModLine};
 use engine::item_tools::Range;

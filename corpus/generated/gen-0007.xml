@@ -1,28 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding>
 	<Build ascendClassName="Chieftain" bandit="None" characterLevelAutoMode="false" className="Marauder" level="81" mainSocketGroup="1" pantheonMajorGod="None" pantheonMinorGod="None" targetVersion="3_0" viewMode="TREE">
-		<PlayerStat stat="AverageDamage" value="374.092743024"/>
-		<PlayerStat stat="AverageBurstDamage" value="374.092743024"/>
+		<PlayerStat stat="AverageDamage" value="0"/>
+		<PlayerStat stat="AverageBurstDamage" value="0"/>
 		<PlayerStat stat="Speed" value="3.51168"/>
 		<PlayerStat stat="HitSpeed" value="1.75584"/>
 		<PlayerStat stat="PreEffectiveCritChance" value="5.6"/>
 		<PlayerStat stat="CritChance" value="3.808"/>
 		<PlayerStat stat="CritMultiplier" value="1.5"/>
 		<PlayerStat stat="HitChance" value="68"/>
-		<PlayerStat stat="TotalDPS" value="656.84700191126"/>
+		<PlayerStat stat="TotalDPS" value="0"/>
 		<PlayerStat stat="TotalDot" value="0"/>
-		<PlayerStat stat="WithBleedDPS" value="656.84700191126"/>
-		<PlayerStat stat="IgniteDPS" value="97.042831881407"/>
-		<PlayerStat stat="WithIgniteDPS" value="753.88983379267"/>
-		<PlayerStat stat="WithPoisonDPS" value="656.84700191126"/>
-		<PlayerStat stat="TotalDotDPS" value="97.042831881407"/>
+		<PlayerStat stat="WithBleedDPS" value="0"/>
+		<PlayerStat stat="WithIgniteDPS" value="0"/>
+		<PlayerStat stat="WithPoisonDPS" value="0"/>
+		<PlayerStat stat="TotalDotDPS" value="0"/>
 		<PlayerStat stat="CullingDPS" value="0"/>
 		<PlayerStat stat="ReservationDPS" value="0"/>
-		<PlayerStat stat="CombinedDPS" value="753.88983379267"/>
+		<PlayerStat stat="CombinedDPS" value="0"/>
 		<PlayerStat stat="AreaOfEffectRadiusMetres" value="1.4"/>
-		<PlayerStat stat="ManaCost" value="5"/>
+		<PlayerStat stat="ManaCost" value="10"/>
 		<PlayerStat stat="ManaPercentCost" value="0"/>
-		<PlayerStat stat="ManaPerSecondCost" value="17.5584"/>
+		<PlayerStat stat="ManaPerSecondCost" value="35.1168"/>
 		<PlayerStat stat="ManaPercentPerSecondCost" value="0"/>
 		<PlayerStat stat="LifeCost" value="0"/>
 		<PlayerStat stat="LifePercentCost" value="0"/>
@@ -38,14 +37,14 @@
 		<PlayerStat stat="Dex" value="74"/>
 		<PlayerStat stat="ReqDex" value="159"/>
 		<PlayerStat stat="Int" value="164"/>
-		<PlayerStat stat="ReqInt" value="126"/>
+		<PlayerStat stat="ReqInt" value="111"/>
 		<PlayerStat stat="Devotion" value="0"/>
-		<PlayerStat stat="TotalEHP" value="6083.5570043544"/>
-		<PlayerStat stat="PhysicalMaximumHitTaken" value="4318"/>
-		<PlayerStat stat="LightningMaximumHitTaken" value="3979"/>
-		<PlayerStat stat="FireMaximumHitTaken" value="4910"/>
+		<PlayerStat stat="TotalEHP" value="7964.2774180691"/>
+		<PlayerStat stat="PhysicalMaximumHitTaken" value="4685"/>
+		<PlayerStat stat="LightningMaximumHitTaken" value="3810"/>
+		<PlayerStat stat="FireMaximumHitTaken" value="13836"/>
 		<PlayerStat stat="ColdMaximumHitTaken" value="3953"/>
-		<PlayerStat stat="ChaosMaximumHitTaken" value="1622"/>
+		<PlayerStat stat="ChaosMaximumHitTaken" value="1903"/>
 		<PlayerStat stat="MainHandAccuracy" value="1143"/>
 		<PlayerStat stat="Life" value="2595"/>
 		<PlayerStat stat="Spec:LifeInc" value="48"/>
@@ -67,19 +66,19 @@
 		<PlayerStat stat="EnergyShieldLeechGainRate" value="0"/>
 		<PlayerStat stat="Ward" value="0"/>
 		<PlayerStat stat="RageRegenRecovery" value="0"/>
-		<PlayerStat stat="Evasion" value="5118"/>
+		<PlayerStat stat="Evasion" value="2555"/>
 		<PlayerStat stat="Spec:EvasionInc" value="0"/>
 		<PlayerStat stat="MeleeEvadeChance" value="0"/>
 		<PlayerStat stat="ProjectileEvadeChance" value="0"/>
-		<PlayerStat stat="Armour" value="9038"/>
+		<PlayerStat stat="Armour" value="12638"/>
 		<PlayerStat stat="Spec:ArmourInc" value="140"/>
-		<PlayerStat stat="PhysicalDamageReduction" value="44"/>
-		<PlayerStat stat="EffectiveBlockChance" value="64"/>
-		<PlayerStat stat="EffectiveSpellBlockChance" value="0"/>
+		<PlayerStat stat="PhysicalDamageReduction" value="53"/>
+		<PlayerStat stat="EffectiveBlockChance" value="74"/>
+		<PlayerStat stat="EffectiveSpellBlockChance" value="5"/>
 		<PlayerStat stat="AttackDodgeChance" value="0"/>
 		<PlayerStat stat="SpellDodgeChance" value="0"/>
-		<PlayerStat stat="EffectiveSpellSuppressionChance" value="25"/>
-		<PlayerStat stat="FireResist" value="41"/>
+		<PlayerStat stat="EffectiveSpellSuppressionChance" value="28"/>
+		<PlayerStat stat="FireResist" value="81"/>
 		<PlayerStat stat="FireResistOverCap" value="0"/>
 		<PlayerStat stat="ColdResist" value="26"/>
 		<PlayerStat stat="ColdResistOverCap" value="0"/>
@@ -155,11 +154,12 @@
 	</Calcs>
 	<Config activeConfigSet="1">
 		<ConfigSet id="1">
-			<Input name="MapSuffix2" string="of Doubt"/>
-			<Input boolean="true" name="buffSacrificialZeal"/>
-			<Input name="conditionCorruptingCryStages" number="10"/>
-			<Input boolean="true" name="conditionSapped"/>
-			<Input name="heraldOfAgonyVirulenceStack" number="1"/>
+			<Input boolean="true" name="conditionHitsAlwaysStun"/>
+			<Input boolean="true" name="conditionLeeching"/>
+			<Input name="hoaOverkill" number="5"/>
+			<Input name="multiplierCurseDurationExpiredOnEnemy" number="7"/>
+			<Input name="multiplierNearbyCorpse" number="9"/>
+			<Input name="overrideCruelty" number="10"/>
 			<Input name="prideEffect" string="MAX"/>
 			<Placeholder name="ScorchStacks" number="1"/>
 			<Placeholder name="ShockStacks" number="1"/>
@@ -468,55 +468,102 @@ You have Phasing if Energy Shield Recharge has started Recently
 			<ModRange id="8" range="0.5"/>
 			<ModRange id="9" range="0.5"/>
 		</Item>
-		<Item id="11">
+		<Item id="11" variant="3">
 			Rarity: UNIQUE
-The Writhing Jar
-Hallowed Hybrid Flask
+The Wise Oak
+Bismuth Flask
+Variant: Pre 3.0.0
+Variant: Pre 3.15.0
+Variant: Current
+Selected Variant: 3
 Quality: 20
-LevelReq: 60
+LevelReq: 8
 Implicits: 0
-{range:0.5}(10-20)% reduced Charges per use
-{range:0.5}(65-75)% reduced Amount Recovered
-Instant Recovery
-2 Enemy Writhing Worms escape the Flask when used
-Writhing Worms are destroyed when Hit
-			<ModRange id="1" range="0.5"/>
+{variant:1,2}During Effect, 10% reduced Damage taken of each Element for which your Uncapped Elemental Resistance is lowest
+{variant:3}During Effect, 6% reduced Damage taken of each Element for which your Uncapped Elemental Resistance is lowest
+{variant:1}During Effect, Damage Penetrates 20% Resistance of each Element for which your Uncapped Elemental Resistance is highest
+{variant:2}{range:0.5}During Effect, Damage Penetrates (10-15)% Resistance of each Element for which your Uncapped Elemental Resistance is highest
+{variant:3}{range:0.5}During Effect, Damage Penetrates (5-8)% Resistance of each Element for which your Uncapped Elemental Resistance is highest
 			<ModRange id="2" range="0.5"/>
 			<ModRange id="3" range="0.5"/>
 			<ModRange id="4" range="0.5"/>
 			<ModRange id="5" range="0.5"/>
+			<ModRange id="6" range="0.5"/>
 		</Item>
-		<Item id="12">
+		<Item id="12" variant="3">
 			Rarity: UNIQUE
-Sin&apos;s Rebirth
-Stibnite Flask
+Coruscating Elixir
+Ruby Flask
+Variant: Pre 2.6.0
+Variant: Pre 3.16.0
+Variant: Current
+Selected Variant: 3
+Quality: 20
+LevelReq: 18
+Implicits: 0
+{variant:2}100% increased Duration
+{variant:3}25% increased Duration
+Chaos Damage taken does not bypass Energy Shield during effect
+Removes all but one Life on use
+Removed life is Regenerated as Energy Shield over 2 seconds
+			<ModRange id="3" range="0.5"/>
+			<ModRange id="4" range="0.5"/>
+			<ModRange id="5" range="0.5"/>
+			<ModRange id="6" range="0.5"/>
+			<ModRange id="7" range="0.5"/>
+		</Item>
+		<Item id="13" variant="4">
+			Rarity: UNIQUE
+Rumi&apos;s Concoction
+Granite Flask
+Variant: Pre 1.3.0
+Variant: Pre 2.5.0
+Variant: Pre 3.15.0
+Variant: Current
+Selected Variant: 4
+Quality: 20
+LevelReq: 68
+Implicits: 0
+{variant:1}{range:0.5}+(30-40)% Chance to Block Attack Damage during Effect
+{variant:2}{range:0.5}+(20-30)% Chance to Block Attack Damage during Effect
+{variant:3}{range:0.5}+(14-20)% Chance to Block Attack Damage during Effect
+{variant:4}{range:0.5}+(8-12)% Chance to Block Attack Damage during Effect
+{variant:1}{range:0.5}+(15-20)% Chance to Block Spell Damage during Effect
+{variant:2}{range:0.5}+(10-15)% Chance to Block Spell Damage during Effect
+{variant:3}{range:0.5}+(6-10)% Chance to Block Spell Damage during Effect
+{variant:4}{range:0.5}+(4-6)% Chance to Block Spell Damage during Effect
+			<ModRange id="2" range="0.5"/>
+			<ModRange id="3" range="0.5"/>
+			<ModRange id="4" range="0.5"/>
+			<ModRange id="5" range="0.5"/>
+			<ModRange id="6" range="0.5"/>
+			<ModRange id="7" range="0.5"/>
+			<ModRange id="8" range="0.5"/>
+			<ModRange id="9" range="0.5"/>
+		</Item>
+		<Item id="14" variant="2">
+			Rarity: UNIQUE
+The Sorrow of the Divine
+Sulphur Flask
+League: Legion
+Variant: Pre 3.7.0
+Variant: Current
+Selected Variant: 2
 Quality: 20
 LevelReq: 27
 Implicits: 1
-Creates a Smoke Cloud on Use
-Grants Immunity to Ignite for 4 seconds if used while Ignited
-Removes all Burning when used
-Unholy Might during Effect
+Creates Consecrated Ground on Use
+{variant:2}Life Recovery from Flasks also applies to Energy Shield during Effect
+{variant:2}Zealot&apos;s Oath during Effect
+{range:0.5}(25-50)% increased Duration
+{variant:1}Zealot&apos;s Oath during Effect
 			<ModRange id="2" range="0.5"/>
 			<ModRange id="3" range="0.5"/>
 			<ModRange id="4" range="0.5"/>
 			<ModRange id="5" range="0.5"/>
+			<ModRange id="6" range="0.5"/>
 		</Item>
-		<Item id="13">
-			Rarity: MAGIC
-Flagellant&apos;s Jade Flask
-Crafted: true
-Prefix: {range:1}FlaskFullRechargeOnHit5___
-Suffix: None
-Quality: 20
-LevelReq: 64
-Implicits: 1
-{crafted}Used when Charges reach full
-{tags:flask}{prefix}Gain 3 Charges when you are Hit by an Enemy
-			<ModRange id="2" range="0.5"/>
-			<ModRange id="3" range="0.5"/>
-		</Item>
-		<Item id="14" variant="1">
+		<Item id="15" variant="1">
 			Rarity: UNIQUE
 The Wise Oak
 Bismuth Flask
@@ -538,37 +585,31 @@ Implicits: 0
 			<ModRange id="5" range="0.5"/>
 			<ModRange id="6" range="0.5"/>
 		</Item>
-		<Item id="15">
-			Rarity: MAGIC
-Seething Divine Life Flask of Allaying
-Crafted: true
-Prefix: {range:0.5}FlaskFullInstantRecovery1
-Suffix: {range:0.028}FlaskBleedCorruptingBloodImmunity3______
-Quality: 20
-LevelReq: 60
+		<Item id="16" variant="1">
+			Rarity: UNIQUE
+Conqueror&apos;s Longevity
+Viridian Jewel
+Variant: Pre 3.16.0
+Variant: Current
+Selected Variant: 1
+Limited to: 1
 Implicits: 0
-{tags:flask}{prefix}66% reduced Amount Recovered
-{tags:flask}{prefix}Instant Recovery
-{tags:flask}{suffix}Grants Immunity to Bleeding for 12 seconds if used while Bleeding
-{tags:flask}{suffix}Grants Immunity to Corrupted Blood for 12 seconds if used while affected by Corrupted Blood
+{variant:1}+3% chance to Suppress Spell Damage
+{variant:2}+5% chance to Suppress Spell Damage
+{variant:1}3% chance to Avoid Elemental Ailments
+{variant:2}10% chance to Avoid Elemental Ailments
+{variant:1}8% increased Life Recovery from Flasks
+{variant:2}10% increased Life Recovery from Flasks
 			<ModRange id="1" range="0.5"/>
 			<ModRange id="2" range="0.5"/>
 			<ModRange id="3" range="0.5"/>
 			<ModRange id="4" range="0.5"/>
+			<ModRange id="5" range="0.5"/>
+			<ModRange id="6" range="0.5"/>
 		</Item>
-		<Item id="16">
-			Rarity: RARE
-Abyss Jewel
-Hypnotic Eye Jewel
-Crafted: true
-Prefix: None
-Prefix: None
-Suffix: None
-Suffix: None
-Implicits: 0
-		</Item>
-		<ItemSet id="1" useSecondWeaponSet="nil">
+		<ItemSet id="1" title="Default" useSecondWeaponSet="nil">
 			<Slot itemId="7" itemPbURL="" name="Amulet"/>
+			<Slot itemId="0" itemPbURL="" name="Arm"/>
 			<Slot itemId="10" itemPbURL="" name="Belt"/>
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 1"/>
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 2"/>
@@ -576,6 +617,7 @@ Implicits: 0
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 4"/>
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 5"/>
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 6"/>
+			<Slot itemId="0" itemPbURL="" name="Body"/>
 			<Slot itemId="4" itemPbURL="" name="Body Armour"/>
 			<Slot itemId="0" itemPbURL="" name="Body Armour Abyssal Socket 1"/>
 			<Slot itemId="0" itemPbURL="" name="Body Armour Abyssal Socket 2"/>
@@ -604,6 +646,7 @@ Implicits: 0
 			<Slot itemId="0" itemPbURL="" name="Gloves Abyssal Socket 6"/>
 			<Slot itemId="0" itemPbURL="" name="Graft 1"/>
 			<Slot itemId="0" itemPbURL="" name="Graft 2"/>
+			<Slot itemId="0" itemPbURL="" name="Head"/>
 			<Slot itemId="3" itemPbURL="" name="Helmet"/>
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 1"/>
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 2"/>
@@ -611,6 +654,7 @@ Implicits: 0
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 4"/>
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 5"/>
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 6"/>
+			<Slot itemId="0" itemPbURL="" name="Leg"/>
 			<Slot itemId="8" itemPbURL="" name="Ring 1"/>
 			<Slot itemId="9" itemPbURL="" name="Ring 2"/>
 			<Slot itemId="0" itemPbURL="" name="Ring 3"/>
@@ -653,19 +697,19 @@ Implicits: 0
 		<SkillSet id="1">
 			<Skill enabled="true" includeInFullDPS="nil" label="Main" mainActiveSkill="1" mainActiveSkillCalcs="1">
 				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SkillGemChargedDash" level="21" nameSpec="Charged Dash" quality="0" skillId="ChargedDash" skillPart="1" skillPartCalcs="1" variantId="ChargedDash"/>
-				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemItemRarity" level="20" nameSpec="Item Rarity" quality="20" skillId="SupportItemRarity" variantId="SupportItemRarity"/>
-				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemArcaneSurge" level="20" nameSpec="Arcane Surge" quality="0" skillId="SupportArcaneSurge" variantId="SupportArcaneSurge"/>
-				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemBlasphemyPlus" level="5" nameSpec="Awakened Blasphemy" quality="0" skillId="SupportAwakenedBlasphemy" variantId="SupportAwakenedBlasphemy"/>
+				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemKnockback" level="20" nameSpec="Knockback" quality="20" skillId="SupportKnockback" variantId="SupportKnockback"/>
+				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemArchmage" level="20" nameSpec="Archmage" quality="0" skillId="SupportArchmage" variantId="SupportArchmage"/>
+				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemBrutalityPlus" level="5" nameSpec="Awakened Brutality" quality="0" skillId="SupportAwakenedBrutality" variantId="SupportAwakenedBrutality"/>
 				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemUnboundAilments" level="20" nameSpec="Unbound Ailments" quality="0" skillId="SupportUnboundAilments" variantId="SupportUnboundAilments"/>
-				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemFork" level="20" nameSpec="Fork" quality="0" skillId="SupportFork" variantId="SupportFork"/>
+				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemFortify" level="20" nameSpec="Fortify" quality="0" skillId="SupportFortify" variantId="SupportFortify"/>
 			</Skill>
 			<Skill enabled="true" includeInFullDPS="nil" label="Curse" mainActiveSkill="nil" mainActiveSkillCalcs="nil">
 				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SkillGemNewVulnerability" level="21" nameSpec="Vulnerability" quality="23" skillId="Vulnerability" variantId="Vulnerability"/>
-				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemLifeGainOnHit" level="20" nameSpec="Life Gain on Hit" quality="0" skillId="SupportLifeGainOnHit" variantId="SupportLifeGainOnHit"/>
+				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemLifeLeech" level="20" nameSpec="Life Leech" quality="0" skillId="SupportLifeLeech" variantId="SupportLifeLeech"/>
 			</Skill>
 			<Skill enabled="true" includeInFullDPS="nil" label="Other 1" mainActiveSkill="nil" mainActiveSkillCalcs="nil">
-				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SkillGemVaalAnimateWeapon" level="21" nameSpec="Vaal Animate Weapon of Self Reflection" quality="20" skillId="VaalAnimateWeapon" skillMinion="AnimatedWeapon" skillMinionItemSet="1" skillMinionSkill="1" skillMinionSkillCalcs="1" variantId="VaalAnimateWeaponAltX"/>
-				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemGenerosity" level="20" nameSpec="Generosity" quality="0" skillId="SupportGenerosity" variantId="SupportGenerosity"/>
+				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SkillGemVaalAnimateWeapon" level="21" nameSpec="Vaal Animate Weapon of Ranged Arms" quality="20" skillId="VaalAnimateWeapon" skillMinion="AnimatedWeapon" skillMinionItemSet="1" skillMinionSkill="1" skillMinionSkillCalcs="1" variantId="VaalAnimateWeaponAltY"/>
+				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemGluttony" level="3" nameSpec="Gluttony" quality="0" skillId="SupportGluttony" variantId="SupportGluttony"/>
 			</Skill>
 			<Skill enabled="true" includeInFullDPS="nil" label="Other 2" mainActiveSkill="nil" mainActiveSkillCalcs="nil">
 				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SkillGemVaalDoubleStrike" level="20" nameSpec="Vaal Double Strike of Impaling" quality="0" skillId="VaalDoubleStrike" variantId="VaalDoubleStrikeAltX"/>
@@ -676,7 +720,7 @@ Implicits: 0
 		</SkillSet>
 	</Skills>
 	<Tree activeSpec="1">
-		<Spec ascendClassId="3" classId="1" clusterHashFormatVersion="2" masteryEffects="{25934,31038},{33657,31331},{37956,38703},{64406,59754}" nodes="487,982,1731,2355,2550,5065,5203,5233,5430,5643,6028,6043,6446,6718,6981,7285,7828,8426,9052,9511,9971,10221,10238,10542,10989,12033,12247,12795,14996,15086,15438,15868,16380,19261,20551,22285,22627,22703,23881,24155,24383,24544,24704,25168,25934,26523,27166,27195,28475,28498,28728,30335,30691,31033,31080,31628,31928,32245,32480,32738,32739,33287,33657,33988,34130,35436,36047,36543,37884,37956,38119,39768,39786,40535,40653,40907,42106,42800,43374,44606,44941,45163,45341,47175,49178,49412,50197,50264,50340,50422,50570,50862,50904,53558,53793,54396,55649,55676,57900,58449,59861,60031,61198,61355,61868,62017,62108,62363,63048,64406,64816,65308" secondaryAscendClassId="nil" treeVersion="3_29">
+		<Spec ascendClassId="3" classId="1" clusterHashFormatVersion="2" masteryEffects="{25934,31038},{33657,31331},{37956,38703},{64406,59754}" nodes="487,982,1731,2355,2550,5065,5203,5233,5430,5643,6028,6043,6446,6718,6981,7285,7828,8426,9052,9511,9971,10221,10238,10542,10989,12033,12247,12795,14996,15086,15438,15868,16380,19261,20551,22285,22627,22703,23881,24155,24383,24544,24704,25168,25934,26523,27166,27195,28475,28498,28728,30335,30691,31033,31080,31628,31928,32245,32480,32738,32739,33287,33657,33988,34130,35436,36047,36543,37884,37956,38119,39768,39786,40535,40653,40907,42106,42800,43374,44606,44941,45163,45341,47175,49178,49412,50197,50264,50340,50422,50570,50862,50904,53558,53793,54396,55649,55676,57900,58449,59861,60031,61198,61355,61868,62017,62108,62363,63048,64406,64816,65308" secondaryAscendClassId="nil" treeVersion="3_30">
 			<URL>
 				https://www.pathofexile.com/passive-skill-tree/AAAABgEDbgHnA9YGwwkzCfYTyRRTFHEVNhYLF4wXmxkuGj4bRRx1HpQg6iNcJScm8yftJ_4pLirtLwEv1zH7OpQ67jxOPfw__Es9UEdXDVhjWK9dSV5bXz9f4GJQZU5nm2oeajtvO29ScDh2f3fjeTl5aHuMfLh99X7gf-J_44IHg3mExIVSimyMz46_k_yURJTnm1ibap5Xns2fy6R6pzCpbq4-r42wa7EdwBrBBMQVxFjEpMT2xYrGrsbY0TbSIdR82WHZfOIs5FHp1ep_7w7vq_Gs8kHynPOb9kj7lv0w_xwABHk-ZU56Y4N5ly-UROlq-5Y=
 			</URL>

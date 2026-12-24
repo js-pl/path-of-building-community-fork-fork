@@ -164,8 +164,8 @@ local function jewelRadius()
 end
 
 -- `new("Item", raw, rarity, true)` for each of `args.items` ({raw, rarity}),
--- as upstream's unique and rare databases parse their templates; with
--- `args.templates`, every unique and rare template of the data instead
+-- as upstream's unique, rare and viscera databases parse their templates;
+-- with `args.templates`, every template of the data instead
 function values.items(args)
 	local list = args.items
 	if args.templates then
@@ -182,6 +182,9 @@ function values.items(args)
 		end
 		for _, raw in ipairs(data.rares) do
 			list[#list + 1] = { kind = "rare", raw = raw, rarity = "RARE" }
+		end
+		for _, raw in ipairs(data.viscera) do
+			list[#list + 1] = { kind = "viscera", raw = raw, rarity = "NORMAL" }
 		end
 	end
 	local items = { }
@@ -264,6 +267,13 @@ function values.tree(args)
 		end
 		return out
 	end
+	local layouts = { }
+	for id, layout in pairs(tree.blightcoreLayouts) do
+		layouts[id] = { }
+		for _, node in ipairs(layout) do
+			layouts[id][node.id] = true
+		end
+	end
 	local connectors = { }
 	for i, c in ipairs(tree.connectors) do
 		connectors[i] = { nodeId1 = c.nodeId1, nodeId2 = c.nodeId2 }
@@ -287,6 +297,7 @@ function values.tree(args)
 		orbitRadii = tree.orbitRadii,
 		min_x = tree.min_x, min_y = tree.min_y, max_x = tree.max_x, max_y = tree.max_y,
 		sockets = idSet(tree.sockets),
+		blightcoreLayouts = layouts,
 		classNameMap = tree.classNameMap,
 		classes = classes,
 		classNotables = tree.classNotables,

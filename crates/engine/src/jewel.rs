@@ -6,7 +6,7 @@
 //! it); [`RadiusFunc::new`] makes it a typed function the setup runs on each
 //! node in the radius, then once without a node to finish.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::mods::list::{merge_mod, sum};
 use crate::mods::tag::{Names, TagKind};

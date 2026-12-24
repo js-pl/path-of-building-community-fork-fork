@@ -1,7 +1,7 @@
 //! `data.enchantments` as `Modules/Data.lua` leaves it: the files' tables,
 //! `Flask` as `UtilityFlask`, and each weapon type's lines of `Weapon`.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::{Result, Source};
 use engine::game_data::Enchantments;

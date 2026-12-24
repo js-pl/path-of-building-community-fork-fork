@@ -66,6 +66,7 @@ fn diff_items(got: &ItemData, want: &ItemData) -> Vec<String> {
         cluster_jewels,
         cluster_notable_sort_order,
         cluster_orbit_offsets,
+        blightcore_notable_index,
         mod_scalability,
         high_precision_mods,
         item_tag_special,

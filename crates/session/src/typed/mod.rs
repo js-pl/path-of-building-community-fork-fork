@@ -18,7 +18,7 @@ mod item_anoint;
 mod item_corrupt;
 pub mod item_crafts;
 mod item_crucible;
-mod item_db;
+pub mod item_db;
 mod item_db_list;
 mod item_display;
 mod item_editor;
@@ -32,6 +32,7 @@ mod item_tooltip;
 mod items;
 mod items_tab_controls;
 mod list_order;
+mod loadout_popups;
 mod loadouts;
 mod mod_browser;
 mod node_power;
@@ -99,8 +100,9 @@ pub struct TypedData {
     /// The timeless jewels' data, once made (a source that fails, as on
     /// a missing data file, is asked again next time)
     timeless: Mutex<Option<std::sync::Arc<engine::timeless::Timeless>>>,
-    /// The unique and rare item databases, once asked for
+    /// The unique, rare and viscera item databases, once asked for
     item_dbs: (
+        std::sync::OnceLock<item_db::ItemDb>,
         std::sync::OnceLock<item_db::ItemDb>,
         std::sync::OnceLock<item_db::ItemDb>,
     ),
@@ -298,10 +300,13 @@ pub struct TypedSession<'d> {
     view_mode: String,
     /// Whether the Calcs tab's `showMinion` input was set
     show_minion_set: bool,
-    /// The tree tab's specs; the active one is the build's (`None` here)
+    /// The tree tab's specs; the build's is `None` here: the active one,
+    /// but where upstream loses track of it (`spec_position`)
     other_specs: Vec<Option<std::sync::Arc<engine::spec::PassiveSpec<'d>>>>,
     /// `ItemsTab.items` as upstream's table: its ids in `pairs` order
     item_keys: lua::ljtab::LjMap<()>,
+    /// The item, skill and config sets' ids as upstream's tables hold them
+    set_keys: [lua::ljtab::LjMap<()>; 3],
     /// Items added since the slots' lists were last populated, which
     /// those lists (`slot.items`) do not offer yet
     unlisted_items: Vec<f64>,
@@ -311,6 +316,9 @@ pub struct TypedSession<'d> {
     shared_sel: shared_lists::ListSel,
     /// The build's loadouts drop-down
     loadout: loadouts::LoadoutState,
+    /// `buildMode.lastSelectedMinion`: the spectre whose stats a change of
+    /// the spectre library's gem level shows
+    last_minion: Option<String>,
     /// The new or copied spec its name popup holds (`RenameSpec`)
     pending_spec: Option<std::sync::Arc<engine::spec::PassiveSpec<'d>>>,
     /// The jewel sockets' labels `UpdateSockets` last gave
@@ -346,9 +354,10 @@ pub struct TypedSession<'d> {
     tree_tab: tree_tab::TreeTab,
     /// The item editor's controls
     editor: item_editor::Editor,
-    /// The unique and rare item database lists' inputs
-    item_db_lists: [item_db_list::DbList; 2],
-    /// `itemsTab.controls.selectDB`: the list shown, 1 uniques, 2 rares
+    /// The item database lists' inputs, by [`item_db::DbKind`]
+    item_db_lists: [item_db_list::DbList; 3],
+    /// `itemsTab.controls.selectDB`: the list shown, 1 uniques, 2 rares,
+    /// 3 viscera
     select_db: usize,
     /// The node power search `nodePowerStart` started
     power_run: Option<std::sync::Arc<node_power::PowerRun<'d>>>,
@@ -381,10 +390,12 @@ impl<'d> TypedSession<'d> {
             show_minion_set: false,
             other_specs: Vec::new(),
             item_keys: Default::default(),
+            set_keys: Default::default(),
             unlisted_items: Vec::new(),
             shared: Some(Default::default()),
             shared_sel: Default::default(),
             loadout: Default::default(),
+            last_minion: None,
             pending_spec: None,
             socket_labels: HashMap::new(),
             notes: notes::load_notes(&root),
@@ -428,6 +439,7 @@ impl<'d> TypedSession<'d> {
         for id in &s.build.items.item_order_list {
             s.item_keys.insert(*id as u32, ());
         }
+        s.load_set_keys();
         s.update_display_labels();
         s.estimate_progress()?;
         s.refresh_controls()?;
@@ -472,7 +484,11 @@ impl<'d> TypedSession<'d> {
                 }
                 // An input the database's list does not have (the rare
                 // one's sort), which upstream leaves out
-                ("items", name) if name.starts_with("uniqueDB.") || name.starts_with("rareDB.") => {
+                ("items", name)
+                    if ["uniqueDB.", "rareDB.", "visceraDB."]
+                        .iter()
+                        .any(|db| name.starts_with(db)) =>
+                {
                     continue;
                 }
                 _ => return None,

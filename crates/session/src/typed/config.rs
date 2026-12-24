@@ -5,7 +5,7 @@
 //! the class, ascendancy and bloodline drop-downs of the build mode with
 //! the class change popup.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{Result, TypedSession, num};
 use engine::config::Val;
@@ -840,6 +840,7 @@ impl TypedSession<'_> {
     pub fn keep_popups(&mut self, prev: &TypedSession) {
         self.ui.popups = prev.ui.popups.clone();
         self.class_popups = prev.class_popups.clone();
+        self.last_minion = prev.last_minion.clone();
     }
 
     /// Whether any popup is open

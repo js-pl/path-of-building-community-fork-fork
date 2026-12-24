@@ -8,7 +8,7 @@
 //! `MainHand.` and `OffHand.`. Skill functions (`preDamageFunc`, ...) are
 //! ported by hand per granted effect, see `calc_skill_funcs.rs`.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 // Lua's `math.min` and `math.max`, which `clamp` is not for NaN
 #![allow(clippy::manual_clamp)]
@@ -194,12 +194,14 @@ impl<'a> Perform<'a> {
     /// `calcs.offence(env, actor, activeSkill)`
     pub fn offence(&mut self, actor: usize, i: usize) -> Result<()> {
         let list = self.lists[i].list;
+        // A hostile minion's enemy is the player
+        let enemy = self.c.actors.actors[actor].enemy.ok_or("no enemy")?;
         let mut o = Off {
             actor,
             skill: i,
             list,
             db: self.c.db(actor),
-            edb: self.c.db(crate::calc::ENEMY),
+            edb: self.c.db(enemy),
             conv: [None, None, None],
             can_deal: [true; 5],
             deal_no_mods: Default::default(),
@@ -2130,7 +2132,7 @@ impl<'a> Perform<'a> {
                     ];
                     let inc = self.c.inc(list, c, &names)?;
                     let more = self.c.more(list, c, &names)?;
-                    if inc != 0.0 && more != 1.0 {
+                    if inc != 0.0 || more != 1.0 {
                         let eff = self.c.calc_mod(
                             list,
                             c,
@@ -3361,7 +3363,9 @@ impl<'a> Perform<'a> {
 
 /// The keys of `configTable` in `CalcTriggers.lua`: skill ids and lower
 /// case names of skills, triggers and uniques
-pub const TRIGGER_CONFIGS: [&str; 82] = [
+pub const TRIGGER_CONFIGS: [&str; 84] = [
+    "temporal mirage",
+    "the covetous dark",
     "law of the wilds",
     "the rippling thoughts",
     "the surging thoughts",

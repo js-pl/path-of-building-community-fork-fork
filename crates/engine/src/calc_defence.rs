@@ -3,14 +3,14 @@
 //! evasion, suppression, dodge, recovery, regeneration, recoup, damage
 //! reduction and avoidance.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 // Lua's `math.min` and `math.max`, which `clamp` is not for NaN
 #![allow(clippy::manual_clamp)]
 
 use crate::actor::OutVal;
 use crate::breakdown::{Breakdown, Chain, Slot, f, f2, multi_chain};
-use crate::calc::{ENEMY, PLAYER, floor, m_max, m_min, number, round};
+use crate::calc::{PLAYER, floor, m_max, m_min, number, round};
 use crate::calc_perform::{Perform, converted_tags, field_num, new_mod, src};
 use crate::config::Val;
 use crate::mods::{Cfg, ModType, ModValue, Tag};
@@ -596,6 +596,35 @@ impl<'a> Perform<'a> {
             self.c.set_out(actor, "DamageTakenOnBlock", 100.0 - be);
         }
 
+        for (from, to, name) in [
+            ("LightRadius", "LifeRegen", "LightRadiusAppliesToLifeRegen"),
+            (
+                "ManaRegen",
+                "EnergyShieldRecharge",
+                "ManaRegenAppliesToEnergyShieldRecharge",
+            ),
+        ] {
+            let mult = self.c.max(db, None, &[name])?.unwrap_or(0.0) / 100.0;
+            if mult == 0.0 {
+                continue;
+            }
+            for (_, m) in self.c.tabulate(db, Some(Inc), None, &[from])? {
+                let tags = converted_tags(&m, mult, false);
+                let v = (number(&m.value)? * mult).floor();
+                self.c.add(
+                    db,
+                    new_mod(
+                        to,
+                        Inc,
+                        v,
+                        m.source.as_deref(),
+                        m.flags,
+                        m.keyword_flags,
+                        tags,
+                    ),
+                );
+            }
+        }
         if self
             .c
             .flag(db, None, &["ArmourAppliesToEnergyShieldRecharge"])?
@@ -787,6 +816,29 @@ impl<'a> Perform<'a> {
             b.set_lines("AttackDodgeChance", attack);
             b.set_lines("SpellDodgeChance", spell);
         }
+
+        // By default as far as Petrified Blood lets non-flask recovery go
+        let mut missing = 0.0;
+        let unreserved = self.c.out(actor, "LifeUnreserved").unwrap_or(f64::NAN);
+        if unreserved > 0.0
+            && self.c.query().condition(
+                db,
+                crate::mods::Sym::new("AffectedByPetrifiedBlood"),
+                None,
+                false,
+            )?
+        {
+            let life = self.c.out(actor, "Life").unwrap_or(f64::NAN);
+            let low = self.c.out(actor, "LowLifePercentage").unwrap_or(f64::NAN);
+            let current = m_min(unreserved, life * low / 100.0);
+            missing = 100.0 * (unreserved - current) / unreserved;
+        }
+        let missing = self
+            .c
+            .override_num(db, None, &["MissingUnreservedLifePercent"])?
+            .unwrap_or(missing);
+        self.c
+            .set_out(actor, "MissingUnreservedLifePercent", missing);
 
         // Recovery modifiers
         let mut life_rate = 1.0;
@@ -1399,7 +1451,6 @@ impl<'a> Perform<'a> {
                 self_mod * enemy_mod * 100.0,
             );
         }
-        let _ = ENEMY;
         Ok(())
     }
 
@@ -1748,8 +1799,11 @@ impl<'a> Perform<'a> {
             .override_num(db, None, &["EnergyShield"])?
             .unwrap_or_else(|| m_max(round(es, 0.0), 0.0));
         self.c.set_out(actor, "EnergyShield", es_out);
-        self.c
-            .set_out(actor, "Armour", m_max(round(armour, 0.0), 0.0));
+        let armour_out = self
+            .c
+            .override_num(db, None, &["Armour"])?
+            .unwrap_or_else(|| m_max(round(armour, 0.0), 0.0));
+        self.c.set_out(actor, "Armour", armour_out);
         self.c
             .set_out(actor, "Evasion", m_max(round(evasion, 0.0), 0.0));
         let v = m_max(
@@ -2152,6 +2206,7 @@ impl<'a> Perform<'a> {
         let es_instead = self
             .c
             .flag(db, None, &["EnergyShieldRecoupInsteadOfLife"])?;
+        let no_life = self.c.flag(db, None, &["CannotRecoupLife"])?;
         let recoup_inc = 1.0 + self.c.inc(db, None, &["RecoupRecoveryAmount"])? / 100.0;
         let recoup_more = self.c.more(db, None, &["RecoupRecoveryAmount"])?;
         let added_to =
@@ -2183,7 +2238,9 @@ impl<'a> Perform<'a> {
             }
         }
         for t in types {
-            if t == "Life" && es_instead {
+            if t == "Life" && no_life {
+                self.c.set_out(actor, "LifeRecoup", 0.0);
+            } else if t == "Life" && es_instead {
                 self.c.set_out(actor, "LifeRecoup", 0.0);
                 let life = self.c.base(db, None, &["LifeRecoup"])?;
                 self.c.add(
@@ -2231,7 +2288,9 @@ impl<'a> Perform<'a> {
         for t in types {
             for d in DMG_TYPES {
                 let recoup = self.c.base(db, None, &[&format!("{d}{t}Recoup")])?;
-                if t == "Life" && es_instead {
+                if t == "Life" && no_life {
+                    self.c.set_out(actor, &format!("{d}LifeRecoup"), 0.0);
+                } else if t == "Life" && es_instead {
                     self.c.set_out(actor, &format!("{d}LifeRecoup"), 0.0);
                     self.c.add(
                         db,

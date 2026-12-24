@@ -7,6 +7,8 @@
 --   an empty table is {},
 -- - fields in objectRefs point at game objects instead of holding results;
 --   they are replaced by the name upstream itself shows for them,
+-- - the `sourceSkill` of a gem's attribute requirement is the active skill
+--   object upstream took its multiplier from, left out,
 -- - anything else (functions, cycles, class instances) fails loudly.
 local encode
 -- Replacement for function values, set per call
@@ -74,10 +76,14 @@ local function encodeTable(t, path, stack, out)
 		local keys = { }
 		for k in pairs(t) do
 			local kt = type(k)
+			if k == "sourceSkill" and type(t[k]) == "table" and t[k].activeEffect then
+				goto continue
+			end
 			if kt ~= "string" and kt ~= "number" then
 				error("key of type " .. kt .. " at " .. path)
 			end
 			keys[#keys + 1] = { str = tostring(k), key = k }
+			::continue::
 		end
 		table.sort(keys, function(a, b) return a.str < b.str end)
 		for i = 2, #keys do

@@ -5,7 +5,7 @@
 //! cluster jewel, affixes, custom modifiers, range lines), placed by their
 //! anchors as `Control:GetPos` does and sorted top to bottom, left to right.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{Result, TypedSession, num};
 use engine::item::{INFLUENCES, Item};
@@ -452,7 +452,7 @@ impl<'d> TypedSession<'d> {
         let corrupt = l.add(
             "displayItemCorrupt",
             collapse_right(prev),
-            [8.0, 10.0, 100.0, 20.0],
+            [8.0, 0.0, 100.0, 20.0],
         );
         l.ctls[corrupt].shown = item.corruptible;
         l.ctls[corrupt].desc = Some(button_desc("Corrupt..."));
@@ -464,6 +464,7 @@ impl<'d> TypedSession<'d> {
         let typ = item.typ.as_deref().unwrap_or("");
         l.ctls[add_implicit].shown = typ != "Tincture"
             && typ != "Graft"
+            && typ != "Viscera"
             && (item.corruptible
                 || (typ != "Flask"
                     && typ != "Jewel"

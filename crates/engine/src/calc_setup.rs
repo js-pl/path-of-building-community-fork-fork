@@ -4,7 +4,7 @@
 //! bandit and pantheon mods, the configuration's mods, and the passive
 //! nodes' mods with the radius jewels.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::config::{Inputs, Val};
 use crate::jewel::{RadiusData, RadiusFunc, RadiusNode, RadiusType};
@@ -93,6 +93,10 @@ pub struct MinionData {
     pub monster_tags: Vec<String>,
     pub skill_list: Vec<String>,
     pub mod_list: Vec<Mod>,
+    /// The areas it is found in (`spawnLocation`)
+    pub spawn_location: Vec<String>,
+    /// `extraFlags.recommendedSpectre`
+    pub recommended_spectre: bool,
 }
 
 impl MinionData {
@@ -141,6 +145,8 @@ fn minion_from_lua(v: &Value) -> Result<MinionData> {
                     .map(|t| Ok(text(t)?.to_string()))
                     .collect::<Result<_>>()?
             }
+            "spawnLocation" => m.spawn_location = strings(&x)?,
+            "extraFlags" => m.recommended_spectre = get(&x, "recommendedSpectre").truthy(),
             "modList" => {
                 m.mod_list = array(&x)
                     .iter()
@@ -693,7 +699,7 @@ pub fn init_mod_db(d: &SetupData, db: &mut Store, mode: BuffMode) {
             )),
     );
     db.add(
-        Mod::new("ActionSpeed", ModType::More, -10.0, Some("Base"))
+        Mod::new("ActionSpeed", ModType::Inc, -10.0, Some("Base"))
             .tag(Tag::condition("MalignantMadness"))
             .tag(Tag::other(
                 "GlobalEffect",
@@ -1584,7 +1590,9 @@ crate::codec_struct!(MinionData {
     fields,
     monster_tags,
     skill_list,
-    mod_list
+    mod_list,
+    spawn_location,
+    recommended_spectre,
 });
 crate::codec_struct!(SetupData {
     character_constants,

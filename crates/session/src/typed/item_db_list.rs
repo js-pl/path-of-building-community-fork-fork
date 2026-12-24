@@ -1,24 +1,26 @@
-//! The Items tab's unique and rare item databases as lists
-//! (`Classes/ItemDBControl.lua`, `items.uniqueDB` and `items.rareDB` of the
-//! `controls` and `control` commands): the items its filters let through
+//! The Items tab's unique, rare and viscera item databases as lists
+//! (`Classes/ItemDBControl.lua`, `items.uniqueDB`, `items.rareDB` and
+//! `items.visceraDB` of the `controls` and `control` commands): the items its filters let through
 //! (`DoesItemMatchFilters`: slot, type, league, requirements, source and
 //! search), each item's power by the sort's stat in the slots it fits
 //! (`ListBuilder` on `engine::compare::item_power`), and the sort.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
+use super::item_db::DbKind;
 use super::{Result, TypedSession, num};
 use engine::calc_override::Override;
 use engine::calculator::MiscCalculator;
 use engine::compare;
 use engine::item::Item;
+use engine::items_tab::slot_on_tree;
 use engine::parallel::Threads;
 use engine::pat::{gsub, is_match, lower, match_or_pattern};
 use engine::power::{PowerStat, power_stats};
 use serde_json::{Map, Value as J, json};
 use std::sync::Arc;
 
-const SLOTS: [&str; 14] = [
+const SLOTS: [&str; 18] = [
     "Any slot",
     "Weapon 1",
     "Weapon 2",
@@ -33,6 +35,10 @@ const SLOTS: [&str; 14] = [
     "Flask",
     "Graft 1",
     "Graft 2",
+    "Head",
+    "Body",
+    "Arm",
+    "Leg",
 ];
 /// `typeList` before `LoadLeaguesAndTypes` adds the items' types
 const TYPES: [&str; 5] = [
@@ -44,7 +50,7 @@ const TYPES: [&str; 5] = [
 ];
 /// `leagueList` before `LoadLeaguesAndTypes` adds the items' leagues
 const LEAGUES: [&str; 2] = ["Any league", "No league"];
-const SELECT_DB: [&str; 2] = ["Uniques", "Rare Templates"];
+const SELECT_DB: [&str; 3] = ["Uniques", "Rare Templates", "Viscera"];
 const REQUIREMENTS: [&str; 4] = [
     "Any requirements",
     "Current level",
@@ -104,27 +110,28 @@ fn sort_list() -> Vec<(String, Option<PowerStat>)> {
 }
 
 /// Which database a path names, and the input after it
-fn parse(path: &str) -> Option<(bool, Option<&str>)> {
+fn parse(path: &str) -> Option<(DbKind, Option<&str>)> {
     let rest = path.strip_prefix("items.")?;
     if rest == "selectDB" {
-        return Some((false, Some("selectDB")));
+        return Some((DbKind::Unique, Some("selectDB")));
     }
     let (db, input) = match rest.split_once('.') {
         Some((db, input)) => (db, Some(input)),
         None => (rest, None),
     };
-    let rare = match db {
-        "uniqueDB" => false,
-        "rareDB" => true,
+    let kind = match db {
+        "uniqueDB" => DbKind::Unique,
+        "rareDB" => DbKind::Rare,
+        "visceraDB" => DbKind::Viscera,
         _ => return None,
     };
-    // The rare list has no sort, league, requirement or source inputs
+    // The rare and viscera lists have no sort, league, requirement or source inputs
     let ok = match input {
         None | Some("slot" | "type" | "search" | "searchMode" | "selectDB") => true,
-        Some("sort" | "league" | "requirement" | "obtainable") => !rare,
+        Some("sort" | "league" | "requirement" | "obtainable") => kind == DbKind::Unique,
         Some(_) => false,
     };
-    ok.then_some((rare, input))
+    ok.then_some((kind, input))
 }
 
 fn drop_down(list: &[&str], sel: usize, shown: bool) -> J {
@@ -163,13 +170,8 @@ fn leagues_and_types(db: &super::item_db::ItemDb) -> (Vec<String>, Vec<String>) 
 
 impl TypedSession<'_> {
     /// A database's league and item type lists
-    fn db_lists(&self, rare: bool) -> Result<(Vec<String>, Vec<String>)> {
-        let db = if rare {
-            self.data.rare_db()?
-        } else {
-            self.data.unique_db()?
-        };
-        Ok(leagues_and_types(db))
+    fn db_lists(&self, kind: DbKind) -> Result<(Vec<String>, Vec<String>)> {
+        Ok(leagues_and_types(self.data.item_db(kind)?))
     }
 
     /// Whether a control path is an item database list or one of its inputs
@@ -177,23 +179,21 @@ impl TypedSession<'_> {
         parse(path).is_some()
     }
 
-    fn db_list(&self, rare: bool) -> &DbList {
-        &self.item_db_lists[rare as usize]
+    fn db_list(&self, kind: DbKind) -> &DbList {
+        &self.item_db_lists[kind as usize]
     }
 
     /// `controls` of an item database list or its inputs
     pub(super) fn item_db_control_json(&self, path: &str) -> Result<J> {
-        let (rare, input) = parse(path).ok_or("no control")?;
-        let l = self.db_list(rare);
-        // The session lays the Items tab out with no height, which shows the
-        // "Import from" selector: the list it selects shows
-        let shown = self.select_db == if rare { 2 } else { 1 };
-        let (leagues, types) = self.db_lists(rare)?;
+        let (kind, input) = parse(path).ok_or("no control")?;
+        let l = self.db_list(kind);
+        let shown = self.select_db == kind as usize + 1;
+        let (leagues, types) = self.db_lists(kind)?;
         let leagues: Vec<&str> = leagues.iter().map(String::as_str).collect();
         let types: Vec<&str> = types.iter().map(String::as_str).collect();
         Ok(match input {
             None => {
-                let rows = self.item_db_rows(rare)?;
+                let rows = self.item_db_rows(kind)?;
                 json!({ "class": "ItemDBControl", "enabled": true, "list": rows, "shown": shown })
             }
             Some("sort") => {
@@ -218,7 +218,7 @@ impl TypedSession<'_> {
     /// `control` of an item database list's input
     pub fn item_db_control(&mut self, req: &J) -> Result<J> {
         let path = req["path"].as_str().ok_or("no control path")?;
-        let (rare, input) = parse(path).ok_or("no control")?;
+        let (kind, input) = parse(path).ok_or("no control")?;
         let sel = req.get("sel").and_then(J::as_f64);
         let text = req.get("text").and_then(J::as_str);
         if let (Some("selectDB"), Some(s)) = (input, sel) {
@@ -226,11 +226,11 @@ impl TypedSession<'_> {
             return Ok(json!([]));
         }
         if let (None, Some(s)) = (input, sel) {
-            self.item_db_select(rare, s, req)?;
+            self.item_db_select(kind, s, req)?;
             return Ok(json!([]));
         }
-        let (leagues, types) = self.db_lists(rare)?;
-        let l = &mut self.item_db_lists[rare as usize];
+        let (leagues, types) = self.db_lists(kind)?;
+        let l = &mut self.item_db_lists[kind as usize];
         match (input, sel, text) {
             (Some("sort"), Some(s), _) => {
                 set_sel(&mut l.sort, s, sort_list().len());
@@ -263,12 +263,12 @@ impl TypedSession<'_> {
     /// `DoesItemMatchFilters(item)`
     fn item_db_matches(
         &self,
-        rare: bool,
+        kind: DbKind,
         item: &Item,
         leagues: &[String],
         types: &[String],
     ) -> bool {
-        let l = self.db_list(rare);
+        let l = self.db_list(kind);
         if l.slot > 1 {
             let primary = item.primary_slot();
             let want = SLOTS[l.slot - 1];
@@ -290,7 +290,7 @@ impl TypedSession<'_> {
             n if n > 5 && types.get(n - 1).is_some_and(|t| t != typ) => return false,
             _ => {}
         }
-        if !rare {
+        if kind == DbKind::Unique {
             if l.league == 2 && item.league.is_some() {
                 return false;
             }
@@ -426,11 +426,8 @@ impl TypedSession<'_> {
                     && match s.weapon_set {
                         Some(1) => !second,
                         Some(_) => second,
-                        None if name == "Graft 1" || name == "Graft 2" => {
-                            spec.tree.version.contains("3_27")
-                        }
                         None if name == "Ring 3" => ring3,
-                        None => true,
+                        None => slot_on_tree(name, &spec.tree.version),
                     }
             })
             .map(|s| s.slot_name.clone())
@@ -439,10 +436,10 @@ impl TypedSession<'_> {
 
     /// `ListBuilder()`: the rows of the list, each item's name and, sorted
     /// by a stat, its power
-    fn item_db_rows(&self, rare: bool) -> Result<Vec<J>> {
-        let by_stat = self.item_db_sort_stat(rare).is_some();
+    fn item_db_rows(&self, kind: DbKind) -> Result<Vec<J>> {
+        let by_stat = self.item_db_sort_stat(kind).is_some();
         Ok(self
-            .item_db_list(rare)?
+            .item_db_list(kind)?
             .iter()
             .map(|(item, power)| {
                 let mut o = Map::new();
@@ -455,28 +452,24 @@ impl TypedSession<'_> {
             .collect())
     }
 
-    /// The sort's stat (the rare list has no sort control)
-    fn item_db_sort_stat(&self, rare: bool) -> Option<PowerStat> {
-        (!rare)
-            .then(|| sort_list().into_iter().nth(self.db_list(rare).sort - 1))
+    /// The sort's stat (only the unique list has a sort control)
+    fn item_db_sort_stat(&self, kind: DbKind) -> Option<PowerStat> {
+        (kind == DbKind::Unique)
+            .then(|| sort_list().into_iter().nth(self.db_list(kind).sort - 1))
             .flatten()
             .and_then(|(_, s)| s)
     }
 
     /// The list's items in its order, with their power by the sort's stat
-    fn item_db_list(&self, rare: bool) -> Result<Vec<(Arc<Item>, f64)>> {
-        let db = if rare {
-            self.data.rare_db()?
-        } else {
-            self.data.unique_db()?
-        };
+    fn item_db_list(&self, kind: DbKind) -> Result<Vec<(Arc<Item>, f64)>> {
+        let db = self.data.item_db(kind)?;
         let (leagues, types) = leagues_and_types(db);
         let mut list: Vec<(&Arc<Item>, f64)> = db
             .values()
-            .filter(|i| self.item_db_matches(rare, i, &leagues, &types))
+            .filter(|i| self.item_db_matches(kind, i, &leagues, &types))
             .map(|i| (i, f64::NEG_INFINITY))
             .collect();
-        let stat = self.item_db_sort_stat(rare);
+        let stat = self.item_db_sort_stat(kind);
         if let Some(stat) = &stat {
             let info = &self.data.game.setup.weapon_type_info;
             let one_hand = |t: &str| info.get(t).map(|w| w.one_hand);
@@ -530,26 +523,25 @@ impl TypedSession<'_> {
         Ok(list.into_iter().map(|(i, p)| (i.clone(), p)).collect())
     }
 
-    /// A row's item (1-based)
-    /// A row's item, for a drag
-    pub(super) fn item_db_row_item(&self, rare: bool, sel: f64) -> Result<Option<Arc<Item>>> {
-        self.item_db_row(rare, Some(sel))
+    /// A row's item (1-based), for a drag
+    pub(super) fn item_db_row_item(&self, kind: DbKind, sel: f64) -> Result<Option<Arc<Item>>> {
+        self.item_db_row(kind, Some(sel))
     }
 
-    fn item_db_row(&self, rare: bool, index: Option<f64>) -> Result<Option<Arc<Item>>> {
+    fn item_db_row(&self, kind: DbKind, index: Option<f64>) -> Result<Option<Arc<Item>>> {
         let Some(i) = index.filter(|i| *i >= 1.0 && i.fract() == 0.0) else {
             return Ok(None);
         };
         Ok(self
-            .item_db_list(rare)?
+            .item_db_list(kind)?
             .get(i as usize - 1)
             .map(|(item, _)| item.clone()))
     }
 
     /// `SelectIndex(sel)`, then `OnSelClick` for a click: Ctrl adds the
     /// item and equips it, a double click opens it in the editor
-    fn item_db_select(&mut self, rare: bool, sel: f64, req: &J) -> Result<()> {
-        let Some(item) = self.item_db_row(rare, Some(sel))? else {
+    fn item_db_select(&mut self, kind: DbKind, sel: f64, req: &J) -> Result<()> {
+        let Some(item) = self.item_db_row(kind, Some(sel))? else {
             return Ok(());
         };
         if req["click"].as_bool() != Some(true) {
@@ -605,7 +597,7 @@ impl TypedSession<'_> {
 
     /// `controlTooltip` of a row: `AddValueTooltip`
     pub fn item_db_tooltip(&mut self, path: &str, index: Option<f64>) -> Result<J> {
-        let (rare, input) = parse(path).ok_or("no control")?;
+        let (kind, input) = parse(path).ok_or("no control")?;
         if input.is_some() {
             return Ok(super::tooltip::Tooltip::default().json());
         }
@@ -613,7 +605,7 @@ impl TypedSession<'_> {
         let mut tip = super::tooltip::Tooltip::default();
         let popups = self.ui.popups.as_array().map_or(0, Vec::len);
         if popups == 0
-            && let Some(item) = self.item_db_row(rare, index)?
+            && let Some(item) = self.item_db_row(kind, index)?
         {
             self.add_item_tooltip_mode(&mut tip, &item, None, true)?;
         }

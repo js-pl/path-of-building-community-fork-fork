@@ -19,6 +19,7 @@ pub fn sanitise_text(text: &Value) -> Value {
         (b"\xe2\x80\x93", "-"),
         (b"\xe2\x80\x94", "-"),
         (b"\xe2\x80\x95", "-"),
+        (b"\xe2\x80\x8b", ""),
         (b"\xe2\x88\x92", "-"),
         (b"\xc3\xa4", "a"),
         (b"\xc3\xb6", "o"),

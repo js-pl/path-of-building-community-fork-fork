@@ -6,7 +6,7 @@
 //! Not ported yet: the item warnings and the names of the skills items
 //! grant (`nameSpec`).
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::calc_override::{Override, REP_ITEM_ID, TOGGLE_ITEM_ID};
 use crate::calc_setup::WeaponTypeInfo;
@@ -41,6 +41,8 @@ pub struct ItemsInput<'a, 't> {
     pub node_mods: &'a [Mod],
     /// `env.configInput`
     pub config: &'a Inputs,
+    /// `configTab.modList`
+    pub config_mods: &'a [Mod],
     pub precision: &'a dyn Precision,
     /// `modDB.conditions.AffectedByEnergyBlade`
     pub energy_blade: Option<EnergyBlade<'a>>,
@@ -124,18 +126,7 @@ fn missing_anoints(item: &Item) -> usize {
     if max == 0 {
         return 0;
     }
-    let anoints = [
-        &item.enchant_mod_lines,
-        &item.scourge_mod_lines,
-        &item.implicit_mod_lines,
-        &item.explicit_mod_lines,
-        &item.crucible_mod_lines,
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|m| pat::is_match(&m.line, "Allocates ([a-zA-Z ]+)"))
-    .count();
-    max - anoints.min(max)
+    max - item.anoints().len().min(max)
 }
 
 /// What Energy Blade needs to replace the weapons
@@ -404,6 +395,11 @@ fn equip<'a>(
         {
             continue;
         }
+        if matches!(slot_name.as_str(), "Head" | "Body" | "Arm" | "Leg")
+            && !spec.tree.version.contains("3_30")
+        {
+            continue;
+        }
         if slot_name == "Ring 3" && !ring3 {
             continue;
         }
@@ -642,6 +638,27 @@ pub fn setup_items(input: &ItemsInput) -> Result<ItemsSetup> {
             });
         }
     }
+    // The Wickerman's limbs come after the gloves and boots they affect, so
+    // their mods are collected first (`equipmentBonusModDB`)
+    let is_bonus = |m: &&Mod| {
+        matches!(
+            m.name.as_str(),
+            "EffectOfBonusesFromGloves" | "EffectOfBonusesFromBoots"
+        )
+    };
+    let bonus_mods: Vec<Mod> = input
+        .node_mods
+        .iter()
+        .chain(input.config_mods)
+        .chain(
+            items
+                .values()
+                .filter(|i| typ(i) == "Viscera")
+                .flat_map(|i| i.mod_list.iter().flatten()),
+        )
+        .filter(is_bonus)
+        .cloned()
+        .collect();
     // `env.itemSlotIndex`: the number in the name of each item's slot
     let mut slot_index: HashMap<i64, f64> = HashMap::new();
     for slot in &input.tab.ordered_slots {
@@ -889,9 +906,9 @@ pub fn setup_items(input: &ItemsInput) -> Result<ItemsSetup> {
             "Gloves" => Some("EffectOfBonusesFromGloves"),
             "Boots" => Some("EffectOfBonusesFromBoots"),
             _ => None,
-        } && calc_mod(input.node_mods, name)? != 1.0
+        } && calc_mod(&bonus_mods, name)? != 1.0
         {
-            let scale = calc_mod(input.node_mods, name)? - 1.0;
+            let scale = calc_mod(&bonus_mods, name)? - 1.0;
             let mut combined = Vec::new();
             for m in src {
                 merge_mod(&mut combined, m.clone())?;
@@ -911,7 +928,10 @@ pub fn setup_items(input: &ItemsInput) -> Result<ItemsSetup> {
             out.set_cond(&key);
             out.class_restrictions.insert(key, class.clone());
         }
-        if !matches!(typ(item), "Jewel" | "Flask" | "Tincture" | "Graft") {
+        if !matches!(
+            typ(item),
+            "Jewel" | "Flask" | "Tincture" | "Graft" | "Viscera"
+        ) {
             count_item(&mut out, input, item, slot_name)?;
         }
     }
@@ -1026,8 +1046,12 @@ fn count_item(
     }
     let socketed = gem_sockets.min(gems.len());
     let mut colours = [0.0; 3];
+    let mut skill_gems = 0.0;
     for gem in &gems[..socketed] {
         let tags = &gem.gem.as_ref().unwrap().tags;
+        if !tags.contains("support") {
+            skill_gems += 1.0;
+        }
         for (i, tag) in ["strength", "dexterity", "intelligence"].iter().enumerate() {
             if tags.contains(*tag) {
                 colours[i] += 1.0;
@@ -1039,6 +1063,7 @@ fn count_item(
     out.set_mult(&format!("SocketedRedGemsIn{slot_name}"), colours[0]);
     out.set_mult(&format!("SocketedGreenGemsIn{slot_name}"), colours[1]);
     out.set_mult(&format!("SocketedBlueGemsIn{slot_name}"), colours[2]);
+    out.set_mult(&format!("SocketedSkillGemsIn{slot_name}"), skill_gems);
     out.set_mult(
         &format!("EmptySocketIn{slot_name}"),
         (gem_sockets as f64).min(e('R') + e('G') + e('B') + e('W')),

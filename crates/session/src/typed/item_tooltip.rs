@@ -3,7 +3,7 @@
 //! `oracle/api.lua`, with the stat comparisons of equipping the item in
 //! each slot it fits, or of toggling a flask or tincture.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::tooltip::{Outputs, Tooltip, cc, color, n};
 use super::{NOT_PORTED, Result, TypedSession};
@@ -76,6 +76,15 @@ fn changes_tree(item: &Item) -> bool {
         && (t("conqueredBy")
             || (item.jewel_radius_index.is_some()
                 && (t("intuitiveLeapLike") || t("impossibleEscapeKeystone"))))
+}
+
+/// The slot an item tooltip is for: none compares every slot the item
+/// fits, a name only says which slot to compare
+#[derive(Clone, Copy)]
+pub(super) enum TipSlot<'a> {
+    Any,
+    Slot(&'a Slot),
+    Named(&'a str),
 }
 
 /// A slot to compare in, with its calculation
@@ -179,7 +188,27 @@ impl<'d> TypedSession<'d> {
         slot: Option<&Slot>,
         db_mode: bool,
     ) -> Result<()> {
-        let rarity_code = color(&item.rarity).ok_or_else(|| unported("an item rarity"))?;
+        self.add_item_tooltip_in(tip, item, slot.map_or(TipSlot::Any, TipSlot::Slot), db_mode)
+    }
+
+    /// `ItemsTab:AddItemTooltip` with a slot, or the name of one
+    pub(super) fn add_item_tooltip_in(
+        &self,
+        tip: &mut Tooltip,
+        item: &Item,
+        tip_slot: TipSlot,
+        db_mode: bool,
+    ) -> Result<()> {
+        // A name has none of a slot's fields
+        let slot = match tip_slot {
+            TipSlot::Slot(s) => Some(s),
+            TipSlot::Any | TipSlot::Named(_) => None,
+        };
+        let mut rarity_code = color(&item.rarity).ok_or_else(|| unported("an item rarity"))?;
+        // The Wickerman's limbs have a title colour of their own
+        if item.base.as_ref().is_some_and(|b| b.typ == "Viscera") {
+            rarity_code = super::display_stats::VISCERA;
+        }
         tip.header = true;
         let (Some(base), Some(base_name)) = (&item.base, &item.base_name) else {
             let name = item.title.clone().unwrap_or_else(|| item.name.clone());
@@ -415,6 +444,18 @@ impl<'d> TypedSession<'d> {
             );
             tip.add_line(BIG, &line);
             self.add_buff_lines(tip, item);
+        } else if base.typ == "Viscera" {
+            let limb = [
+                ("viscera_arm", "Upper Limb"),
+                ("viscera_leg", "Lower Limb"),
+                ("viscera_head", "Head"),
+                ("viscera_body", "Torso"),
+            ]
+            .iter()
+            .find(|(tag, _)| base.tags.contains(*tag));
+            if let Some((_, name)) = limb {
+                tip.add_line(BIG, &format!("{GREY}{name}"));
+            }
         } else if item.typ.as_deref() == Some("Jewel") {
             if let Some(l) = item.limit {
                 tip.add_line(BIG, &format!("{GREY}Limited to: ^7{}", n(l)));
@@ -585,6 +626,18 @@ impl<'d> TypedSession<'d> {
             );
             tip.add_line(14.0, &line);
         }
+        let slot = match tip_slot {
+            TipSlot::Named(name) => {
+                let tab = &self.build.items;
+                match tab.ordered_slots.iter().find(|s| s.slot_name == name) {
+                    Some(s) => Some(s),
+                    // Only flasks and tinctures compare without a slot
+                    None if base.flask.is_none() && base.tincture.is_none() => return Ok(()),
+                    None => None,
+                }
+            }
+            _ => slot,
+        };
         self.add_item_stat_differences(tip, item, slot)
     }
 
@@ -1121,6 +1174,9 @@ impl<'d> TypedSession<'d> {
             let fd = item.flask_data.as_ref().ok_or("no flask data")?;
             let dur_inc = q("INC", false, "FlaskDuration")?;
             let mut effect_inc = q("INC", true, "FlaskEffect")?;
+            if item.base_name.as_deref() == Some("Iron Flask") {
+                effect_inc += q("INC", true, "IronFlaskEffect")?;
+            }
             let (mut life_dur, mut mana_dur) = (0.0, 0.0);
             if item.rarity == "MAGIC" && bf.life.is_none() && bf.mana.is_none() {
                 effect_inc += q("INC", true, "MagicUtilityFlaskEffect")?;
@@ -1133,6 +1189,7 @@ impl<'d> TypedSession<'d> {
                     let life_inc = q("INC", false, "FlaskLifeRecovery")?;
                     let life_more = q("MORE", false, "FlaskLifeRecovery")?;
                     let life_rate_inc = q("INC", false, "FlaskLifeRecoveryRate")?;
+                    let life_rate_more = q("MORE", false, "FlaskLifeRecoveryRate")?;
                     let instant = instant_perc + q("BASE", false, "LifeFlaskInstantRecovery")?;
                     let low = q("MORE", false, "FlaskLifeRecoveryLowLife")?;
                     let low_multi = if low > 1.0 {
@@ -1157,7 +1214,8 @@ impl<'d> TypedSession<'d> {
                     let es_grad = b * out("EnergyShieldRecoveryRateMod")?;
                     life_dur = duration * (1.0 + dur_inc / 100.0)
                         / (1.0 + rate_inc / 100.0)
-                        / (1.0 + life_rate_inc / 100.0);
+                        / (1.0 + life_rate_inc / 100.0)
+                        / life_rate_more;
                     let additional = need(fd, "lifeAdditional")?;
                     let full_life = matches!(
                         self.build.config.active().input.get("conditionFullLife"),

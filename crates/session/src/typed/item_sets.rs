@@ -2,13 +2,16 @@
 //! (`ItemsTab:OpenItemSetManagePopup`, `SkillsTab:OpenSkillSetManagePopup`,
 //! `ConfigTab:OpenConfigSetManagePopup`, with `ItemSetListControl`,
 //! `SkillSetListControl` and `ConfigSetListControl`): the sets' list with
-//! Copy, Delete, Rename and New, the name popup (`RenameSet`), the delete
-//! confirmation, a double click to activate a set, and an item set row's
-//! tooltip (`AddItemSetTooltip`). The shared item set list beside the item
+//! Copy, Delete, Rename and New, their name popups (`CreateItemSet`,
+//! `CopyItemSet`, `RenameItemSet` ...), the delete confirmation, a double
+//! click to activate a set, and an item set row's tooltip (`AddItemSetTooltip`). The shared item set list beside the item
 //! sets (`SharedItemSetListControl`) is empty: only dragging fills it. The
 //! skill and config set popups pass their list unnamed: it is `popup.1`.
+//! What the popups do is `ItemSetService`'s, `SkillsSetService`'s and
+//! `ConfigSetService`'s: the sets made, copied, renamed or deleted, a new or
+//! copied one active, then the loadouts synced.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::item_popups::{Deletion, ItemPopup};
 use super::tooltip::Tooltip;
@@ -48,6 +51,15 @@ impl SetKind {
             SetKind::Config => "Manage Config Sets",
         }
     }
+
+    /// The kind as the popups' titles name it
+    fn noun(self) -> &'static str {
+        match self {
+            SetKind::Item => "Item Set",
+            SetKind::Skill => "Skill Set",
+            SetKind::Config => "Config Set",
+        }
+    }
 }
 
 /// A Manage... popup: its list's selection (`selIndex`, `selValue`)
@@ -67,15 +79,21 @@ impl ManageSets {
     }
 }
 
-/// The name popup of a set (`RenameSet(set, addOnName)`)
+/// What the name popup's Save does
+#[derive(Clone, Copy, Debug)]
+enum NameFor {
+    New,
+    /// A copy of the set with this id
+    Copy(f64),
+    Rename(f64),
+}
+
+/// The name popup of a set (`Create...Set`, `Copy...Set`, `Rename...Set`);
+/// nothing changes before its Save
 #[derive(Clone, Debug)]
 pub struct RenameSet {
     kind: SetKind,
-    id: f64,
-    /// A new set, added to the list on Save, dropped on Cancel
-    add_on_name: bool,
-    /// Whether the set had a title (the popup's title)
-    titled: bool,
+    action: NameFor,
     buf: String,
     save_enabled: bool,
 }
@@ -117,7 +135,7 @@ impl<'d> TypedSession<'d> {
     }
 
     /// The sets' ids in the list's order
-    fn set_order(&self, kind: SetKind) -> Vec<f64> {
+    pub(super) fn set_order(&self, kind: SetKind) -> Vec<f64> {
         match kind {
             SetKind::Item => self.build.items.item_set_order_list.clone(),
             SetKind::Skill => self
@@ -143,7 +161,7 @@ impl<'d> TypedSession<'d> {
         }
     }
 
-    fn active_set(&self, kind: SetKind) -> f64 {
+    pub(super) fn active_set(&self, kind: SetKind) -> f64 {
         match kind {
             SetKind::Item => self.build.items.active_item_set_id,
             SetKind::Skill => self
@@ -175,7 +193,7 @@ impl<'d> TypedSession<'d> {
         }
     }
 
-    fn set_title(&self, kind: SetKind, id: f64) -> String {
+    pub(super) fn set_title(&self, kind: SetKind, id: f64) -> String {
         self.set_title_opt(kind, id)
             .flatten()
             .unwrap_or_else(|| "Default".into())
@@ -185,7 +203,7 @@ impl<'d> TypedSession<'d> {
         self.set_title_opt(kind, id).is_some()
     }
 
-    fn write_set_title(&mut self, kind: SetKind, id: f64, title: String) {
+    pub(super) fn write_set_title(&mut self, kind: SetKind, id: f64, title: String) {
         let k = id as i64;
         match kind {
             SetKind::Item => {
@@ -214,7 +232,13 @@ impl<'d> TypedSession<'d> {
         }
     }
 
-    fn remove_set(&mut self, kind: SetKind, id: f64) {
+    /// `Delete...Set(id, index)`: the set and its row; `activate_set` picks
+    /// another one if it was active
+    pub(super) fn remove_set(&mut self, kind: SetKind, id: f64, index: usize) -> Result<()> {
+        let order = self.set_order_mut(kind).ok_or("no sets")?;
+        if index >= 1 && index <= order.len() {
+            order.remove(index - 1);
+        }
         let k = id as i64;
         match kind {
             SetKind::Item => {
@@ -229,25 +253,46 @@ impl<'d> TypedSession<'d> {
                 Arc::make_mut(&mut self.build.config).config_sets.remove(&k);
             }
         }
+        self.set_keys[kind as usize].remove(k as u32);
+        Ok(())
     }
 
-    /// A free set id, from 1
-    fn free_set_id(&self, kind: SetKind) -> f64 {
+    /// The loaded sets' tables: the ids in the order the file has them
+    pub(super) fn load_set_keys(&mut self) {
+        for kind in [SetKind::Item, SetKind::Skill, SetKind::Config] {
+            let order = self.set_order(kind);
+            let keys = &mut self.set_keys[kind as usize];
+            *keys = Default::default();
+            for id in order {
+                keys.insert(id as u32, ());
+            }
+        }
+    }
+
+    /// `#sets + 1`: past one of the table's borders, which with a deleted
+    /// set's hole is not always the last
+    pub(super) fn next_set_id(&self, kind: SetKind) -> f64 {
+        self.set_keys[kind as usize].border() as f64 + 1.0
+    }
+
+    /// `CreateItemSet()`'s free id, from 1
+    pub(super) fn free_item_set_id(&self) -> f64 {
         let mut id = 1.0;
-        while self.set_exists(kind, id) {
+        while self.set_exists(SetKind::Item, id) {
             id += 1.0;
         }
         id
     }
 
-    /// `SetActive...Set(id)`
-    fn activate_set(&mut self, kind: SetKind, id: f64) -> Result<()> {
+    /// `SetActive...Set(id, true)`: the set active, but the loadouts not
+    /// synced. Without the id, the skill and config sets keep the active one
+    /// and the items take the first
+    pub(super) fn activate_set(&mut self, kind: SetKind, id: Option<f64>) -> Result<()> {
         match kind {
-            SetKind::Item => self.select_item_set(id)?,
-            SetKind::Skill => self.select_skill_set(Some(id))?,
-            SetKind::Config => self.select_config_set(id)?,
-        };
-        Ok(())
+            SetKind::Item => self.activate_item_set(id),
+            SetKind::Skill => self.activate_skill_set(id),
+            SetKind::Config => self.activate_config_set(id),
+        }
     }
 
     /// `describePopups` of a Manage... popup
@@ -318,8 +363,13 @@ impl<'d> TypedSession<'d> {
 
     /// `describePopups` of the name popup
     pub(super) fn describe_rename_set(&self, p: &RenameSet) -> J {
+        let title = match p.action {
+            NameFor::New => format!("Create {}", p.kind.noun()),
+            NameFor::Copy(_) => format!("Copy {}", p.kind.noun()),
+            NameFor::Rename(_) => format!("Rename {}", p.kind.noun()),
+        };
         json!({
-            "title": if p.titled { "Rename" } else { "Set Name" },
+            "title": title,
             "lines": [],
             "buttons": [
                 { "name": "cancel", "label": "Cancel", "enabled": true },
@@ -332,25 +382,32 @@ impl<'d> TypedSession<'d> {
         })
     }
 
-    /// `RenameSet(set, addOnName)`
-    fn open_rename_set(&mut self, kind: SetKind, id: f64, add_on_name: bool) {
-        let title = self.set_title_opt(kind, id).flatten();
+    /// The name popup, which holds the set's title, or a new one's; a
+    /// missing set to copy or rename is an error upstream
+    fn open_rename_set(&mut self, kind: SetKind, action: NameFor) -> Result<()> {
+        let buf = match action {
+            NameFor::New => format!("New {}", kind.noun()),
+            NameFor::Copy(id) | NameFor::Rename(id) => {
+                if !self.set_exists(kind, id) {
+                    return Err("attempt to index a nil value".into());
+                }
+                self.set_title(kind, id)
+            }
+        };
         self.editor.popups.insert(
             0,
             ItemPopup::RenameSet(Box::new(RenameSet {
                 kind,
-                id,
-                add_on_name,
-                titled: title.is_some(),
-                buf: title.unwrap_or_default(),
+                action,
+                buf,
                 save_enabled: false,
             })),
         );
+        Ok(())
     }
 
-    /// `New...Set()`
-    fn new_set(&mut self, kind: SetKind) -> Result<f64> {
-        let id = self.free_set_id(kind);
+    /// `New...Set(id, title)`, at the end of the list
+    pub(super) fn new_set(&mut self, kind: SetKind, id: f64, title: &str) -> Result<()> {
         match kind {
             SetKind::Item => {
                 let set = self.build.items.new_item_set(id);
@@ -367,12 +424,13 @@ impl<'d> TypedSession<'d> {
                 Arc::make_mut(&mut self.build.config).new_set(id, None, defaults);
             }
         }
-        Ok(id)
+        self.add_set(kind, id, title)
     }
 
-    /// Copy: the set under a free id (`copyTable`, deep)
-    fn copy_set(&mut self, kind: SetKind, src: f64) -> Result<f64> {
-        let id = self.free_set_id(kind);
+    /// `Copy...Set(id, title)`: the set (`copyTable`, deep) under the next
+    /// id, at the end of the list; its id
+    pub(super) fn copy_set(&mut self, kind: SetKind, src: f64, title: &str) -> Result<f64> {
+        let id = self.next_set_id(kind);
         let k = src as i64;
         let missing = "attempt to index a nil value";
         match kind {
@@ -394,7 +452,16 @@ impl<'d> TypedSession<'d> {
                 tab.config_sets.insert(id as i64, set);
             }
         }
+        self.add_set(kind, id, title)?;
         Ok(id)
+    }
+
+    /// A new set's title, key and row
+    fn add_set(&mut self, kind: SetKind, id: f64, title: &str) -> Result<()> {
+        self.write_set_title(kind, id, title.to_string());
+        self.set_keys[kind as usize].insert(id as u32, ());
+        self.set_order_mut(kind).ok_or("no sets")?.push(id);
+        Ok(())
     }
 
     /// `control` of the popup's list or its buttons
@@ -470,34 +537,30 @@ impl<'d> TypedSession<'d> {
                         && req["doubleClick"].as_bool() == Some(true)
                         && id != self.active_set(kind)
                     {
-                        self.activate_set(kind, id)?;
+                        self.deferred(|s| {
+                            s.activate_set(kind, Some(id))?;
+                            s.sync_loadouts()
+                        })?;
                     }
                 } else if let Some(key) = req["key"].as_str() {
                     match (key, p.sel_value) {
                         ("DELETE", Some(id)) => self.delete_set(p, id),
-                        ("F2", Some(id)) => self.open_rename_set(kind, id, false),
+                        ("F2", Some(id)) => self.open_rename_set(kind, NameFor::Rename(id))?,
                         _ => {}
                     }
                 } else {
                     return Err(format!("{NOT_PORTED}: control popup.{name}"));
                 }
             }
-            (false, Some("new")) => {
-                let id = self.new_set(kind)?;
-                self.open_rename_set(kind, id, true);
-            }
+            (false, Some("new")) => self.open_rename_set(kind, NameFor::New)?,
+            // Nothing selected indexes a missing set
             (false, Some("copy")) => {
-                // Nothing selected indexes a missing set
-                let src = p.sel_value.ok_or_else(missing)?;
-                let id = self.copy_set(kind, src)?;
-                self.open_rename_set(kind, id, true);
+                let id = p.sel_value.ok_or_else(missing)?;
+                self.open_rename_set(kind, NameFor::Copy(id))?;
             }
             (false, Some("rename")) => {
                 let id = p.sel_value.ok_or_else(missing)?;
-                if !self.set_exists(kind, id) {
-                    return Err(missing());
-                }
-                self.open_rename_set(kind, id, false);
+                self.open_rename_set(kind, NameFor::Rename(id))?;
             }
             (false, Some("delete")) => {
                 // `OnSelDelete(nil, nil)` indexes the missing set
@@ -520,22 +583,14 @@ impl<'d> TypedSession<'d> {
             "Are you sure you want to delete '{}'?",
             self.set_title(kind, id)
         );
-        let (title, lines) = match kind {
-            SetKind::Item => (
-                "Delete Item Set",
-                vec![
-                    question,
-                    "This will not delete any items used by the set.".into(),
-                ],
-            ),
-            // The skill sets' says item set too
-            SetKind::Skill => ("Delete Item Set", vec![question]),
-            SetKind::Config => ("Delete Config Set", vec![question]),
-        };
+        let mut lines = vec![question];
+        if kind == SetKind::Item {
+            lines.push("This will not delete any items used by the set.".into());
+        }
         self.editor.popups.insert(
             0,
             ItemPopup::Confirm {
-                title: title.into(),
+                title: format!("Delete {}", kind.noun()),
                 lines,
                 action: Deletion::Set { kind, index, id },
             },
@@ -550,29 +605,37 @@ impl<'d> TypedSession<'d> {
         })
     }
 
-    /// The confirmation's Delete
+    /// The confirmation's Delete (`Delete...Set(id, index)` of the service)
     pub(super) fn confirm_delete_set(
         &mut self,
         kind: SetKind,
         index: usize,
         id: f64,
     ) -> Result<()> {
-        let order = self.set_order_mut(kind).ok_or("no sets")?;
-        if index >= 1 && index <= order.len() {
-            order.remove(index - 1);
+        if self.set_order(kind).len() > 1 {
+            self.deferred(|s| {
+                s.remove_set(kind, id, index)?;
+                if id == s.active_set(kind) {
+                    let next = s.set_order(kind)[index.saturating_sub(1).max(1) - 1];
+                    s.activate_set(kind, Some(next))?;
+                }
+                s.end_set_change(kind)
+            })?;
         }
-        self.remove_set(kind, id);
         if let Some(m) = self.manage_popup_mut(kind) {
             m.sel_index = None;
             m.sel_value = None;
         }
-        if id == self.active_set(kind) {
-            let next = self
-                .set_order(kind)
-                .get(index.saturating_sub(1).max(1) - 1)
-                .copied()
-                .ok_or("no set")?;
-            self.activate_set(kind, next)?;
+        Ok(())
+    }
+
+    /// The end of a service's change: `AddUndoState()`, the loadouts synced,
+    /// and the item sets' calculated again
+    fn end_set_change(&mut self, kind: SetKind) -> Result<()> {
+        self.ui.unsaved = true;
+        self.sync_loadouts()?;
+        if kind == SetKind::Item {
+            self.rebuild()?;
         }
         Ok(())
     }
@@ -597,27 +660,28 @@ impl<'d> TypedSession<'d> {
         }
     }
 
-    /// The name popup's Save
+    /// The name popup's Save (`New...Set`, `Copy...Set` and `Rename...Set`
+    /// of the service): a new or copied set is active at once
     pub(super) fn rename_set_save(&mut self, p: &RenameSet) -> Result<()> {
-        self.write_set_title(p.kind, p.id, p.buf.clone());
-        self.ui.unsaved = true;
-        if p.add_on_name {
-            let order = self.set_order_mut(p.kind).ok_or("no sets")?;
-            order.push(p.id);
-            let n = order.len();
-            if let Some(m) = self.manage_popup_mut(p.kind) {
-                m.sel_index = Some(n);
-                m.sel_value = Some(p.id);
+        let kind = p.kind;
+        self.deferred(|s| {
+            match p.action {
+                NameFor::New => {
+                    let id = match kind {
+                        SetKind::Item => s.free_item_set_id(),
+                        _ => s.next_set_id(kind),
+                    };
+                    s.new_set(kind, id, &p.buf)?;
+                    s.activate_set(kind, Some(id))?;
+                }
+                NameFor::Copy(id) => {
+                    let id = s.copy_set(kind, id, &p.buf)?;
+                    s.activate_set(kind, Some(id))?;
+                }
+                NameFor::Rename(id) => s.write_set_title(kind, id, p.buf.clone()),
             }
-        }
-        Ok(())
-    }
-
-    /// The name popup's Cancel
-    pub(super) fn rename_set_cancel(&mut self, p: &RenameSet) {
-        if p.add_on_name {
-            self.remove_set(p.kind, p.id);
-        }
+            s.end_set_change(kind)
+        })
     }
 
     /// `controlTooltip` of the Items tab's set drop-down: its `tooltipFunc`

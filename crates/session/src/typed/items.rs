@@ -3,10 +3,11 @@
 //! items tab (`ItemsTab:UpdateSockets`, `ItemSlotControl:SetSelItemId`,
 //! `ItemsTab:DeleteItem`, `SetActiveItemSet`).
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{Result, TypedSession, num};
 use engine::item::Item;
+use engine::items_tab::{Slot, slot_on_tree};
 use serde_json::{Map, Value as J, json};
 use std::sync::Arc;
 
@@ -84,10 +85,43 @@ impl<'d> TypedSession<'d> {
             && match s.weapon_set {
                 Some(1) => !second,
                 Some(2) => second,
-                _ if name == "Graft 1" || name == "Graft 2" => spec.tree.version.contains("3_27"),
                 _ if name == "Ring 3" => ring3,
-                _ => true,
+                _ => slot_on_tree(name, &spec.tree.version),
             }
+    }
+
+    /// `GetComparisonSlotNameForItem(item, true)`: the slot to compare an
+    /// edited item in. The slot of the item and weapon set in use that
+    /// holds it, for a jewel the first empty socket, else its primary slot.
+    pub(super) fn comparison_slot(&self, item: &Item) -> String {
+        let tab = &self.build.items;
+        let ring3 = self
+            .main
+            .sidebar
+            .as_ref()
+            .is_some_and(|s| s.additional_ring_slot);
+        let first = |fits: &dyn Fn(&Slot) -> bool| {
+            tab.ordered_slots
+                .iter()
+                .enumerate()
+                .find(|(i, s)| fits(s) && self.slot_shown(*i, ring3))
+                .map(|(_, s)| s.slot_name.clone())
+        };
+        if let Some(name) = first(&|s| item.id == Some(s.sel_item_id)) {
+            return name;
+        }
+        if item.typ.as_deref() == Some("Jewel")
+            && let Some(name) =
+                first(&|s| s.sel_item_id == 0.0 && self.valid_for_slot(item, &s.slot_name))
+        {
+            return name;
+        }
+        let name = item.primary_slot();
+        if tab.active_item_set().use_second_weapon_set && (name == "Weapon 1" || name == "Weapon 2")
+        {
+            return format!("{name} Swap");
+        }
+        name
     }
 
     /// Whether an item goes in a slot (`IsItemValidForSlot`)
@@ -293,16 +327,22 @@ impl<'d> TypedSession<'d> {
 
     /// `selectItemSet`: `ItemsTab:SetActiveItemSet(id)`
     pub fn select_item_set(&mut self, id: f64) -> Result<J> {
+        self.deferred(|s| {
+            s.activate_item_set(Some(id))?;
+            s.sync_loadouts()
+        })?;
+        Ok(json!([]))
+    }
+
+    /// `SetActiveItemSet(id, true)`: the set, or the first without one
+    pub(super) fn activate_item_set(&mut self, id: Option<f64>) -> Result<()> {
         let tab = &mut self.build.items;
-        let id = if tab.item_sets.contains_key(&(id as i64)) && id.fract() == 0.0 {
-            id
-        } else {
-            *tab.item_set_order_list.first().ok_or("no item set")?
+        let id = match id {
+            Some(id) if tab.item_sets.contains_key(&(id as i64)) && id.fract() == 0.0 => id,
+            _ => *tab.item_set_order_list.first().ok_or("no item set")?,
         };
         tab.active_item_set_id = id;
         self.populate_slots();
-        self.sync_loadouts()?;
-        self.rebuild()?;
-        Ok(json!([]))
+        self.rebuild()
     }
 }

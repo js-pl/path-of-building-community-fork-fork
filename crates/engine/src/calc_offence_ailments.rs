@@ -2,7 +2,7 @@
 //! chances to inflict ailments, bleed, poison and ignite damage,
 //! non-damaging ailments, knockback, stun and impale.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 // Lua's `math.min` and `math.max`, which `clamp` is not for NaN
 #![allow(clippy::manual_clamp)]
@@ -860,6 +860,7 @@ impl<'a> Perform<'a> {
                         use_res: true,
                         invert_chance: None,
                         effective_resist: None,
+                        inverted_resist: 0.0,
                     });
                     self.bd(o.actor).unwrap().set_lines("BleedEffMult", l);
                 }
@@ -1724,10 +1725,10 @@ impl<'a> Perform<'a> {
             self.set_po(o, "ChillDurationMod", (1.0 + inc_d / 100.0) * more_d);
             let chill = &self.data().non_damaging_ailment["Chill"];
             let (max, default) = (chill.max, chill.default.unwrap_or(f64::NAN));
-            let max = self
-                .c
-                .override_num(list, None, &["ChillMax"])?
-                .unwrap_or(max);
+            let max = match self.c.override_num(list, None, &["ChillMax"])? {
+                Some(v) => v,
+                None => max + self.c.base(list, None, &["ChillMax"])?,
+            };
             let source = m_min(max, (default * effect).floor());
             self.set_po(o, "ChillSourceEffect", source);
             if let Some(b) = self.bd(o.actor) {
@@ -2113,7 +2114,8 @@ impl<'a> Perform<'a> {
             if min != max {
                 l.push(sf!("(minimum: %.2fs, maximum: %.2fs)", min, max));
             }
-            let enemy_speed = self.action_speed_mod(crate::calc::ENEMY)?;
+            let enemy = self.c.actors.actors[o.actor].enemy.ok_or("no enemy")?;
+            let enemy_speed = self.action_speed_mod(enemy)?;
             if enemy_speed != 1.0 {
                 l.push(sf!("/ %.2f ^8(enemy action speed)", enemy_speed));
                 l.push(sf!(

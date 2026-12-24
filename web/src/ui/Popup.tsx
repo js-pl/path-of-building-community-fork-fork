@@ -1,9 +1,39 @@
-import type { Popup } from "../engine/types";
+import type { MinionStats, Popup } from "../engine/types";
 import type { TabProps } from "../app";
 import { ColorText, stripColors } from "./ColorText";
 import { Dialog } from "./Dialog";
 import { Answer } from "./Field";
 import { ControlView } from "./Control";
+
+const MINION_STATS: [keyof MinionStats, string][] = [
+  ["life", "Life"],
+  ["energyShield", "Energy Shield"],
+  ["armour", "Armour"],
+  ["evasion", "Evasion"],
+  ["block", "Block"],
+  ["resists", "Resists"],
+  ["movementSpeed", "Movement Speed"],
+];
+
+function MinionStatsView({ minion }: { minion: MinionStats }) {
+  return (
+    <div class="minion-stats">
+      <h4>
+        <ColorText text={minion.name} />
+      </h4>
+      <dl>
+        {MINION_STATS.map(([key, label]) => (
+          <div key={key}>
+            <dt>{label}</dt>
+            <dd>
+              <ColorText text={String(minion[key])} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
 
 export function PopupView({
   popup,
@@ -29,6 +59,7 @@ export function PopupView({
           />
         ))}
       </Answer.Provider>
+      {popup.minion ? <MinionStatsView minion={popup.minion} /> : null}
       <div class="buttons">
         {popup.buttons.map((b) => (
           <button

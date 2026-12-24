@@ -2,7 +2,7 @@
 //! ailment stats combined, decay, burning ground, the skill's damage over
 //! time, costs per second and the combined DPS.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 // Lua's `math.min` and `math.max`, which `clamp` is not for NaN
 #![allow(clippy::manual_clamp)]
@@ -521,13 +521,22 @@ impl<'a> Perform<'a> {
                     _ => speed,
                 }) / repeats
             };
+            let refund = if used == "Mana"
+                && self
+                    .c
+                    .flag(list, Some(&skill_cfg), &["Every2UseManaCostRefund"])?
+            {
+                0.5
+            } else {
+                1.0
+            };
             self.c.set_out_val(
                 actor,
                 &format!("{used}PerSecondHasCost"),
                 OutVal::Bool(true),
             );
             let v = g(self, &format!("{used}PerSecondCost")).unwrap_or(0.0)
-                + g(self, &format!("{resource}Cost")).unwrap_or(f64::NAN) * use_speed;
+                + g(self, &format!("{resource}Cost")).unwrap_or(f64::NAN) * use_speed * refund;
             self.c.set_out(actor, &format!("{used}PerSecondCost"), v);
             if let Some(b) = self.bd(actor) {
                 let mut l = b
@@ -537,6 +546,9 @@ impl<'a> Perform<'a> {
                     .clone();
                 l.pop();
                 l.push(sf!(&format!("x %.2f ^8({time_type} speed)"), use_speed));
+                if refund != 1.0 {
+                    l.push(sf!("x %g ^8(refunded every second use)", refund));
+                }
                 l.push(sf!("= %.2f per second", v));
                 b.set_lines(format!("{used}PerSecondCost"), l);
             }
@@ -575,6 +587,7 @@ impl<'a> Perform<'a> {
             use_res: true,
             invert_chance: None,
             effective_resist: None,
+            inverted_resist: 0.0,
         }))
     }
 

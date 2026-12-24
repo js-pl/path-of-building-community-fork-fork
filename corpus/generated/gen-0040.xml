@@ -5,9 +5,9 @@
 		<PlayerStat stat="AverageBurstDamage" value="0"/>
 		<PlayerStat stat="Speed" value="0.96"/>
 		<PlayerStat stat="PreEffectiveCritChance" value="43.5"/>
-		<PlayerStat stat="CritChance" value="15.66"/>
+		<PlayerStat stat="CritChance" value="16.095"/>
 		<PlayerStat stat="CritMultiplier" value="1"/>
-		<PlayerStat stat="HitChance" value="36"/>
+		<PlayerStat stat="HitChance" value="37"/>
 		<PlayerStat stat="TotalDPS" value="0"/>
 		<PlayerStat stat="TotalDot" value="0"/>
 		<PlayerStat stat="WithBleedDPS" value="0"/>
@@ -22,54 +22,54 @@
 		<PlayerStat stat="ManaPercentCost" value="0"/>
 		<PlayerStat stat="ManaPerSecondCost" value="0"/>
 		<PlayerStat stat="ManaPercentPerSecondCost" value="0"/>
-		<PlayerStat stat="LifeCost" value="20"/>
+		<PlayerStat stat="LifeCost" value="15"/>
 		<PlayerStat stat="LifePercentCost" value="0"/>
-		<PlayerStat stat="LifePerSecondCost" value="19.2"/>
+		<PlayerStat stat="LifePerSecondCost" value="14.4"/>
 		<PlayerStat stat="LifePercentPerSecondCost" value="0"/>
 		<PlayerStat stat="ESCost" value="0"/>
 		<PlayerStat stat="ESPerSecondCost" value="0"/>
 		<PlayerStat stat="ESPercentPerSecondCost" value="0"/>
 		<PlayerStat stat="RageCost" value="0"/>
 		<PlayerStat stat="SoulCost" value="0"/>
-		<PlayerStat stat="Str" value="94"/>
+		<PlayerStat stat="Str" value="104"/>
 		<PlayerStat stat="ReqStr" value="293"/>
-		<PlayerStat stat="Dex" value="94"/>
+		<PlayerStat stat="Dex" value="104"/>
 		<PlayerStat stat="ReqDex" value="111"/>
-		<PlayerStat stat="Int" value="312"/>
-		<PlayerStat stat="ReqInt" value="129"/>
+		<PlayerStat stat="Int" value="322"/>
+		<PlayerStat stat="ReqInt" value="117"/>
 		<PlayerStat stat="Devotion" value="0"/>
-		<PlayerStat stat="TotalEHP" value="1858.930890559"/>
-		<PlayerStat stat="PhysicalMaximumHitTaken" value="2944"/>
-		<PlayerStat stat="LightningMaximumHitTaken" value="1521"/>
-		<PlayerStat stat="FireMaximumHitTaken" value="1406"/>
-		<PlayerStat stat="ColdMaximumHitTaken" value="1406"/>
-		<PlayerStat stat="ChaosMaximumHitTaken" value="1056"/>
-		<PlayerStat stat="MainHandAccuracy" value="382"/>
-		<PlayerStat stat="Life" value="1986"/>
+		<PlayerStat stat="TotalEHP" value="1797.5288605188"/>
+		<PlayerStat stat="PhysicalMaximumHitTaken" value="2926"/>
+		<PlayerStat stat="LightningMaximumHitTaken" value="1456"/>
+		<PlayerStat stat="FireMaximumHitTaken" value="1345"/>
+		<PlayerStat stat="ColdMaximumHitTaken" value="1345"/>
+		<PlayerStat stat="ChaosMaximumHitTaken" value="1074"/>
+		<PlayerStat stat="MainHandAccuracy" value="402"/>
+		<PlayerStat stat="Life" value="1992"/>
 		<PlayerStat stat="Spec:LifeInc" value="18"/>
-		<PlayerStat stat="LifeUnreserved" value="1489"/>
-		<PlayerStat stat="LifeRecoverable" value="1489"/>
-		<PlayerStat stat="LifeUnreservedPercent" value="74.974823766365"/>
+		<PlayerStat stat="LifeUnreserved" value="1300"/>
+		<PlayerStat stat="LifeRecoverable" value="1300"/>
+		<PlayerStat stat="LifeUnreservedPercent" value="65.261044176707"/>
 		<PlayerStat stat="LifeRegenRecovery" value="0"/>
 		<PlayerStat stat="LifeLeechGainRate" value="0"/>
 		<PlayerStat stat="Mana" value="0"/>
 		<PlayerStat stat="Spec:ManaInc" value="132"/>
 		<PlayerStat stat="ManaRegenRecovery" value="11.2"/>
 		<PlayerStat stat="ManaLeechGainRate" value="0"/>
-		<PlayerStat stat="EnergyShield" value="367"/>
-		<PlayerStat stat="EnergyShieldRecoveryCap" value="367"/>
+		<PlayerStat stat="EnergyShield" value="316"/>
+		<PlayerStat stat="EnergyShieldRecoveryCap" value="316"/>
 		<PlayerStat stat="Spec:EnergyShieldInc" value="20"/>
 		<PlayerStat stat="EnergyShieldRegenRecovery" value="0"/>
 		<PlayerStat stat="EnergyShieldLeechGainRate" value="0"/>
 		<PlayerStat stat="Ward" value="0"/>
 		<PlayerStat stat="RageRegenRecovery" value="0"/>
-		<PlayerStat stat="Evasion" value="491"/>
+		<PlayerStat stat="Evasion" value="499"/>
 		<PlayerStat stat="Spec:EvasionInc" value="0"/>
 		<PlayerStat stat="MeleeEvadeChance" value="0"/>
 		<PlayerStat stat="ProjectileEvadeChance" value="0"/>
 		<PlayerStat stat="Armour" value="8638"/>
 		<PlayerStat stat="Spec:ArmourInc" value="0"/>
-		<PlayerStat stat="PhysicalDamageReduction" value="43"/>
+		<PlayerStat stat="PhysicalDamageReduction" value="45"/>
 		<PlayerStat stat="EffectiveBlockChance" value="8"/>
 		<PlayerStat stat="EffectiveSpellBlockChance" value="19"/>
 		<PlayerStat stat="AttackDodgeChance" value="0"/>
@@ -81,7 +81,7 @@
 		<PlayerStat stat="ColdResistOverCap" value="0"/>
 		<PlayerStat stat="LightningResist" value="-19"/>
 		<PlayerStat stat="LightningResistOverCap" value="0"/>
-		<PlayerStat stat="ChaosResist" value="-41"/>
+		<PlayerStat stat="ChaosResist" value="-33"/>
 		<PlayerStat stat="ChaosResistOverCap" value="0"/>
 		<PlayerStat stat="EffectiveMovementSpeedMod" value="1.2"/>
 		<PlayerStat stat="FullDPS" value="0"/>
@@ -152,13 +152,13 @@
 	<Config activeConfigSet="1">
 		<ConfigSet id="1">
 			<Input boolean="true" name="aspectOfTheCatCatsStealth"/>
+			<Input boolean="true" name="buffBloodShrineOfBats"/>
 			<Input boolean="true" name="conditionEnemyLifeHigherThanPlayer"/>
-			<Input boolean="true" name="conditionEnemyMaimed"/>
-			<Input name="meleeDistance" number="2"/>
-			<Input name="multiplierFreezeShockIgniteOnEnemy" number="4"/>
-			<Input name="multiplierIgniteAppliedRecently" number="5"/>
-			<Input name="skillChainCount" number="2"/>
-			<Input name="skillForkCount" number="10"/>
+			<Input boolean="true" name="conditionEnemyOnBrittleGround"/>
+			<Input boolean="true" name="conditionEnemyOnSappedGround"/>
+			<Input boolean="true" name="conditionIgnitedEnemyRecently"/>
+			<Input boolean="true" name="minionsUsePowerCharges"/>
+			<Input name="skillForkCount" number="2"/>
 			<Placeholder name="ScorchStacks" number="1"/>
 			<Placeholder name="ShockStacks" number="1"/>
 			<Placeholder name="aspectOfLunarisLunarProtection" number="8"/>
@@ -326,7 +326,7 @@ Quality: 20
 Sockets: G-G-G-G
 LevelReq: 59
 Implicits: 0
-Grants Level 20 Aspect of the Avian Skill
+Grants Level 20 Aspect of the Avian
 {range:0.5}(100-150)% increased Armour and Evasion
 {range:0.5}(20-30)% increased Movement Speed
 {range:0.5}+(-2-2) seconds to Avian&apos;s Flight Duration
@@ -381,23 +381,27 @@ Implicits: 1
 		</Item>
 		<Item id="8">
 			Rarity: UNIQUE
-The Selfish Shepherd
-Nameless Ring
-League: Settlers of Kalguur
-LevelReq: 50
+The Sundered Will
+Fugitive Ring
+LevelReq: 42
 Implicits: 2
-50% increased Elemental Ailment Duration on you
-50% reduced Effect of Curses on you
-Grants level 20 Affliction
-{tags:caster,speed}{range:0.5}(6-12)% increased Cast Speed
-{tags:defences}{range:0.5}+(30-60) to maximum Energy Shield
-{tags:resistance}{range:0.5}+(7-19)% to Chaos Resistance
+{tags:resistance}+2% to maximum Chaos Resistance
+{tags:resistance}Cannot roll Modifiers of Non-Chaos Damage Types
+{tags:attribute}{range:0.5}+(7-13) to all Attributes
+{tags:chaos_damage}{range:0.5}Adds (7-11) to (17-23) Chaos Damage
+{tags:resistance}{range:0.5}+(13-29)% to Chaos Resistance
+{range:0.5}(20-30)% increased Area of Effect of Aura Skills
+{range:0.5}(20-35)% reduced Reservation Efficiency of Skills
+{range:0.5}Increases and Reductions to Chaos Damage also apply to Effect of
+Auras from Chaos Skills at (10-15)% of their value, up to a maximum of 150%
 			<ModRange id="1" range="0.5"/>
 			<ModRange id="2" range="0.5"/>
 			<ModRange id="3" range="0.5"/>
 			<ModRange id="4" range="0.5"/>
 			<ModRange id="5" range="0.5"/>
 			<ModRange id="6" range="0.5"/>
+			<ModRange id="7" range="0.5"/>
+			<ModRange id="8" range="0.5"/>
 		</Item>
 		<Item id="9">
 			Rarity: RARE
@@ -412,7 +416,7 @@ Suffix: None
 Suffix: None
 LevelReq: 79
 Implicits: 1
-{tags:defences,energy_shield}{range:0.5}+(60-80) to maximum Energy Shield
+{tags:defences,energy_shield}{range:0.5}+(60-100) to maximum Energy Shield
 {tags:defences,energy_shield}{prefix}+41 to maximum Energy Shield
 			<ModRange id="1" range="0.5"/>
 			<ModRange id="2" range="0.5"/>
@@ -504,8 +508,9 @@ Melee Strike Skills deal Splash Damage to surrounding targets
 			<ModRange id="3" range="0.5"/>
 			<ModRange id="4" range="0.5"/>
 		</Item>
-		<ItemSet id="1" useSecondWeaponSet="nil">
+		<ItemSet id="1" title="Default" useSecondWeaponSet="nil">
 			<Slot itemId="6" itemPbURL="" name="Amulet"/>
+			<Slot itemId="0" itemPbURL="" name="Arm"/>
 			<Slot itemId="9" itemPbURL="" name="Belt"/>
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 1"/>
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 2"/>
@@ -513,6 +518,7 @@ Melee Strike Skills deal Splash Damage to surrounding targets
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 4"/>
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 5"/>
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 6"/>
+			<Slot itemId="0" itemPbURL="" name="Body"/>
 			<Slot itemId="3" itemPbURL="" name="Body Armour"/>
 			<Slot itemId="0" itemPbURL="" name="Body Armour Abyssal Socket 1"/>
 			<Slot itemId="0" itemPbURL="" name="Body Armour Abyssal Socket 2"/>
@@ -541,6 +547,7 @@ Melee Strike Skills deal Splash Damage to surrounding targets
 			<Slot itemId="0" itemPbURL="" name="Gloves Abyssal Socket 6"/>
 			<Slot itemId="0" itemPbURL="" name="Graft 1"/>
 			<Slot itemId="0" itemPbURL="" name="Graft 2"/>
+			<Slot itemId="0" itemPbURL="" name="Head"/>
 			<Slot itemId="2" itemPbURL="" name="Helmet"/>
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 1"/>
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 2"/>
@@ -548,6 +555,7 @@ Melee Strike Skills deal Splash Damage to surrounding targets
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 4"/>
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 5"/>
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 6"/>
+			<Slot itemId="0" itemPbURL="" name="Leg"/>
 			<Slot itemId="7" itemPbURL="" name="Ring 1"/>
 			<Slot itemId="8" itemPbURL="" name="Ring 2"/>
 			<Slot itemId="0" itemPbURL="" name="Ring 3"/>
@@ -592,7 +600,7 @@ Melee Strike Skills deal Splash Damage to surrounding targets
 			<Skill enabled="true" includeInFullDPS="nil" label="Main" mainActiveSkill="1" mainActiveSkillCalcs="1">
 				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SkillGemEarthshatter" level="20" nameSpec="Earthshatter of Prominence" quality="23" skillId="EarthshatterAltY" skillPart="1" skillPartCalcs="1" variantId="EarthshatterAltY"/>
 				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemAddedColdDamage" level="20" nameSpec="Added Cold Damage" quality="0" skillId="SupportAddedColdDamage" variantId="SupportAddedColdDamage"/>
-				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemLightningPenetrationPlus" level="6" nameSpec="Awakened Lightning Penetration" quality="20" skillId="SupportAwakenedLightningPenetration" variantId="SupportAwakenedLightningPenetration"/>
+				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemMeleeSplashPlus" level="6" nameSpec="Awakened Melee Splash" quality="20" skillId="SupportAwakenedMeleeSplash" variantId="SupportAwakenedMeleeSplash"/>
 			</Skill>
 			<Skill enabled="true" includeInFullDPS="nil" label="Aura" mainActiveSkill="nil" mainActiveSkillCalcs="nil">
 				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SkillGemVaalSmite" level="20" nameSpec="Vaal Smite of Divine Judgement" quality="20" skillId="VaalSmite" skillPart="1" variantId="VaalSmiteAltX"/>
@@ -600,13 +608,10 @@ Melee Strike Skills deal Splash Damage to surrounding targets
 			<Skill enabled="true" includeInFullDPS="nil" label="" mainActiveSkill="nil" mainActiveSkillCalcs="nil" slot="Boots" source="Item:5:Saqawal&apos;s Talons, Hydrascale Boots">
 				<Gem count="nil" enableGlobal1="true" enableGlobal2="nil" enabled="true" level="20" nameSpec="Aspect of the Avian" quality="0" skillId="AspectOfTheAvian"/>
 			</Skill>
-			<Skill enabled="true" includeInFullDPS="nil" label="" mainActiveSkill="nil" mainActiveSkillCalcs="nil" slot="Ring 2" source="Item:8:The Selfish Shepherd, Nameless Ring">
-				<Gem count="nil" enableGlobal1="true" enableGlobal2="nil" enabled="true" level="20" nameSpec="Affliction" quality="0" skillId="Affliction"/>
-			</Skill>
 		</SkillSet>
 	</Skills>
 	<Tree activeSpec="1">
-		<Spec ascendClassId="0" classId="3" clusterHashFormatVersion="2" masteryEffects="{13862,55886},{26608,32279},{28680,33089},{32509,61071},{53188,64642}" nodes="739,1031,1346,1957,2292,4184,4367,4397,4977,5456,6949,7388,7688,7918,7938,8135,8302,8624,9432,10115,10490,11128,11420,11551,11659,12852,13009,13559,13753,13862,15081,15117,15711,16790,17569,17579,18174,18359,18866,19374,19635,20528,21075,21678,21934,22062,22315,22972,24229,24362,25222,26608,27163,27203,27611,27929,28680,29033,29781,30225,31875,32024,32431,32509,33296,33779,34098,34157,34661,35214,36542,36634,36774,37569,38148,38805,38900,40075,40351,40366,40637,42760,43000,44184,44562,44723,44955,46340,46469,47251,48362,48514,49534,49588,50472,50826,51954,53188,53279,53493,53957,54447,54657,54954,55643,55804,56029,56158,57226,57264,59650,60388,60398,60554,60648,60989,61264,61419,61804,63067,63903" secondaryAscendClassId="16" treeVersion="3_29">
+		<Spec ascendClassId="0" classId="3" clusterHashFormatVersion="2" masteryEffects="{13862,55886},{26608,32279},{28680,33089},{32509,61071},{53188,64642}" nodes="739,1031,1346,1957,2292,4184,4367,4397,4977,5456,6949,7388,7688,7918,7938,8135,8302,8624,9432,10115,10490,11128,11420,11551,11659,12852,13009,13559,13753,13862,15081,15117,15711,16790,17569,17579,18174,18359,18866,19374,19635,20528,21075,21678,21934,22062,22315,22972,24229,24362,25222,26608,27163,27203,27611,27929,28680,29033,29781,30225,31875,32024,32431,32509,33296,33779,34098,34157,34661,35214,36542,36634,36774,37569,38148,38805,38900,40075,40351,40366,40637,42760,43000,44184,44562,44723,44955,46340,46469,47251,48362,48514,49534,49588,50472,50826,51954,53188,53279,53493,53957,54447,54657,54954,55643,55804,56029,56158,57226,57264,59650,60388,60398,60554,60648,60989,61264,61419,61804,63067,63903" secondaryAscendClassId="16" treeVersion="3_30">
 			<URL>
 				https://www.pathofexile.com/passive-skill-tree/AAAABgNAdwLjBAcFQgelCPQQWBEPES0TcRVQGyUc3B4IHu4fAh_HIG4hsCTYJ4Mo-it4LJwtHy2LMjQy0TT3Nbk2JjrpOw09X0GWRKFEq0b-R7dJskuuTLNQMFJTVK5VrlYuVytZvF6lXypihmfwahtqQ2vbbRlwCHFpdFV2EXyDfRh-r379ghCD84UyhW2HZY6-jxqPppLBlQSXlZf0nIudn52unr2nCKf4rJiuEq6zr5u1BLWFuJO86r2CwX7BtMUoxorK8s_E0B_Q9dLF1YHWqtlb2fza3dte34rfsOkC6-Tr7uyK7OjuPe9Q7-vxbPZb-Z8ABdpONiZ-F2fwgUFwCO6Pfv38gs_E
 			</URL>

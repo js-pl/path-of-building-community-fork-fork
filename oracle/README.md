@@ -91,7 +91,8 @@ Encoding:
   Number keys become strings. An empty table is `{}`.
 - `sourceGem` and `sourceItem` (in `ReqStrItem` and friends) point at game
   objects; they are written as `{"$gem": nameSpec}` and `{"$item": name}`, the
-  names upstream shows for them.
+  names upstream shows for them. `sourceSkill`, the active skill whose modifiers
+  apply to a gem's requirement, is left out.
 - Anything else that is not plain data (functions, cycles, class instances)
   makes the dumper fail, so new kinds of output cannot slip through unnoticed.
 

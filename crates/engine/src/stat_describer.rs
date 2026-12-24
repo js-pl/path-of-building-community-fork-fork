@@ -3,7 +3,7 @@
 //! tab's quality tooltip asks it of a gem's quality stats. The game data
 //! keeps the descriptions of those stats only.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::breakdown::{Arg, lua_format};
 use crate::pat;
@@ -493,6 +493,16 @@ fn apply_special(val: &mut [(f64, f64, &'static str)], k: &str, v: usize) -> Res
         }
         "display_indexable_non_active_support" => {
             return Err("a support's name by its index (Data.PearlSupports)".into());
+        }
+        "atlas_exile_citadel_index"
+        | "elder_guardian_index"
+        | "fishing_hook_type"
+        | "fishing_lure_type"
+        | "minion_doubling_type"
+        | "passive_jewel_radius"
+        | "pelagic_pearl_slot"
+        | "shaper_apparition_ability" => {
+            return Err("a value's name (Data.StatDescriptionFormatters)".into());
         }
         // `reminderstring`, `canonical_line`, ...: nothing; an unknown
         // function only prints a message
