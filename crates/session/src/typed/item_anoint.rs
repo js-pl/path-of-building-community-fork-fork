@@ -7,7 +7,7 @@
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::item_popups::ItemPopup;
-use super::{NOT_PORTED, Result, TypedSession};
+use super::{NOT_PORTED, Result, TypedSession, UPSTREAM_ERROR};
 use engine::calc_override::Override;
 use engine::calculator::MiscCalculator;
 use engine::compare;
@@ -17,6 +17,11 @@ use engine::pat::{gsub, is_match, lower, match_or_pattern};
 use engine::power::{PowerStat, mod_key, power_stats};
 use engine::tree::Node;
 use serde_json::{Value as J, json};
+
+/// The popup of an empty editor opens, but nothing can be anointed
+fn no_item() -> String {
+    format!("{UPSTREAM_ERROR}attempt to index field 'displayItem' (a nil value)")
+}
 
 /// The sort list (`BuildSortOrder`): label and power stat, `None` for Name
 fn sort_list() -> Vec<(String, Option<PowerStat>)> {
@@ -49,9 +54,6 @@ pub struct AnointPopup {
 impl<'d> TypedSession<'d> {
     /// `ItemsTab:AnointDisplayItem(enchantSlot)`
     pub(super) fn anoint_display_item(&mut self, slot: usize) -> Result<()> {
-        if self.display_item.is_none() {
-            return Err(format!("{NOT_PORTED}: anointing without an item"));
-        }
         let mut p = AnointPopup {
             slot,
             search: String::new(),
@@ -68,18 +70,13 @@ impl<'d> TypedSession<'d> {
     /// `anointItem(node)`: the display item with the slot's enchantment
     /// replaced by the node's, or removed
     pub(super) fn anoint_item(&self, slot: usize, node: Option<&Node>) -> Result<Item> {
-        let display = self.display_item.as_ref().ok_or("no item in the editor")?;
+        let display = self.display_item.as_ref().ok_or_else(no_item)?;
         let mut item = Item::new(&self.data.item_context(), &display.build_raw(), None, false)?;
         item.id = display.id;
         if item.enchant_mod_lines.len() >= slot {
             item.enchant_mod_lines.remove(slot - 1);
         }
         if let Some(node) = node {
-            if slot > item.enchant_mod_lines.len() + 1 {
-                return Err(format!(
-                    "{NOT_PORTED}: an anoint slot past the item's enchantments"
-                ));
-            }
             let mut line = ModLine {
                 line: if item.is_blightcore() {
                     format!("1 Added Passive Skill is {}", node.dn)
@@ -89,7 +86,7 @@ impl<'d> TypedSession<'d> {
                 ..ModLine::default()
             };
             line.flags.crafted = true;
-            item.enchant_mod_lines.insert(slot - 1, line);
+            item.insert_enchant_line(slot, line);
         }
         self.build_and_parse_raw(&mut item)?;
         Ok(item)
@@ -130,7 +127,7 @@ impl<'d> TypedSession<'d> {
             .get(p.sort_sel.wrapping_sub(1))
             .and_then(|s| s.1.clone());
         if let Some(stat) = &stat {
-            let display = self.display_item.as_ref().ok_or("no item in the editor")?;
+            let display = self.display_item.as_ref().ok_or_else(no_item)?;
             let slot = display.base.as_ref().ok_or("no base")?.typ.clone();
             let data = self.data.calc_data();
             let calc = MiscCalculator::new(&self.build, &data)?;

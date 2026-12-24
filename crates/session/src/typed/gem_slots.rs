@@ -7,13 +7,13 @@
 //!
 //! Upstream makes the slots as a group needs them and keeps them; their
 //! texts and states are set when a group is shown and when they are
-//! edited ([`SlotTexts`]). Choosing a gem by name (`GemSelectControl`),
-//! the edits of the slot after the last gem, which add one, and the
-//! quality and enabled boxes' tooltips are not ported.
+//! edited ([`SlotTexts`]). Editing the slot after the last gem adds one,
+//! which has no gem data until a name is chosen (`GemSelectControl`).
 //!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
-use super::{NOT_PORTED, Result, TypedSession};
+use super::group_list::{find_group, no_group};
+use super::{NOT_PORTED, Result, TypedSession, UPSTREAM_ERROR};
 use engine::pat::{num as lua_num, to_number};
 use engine::skills::{GemInstance, SocketGroup, process_gem_level, process_socket_group};
 use serde_json::{Value as J, json};
@@ -91,7 +91,7 @@ impl GemSlots {
     fn set_from_gem(&mut self, i: usize, gem: &GemInstance) {
         let s = &mut self.0[i];
         s.name = gem.name_spec.clone();
-        s.level = text(gem.level);
+        s.level = gem.level_text();
         s.quality = text(gem.quality);
         s.enabled = gem.enabled;
         s.global1 = gem.enable_global1;
@@ -111,6 +111,11 @@ const PARTS: [&str; 9] = [
     "EnableGlobal1",
     "EnableGlobal2",
 ];
+
+/// What reading a gem's data gives when it has none
+fn no_gem_data(what: &str) -> String {
+    format!("{UPSTREAM_ERROR}attempt to index {what} 'gemData' (a nil value)")
+}
 
 /// A slot control's path: its slot (1-based) and part
 pub fn parse(path: &str) -> Option<(usize, &'static str)> {
@@ -164,21 +169,12 @@ impl<'d> TypedSession<'d> {
         parse(path).is_some_and(|(i, _)| i <= self.detail.gem_slots.0.len())
     }
 
-    /// The shown group, while it is in the list
-    fn shown_group(&self) -> Option<&SocketGroup> {
-        let uid = self.display_group?;
-        self.groups().iter().find(|g| g.uid.0 == uid)
-    }
-
     /// `controls` of a slot's control; most read the shown group for
     /// `enabled`, which fails without one
     pub fn gem_slot_json(&self, path: &str) -> Option<J> {
         let (i, part) = parse(path)?;
         let s = self.detail.gem_slots.0.get(i - 1)?;
         let g = self.shown_group();
-        if self.display_group.is_some() && g.is_none() {
-            return None;
-        }
         let gem = g.and_then(|g| g.gem_list.get(i - 1));
         let n = g.map(|g| g.gem_list.len());
         // The delete button's anchors: the slots below the image label,
@@ -217,18 +213,16 @@ impl<'d> TypedSession<'d> {
         })
     }
 
-    /// `control` of a slot's control, for a gem the shown group has
+    /// `control` of a slot's control
     pub fn gem_slot_control(&mut self, req: &J) -> Result<J> {
         let path = req["path"].as_str().unwrap_or("");
         let (i, part) = parse(path).ok_or("no gem slot")?;
         let unported = || Err(format!("{NOT_PORTED}: control {path}"));
-        let Some(uid) = self.shown_group().map(|g| g.uid.0) else {
-            return unported();
-        };
         if i > self.detail.gem_slots.0.len() {
-            return unported();
+            return Err(format!("{UPSTREAM_ERROR}no control {path}"));
         }
         if part == "Name" {
+            let uid = self.display_group.ok_or_else(no_group)?;
             return self.gem_name_control(uid, i, req);
         }
         let text = req["text"].as_str();
@@ -243,14 +237,18 @@ impl<'d> TypedSession<'d> {
         } else {
             tab.default_gem_quality
         };
-        let g = tab
-            .socket_group_list_mut()
-            .and_then(|l| l.iter_mut().find(|g| g.uid.0 == uid))
-            .ok_or("no group")?;
+        let g = find_group(
+            &mut tab.skill_sets,
+            tab.active_skill_set_id,
+            &mut self.kept_groups,
+            self.display_group,
+        )
+        .ok_or_else(no_group);
         let slots = &mut self.detail.gem_slots;
         if part == "Delete" && click {
             // `deleteGem()`: a slot past the gems removes nothing; the
             // slots from it on show the gems that moved up
+            let g = g?;
             if i <= g.gem_list.len() {
                 g.gem_list.remove(i - 1);
             }
@@ -258,59 +256,99 @@ impl<'d> TypedSession<'d> {
                 slots.set_from_gem(k, gem);
             }
         } else {
-            // Typing in the slot after the last gem adds one
-            let Some(gem) = g.gem_list.get_mut(i - 1) else {
-                return unported();
-            };
+            // The control changes, then its handler runs, which fails
+            // without a group
             let s = &mut slots.0[i - 1];
             match (part, text, state) {
-                ("Level", Some(t), _) => {
-                    let level = match to_number(t).or(gem.natural_max_level) {
-                        Some(l) => l,
-                        None => match &gem.gem {
-                            Some(d) => process_gem_level(d, false, default_level, char_level),
-                            None => return unported(),
-                        },
-                    };
-                    s.level = t.to_string();
-                    gem.level = Some(level);
-                    process_socket_group(g, data);
-                }
-                ("Quality", Some(t), _) => {
-                    s.quality = t.to_string();
-                    gem.quality = Some(to_number(t).unwrap_or(default_quality));
-                    process_socket_group(g, data);
-                }
-                ("Enable", _, Some(on)) => {
-                    // `gemInstance.gemData.vaalGem` fails without data
-                    let Some(d) = &gem.gem else {
-                        return unported();
-                    };
-                    if !d.vaal_gem {
-                        s.global1 = true;
-                        s.global2 = true;
-                        gem.enable_global1 = true;
-                        gem.enable_global2 = true;
-                    }
-                    s.enabled = on;
-                    gem.enabled = on;
-                    process_socket_group(g, data);
-                }
-                ("Count", Some(t), _) => {
-                    let count = to_number(t).unwrap_or(1.0);
-                    s.count = lua_num(count);
-                    gem.count = Some(count);
-                    process_socket_group(g, data);
-                }
-                ("EnableGlobal1", _, Some(on)) => {
-                    s.global1 = on;
-                    gem.enable_global1 = on;
-                }
-                ("EnableGlobal2", _, Some(on)) => {
-                    s.global2 = on;
-                    gem.enable_global2 = on;
-                }
+                ("Level", Some(t), _) => s.level = t.to_string(),
+                ("Quality", Some(t), _) => s.quality = t.to_string(),
+                ("Count", Some(t), _) => s.count = t.to_string(),
+                ("Enable", _, Some(on)) => s.enabled = on,
+                ("EnableGlobal1", _, Some(on)) => s.global1 = on,
+                ("EnableGlobal2", _, Some(on)) => s.global2 = on,
                 _ => return unported(),
+            }
+            let g = g?;
+            if part.starts_with("EnableGlobal") {
+                let gem = g.gem_list.get_mut(i - 1).ok_or_else(|| {
+                    format!("{UPSTREAM_ERROR}attempt to index local 'gemInstance' (a nil value)")
+                })?;
+                if part == "EnableGlobal1" {
+                    gem.enable_global1 = s.global1;
+                } else {
+                    gem.enable_global2 = s.global2;
+                    gem.global2_unset = false;
+                }
+            } else {
+                if i > g.gem_list.len() + 1 {
+                    // A hidden slot further down
+                    return unported();
+                }
+                if i == g.gem_list.len() + 1 {
+                    // The slot after the last gem adds one, and shows what
+                    // it starts with; its count's handler leaves out
+                    // `enableGlobal2`
+                    let gem = GemInstance {
+                        name_spec: String::new(),
+                        level_name: Some(default_level.name()),
+                        quality: Some(default_quality),
+                        enabled: true,
+                        enable_global1: true,
+                        enable_global2: part != "Count",
+                        global2_unset: part == "Count",
+                        count: Some(1.0),
+                        new: true,
+                        ..GemInstance::default()
+                    };
+                    if part != "Level" {
+                        s.level = gem.level_text();
+                    }
+                    if part != "Quality" {
+                        s.quality = lua_num(default_quality);
+                    }
+                    if part != "Enable" {
+                        s.enabled = true;
+                        s.global1 = true;
+                    }
+                    if part != "Count" {
+                        s.count = "1".into();
+                    }
+                    g.gem_list.push(gem);
+                }
+                let gem = &mut g.gem_list[i - 1];
+                match part {
+                    "Level" => {
+                        let typed = to_number(&s.level).or(gem.natural_max_level);
+                        gem.level = Some(match (typed, &gem.gem) {
+                            (Some(l), _) => l,
+                            (None, Some(d)) => {
+                                process_gem_level(d, false, default_level, char_level)
+                            }
+                            (None, None) => return Err(no_gem_data("local")),
+                        });
+                    }
+                    "Quality" => {
+                        gem.quality = Some(to_number(&s.quality).unwrap_or(default_quality));
+                    }
+                    "Enable" => {
+                        // `gemInstance.gemData.vaalGem` fails without data
+                        let d = gem.gem.as_ref().ok_or_else(|| no_gem_data("field"))?;
+                        if !d.vaal_gem {
+                            s.global1 = true;
+                            s.global2 = true;
+                            gem.enable_global1 = true;
+                            gem.enable_global2 = true;
+                            gem.global2_unset = false;
+                        }
+                        gem.enabled = s.enabled;
+                    }
+                    _ => {
+                        let count = to_number(&s.count).unwrap_or(1.0);
+                        s.count = lua_num(count);
+                        gem.count = Some(count);
+                    }
+                }
+                process_socket_group(g, data);
             }
         }
         // `AddUndoState()`, a calculation
@@ -324,19 +362,10 @@ impl<'d> TypedSession<'d> {
     pub fn gem_slot_enable_tooltip(&self, path: &str) -> Result<J> {
         let (i, _) = parse(path).ok_or("no gem slot")?;
         let mut tip = super::tooltip::Tooltip::default();
-        let Some(uid) = self.display_group else {
-            return Err(format!(
-                "{}attempt to index a nil value",
-                super::UPSTREAM_ERROR
-            ));
-        };
-        let groups = self.groups();
-        let Some(row) = groups.iter().position(|g| g.uid.0 == uid) else {
-            return Err(format!(
-                "{NOT_PORTED}: the tooltip of a group no longer in the list"
-            ));
-        };
-        let Some(gem) = groups[row].gem_list.get(i - 1) else {
+        let g = self.shown_group().ok_or_else(no_group)?;
+        // Changing a gem of a group off the list changes nothing
+        let row = self.group_row(g.uid.0);
+        let Some(gem) = g.gem_list.get(i - 1) else {
             return Ok(tip.json());
         };
         let enabled = gem.enabled;
@@ -345,7 +374,7 @@ impl<'d> TypedSession<'d> {
             .skills
             .as_mut()
             .and_then(|s| s.socket_group_list_mut())
-            .and_then(|l| l.get_mut(row))
+            .and_then(|l| l.get_mut(row?))
         {
             g.gem_list[i - 1].enabled = !enabled;
         }
@@ -382,19 +411,10 @@ impl<'d> TypedSession<'d> {
     pub fn gem_slot_quality_tooltip(&self, path: &str) -> Result<J> {
         let (i, _) = parse(path).ok_or("no gem slot")?;
         let mut tip = super::tooltip::Tooltip::default();
-        let Some(uid) = self.display_group else {
-            return Err(format!(
-                "{}attempt to index a nil value",
-                super::UPSTREAM_ERROR
-            ));
-        };
-        let groups = self.groups();
-        let Some(row) = groups.iter().position(|g| g.uid.0 == uid) else {
-            return Err(format!(
-                "{NOT_PORTED}: the tooltip of a group no longer in the list"
-            ));
-        };
-        let Some(gem) = groups[row].gem_list.get(i - 1) else {
+        let g = self.shown_group().ok_or_else(no_group)?;
+        // Changing a gem of a group off the list changes nothing
+        let row = self.group_row(g.uid.0);
+        let Some(gem) = g.gem_list.get(i - 1) else {
             return Ok(tip.json());
         };
         let cc = super::tooltip::cc;
@@ -441,7 +461,7 @@ impl<'d> TypedSession<'d> {
             .skills
             .as_mut()
             .and_then(|s| s.socket_group_list_mut())
-            .and_then(|l| l.get_mut(row))
+            .and_then(|l| l.get_mut(row?))
         {
             g.gem_list[i - 1].quality = Some(20.0);
         }
@@ -614,6 +634,9 @@ impl<'d> TypedSession<'d> {
         let Some(text) = req["text"].as_str() else {
             return unported("without a text");
         };
+        if self.group_row(uid).is_none() {
+            return unported("in a group no longer in the list");
+        }
         let key = self.gem_cache_key(uid, i).ok_or("no group")?;
         let slot = &self.detail.gem_slots.0[i - 1];
         let cache = match (&slot.cache, slot.dropped) {
@@ -630,7 +653,7 @@ impl<'d> TypedSession<'d> {
         let data = &self.data.game.skills;
         let first = match first_match(data, &cache.order, text) {
             Ok(f) => f,
-            Err(_) => return unported("that is no pattern"),
+            Err(e) => return Err(format!("{UPSTREAM_ERROR}{e}")),
         };
         let s = &mut self.detail.gem_slots.0[i - 1];
         s.name = text.to_string();
@@ -691,9 +714,7 @@ impl<'d> TypedSession<'d> {
         process_socket_group(g, data);
         let gem = &mut g.gem_list[i - 1];
         // `ProcessGemLevel(gemInstance.gemData)` fails without data
-        let Some(d) = gem.gem.clone() else {
-            return unported("without gem data");
-        };
+        let d = gem.gem.clone().ok_or_else(|| no_gem_data("local"))?;
         let level = process_gem_level(&d, false, default_level, char_level);
         gem.level = Some(level);
         gem.natural_max_level = Some(level);
@@ -713,9 +734,10 @@ impl<'d> TypedSession<'d> {
     /// imbues it into the shown group's slot; another text clears it
     pub(super) fn imbued_name_control(&mut self, text: &str) -> Result<J> {
         let unported = |why: &str| Err(format!("{NOT_PORTED}: an imbued support {why}"));
-        let Some(uid) = self.display_group.filter(|u| self.group_row(*u).is_some()) else {
-            return unported("without a group shown");
-        };
+        let uid = self.display_group.ok_or_else(no_group)?;
+        if self.group_row(uid).is_none() {
+            return unported("of a group no longer in the list");
+        }
         let key = self.gem_cache_key(uid, 1).ok_or("no group")?;
         let b = &self.detail.imbued_box;
         let cache = match (&b.cache, b.dropped) {
@@ -731,7 +753,7 @@ impl<'d> TypedSession<'d> {
         let data = &self.data.game.skills;
         let first = match first_match(data, &cache.order, text) {
             Ok(f) => f,
-            Err(_) => return unported("that is no pattern"),
+            Err(e) => return Err(format!("{UPSTREAM_ERROR}{e}")),
         };
         let b = &mut self.detail.imbued_box;
         b.dropped = true;

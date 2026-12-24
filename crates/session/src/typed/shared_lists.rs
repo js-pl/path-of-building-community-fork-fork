@@ -359,9 +359,10 @@ impl<'d> TypedSession<'d> {
         if !drag_target_ok(src, dst) {
             return Err(format!("no drag target {dst}"));
         }
-        let sel = req["sel"]
-            .as_f64()
-            .ok_or_else(|| format!("{NOT_PORTED}: a drag without a row"))?;
+        // `SelectIndex(nil)`: no row, nothing dragged
+        let Some(sel) = req["sel"].as_f64() else {
+            return Ok(json!([]));
+        };
         // `SelectIndex(sel)` and `GetDragValue`: the dragged item
         let item: Arc<Item> = match src {
             "items.itemList" => {
@@ -402,7 +403,7 @@ impl<'d> TypedSession<'d> {
                     .as_f64()
                     .unwrap_or(shared.items.len() as f64 + 1.0);
                 if at < 1.0 || at.fract() != 0.0 || at as usize > shared.items.len() + 1 {
-                    return Err(format!("{NOT_PORTED}: dropping outside the list"));
+                    return Err(format!("no row {at}"));
                 }
                 shared.items.insert(at as usize - 1, Arc::new(new));
             }
@@ -416,7 +417,7 @@ impl<'d> TypedSession<'d> {
                 let len = self.build.items.item_order_list.len();
                 let at = req["at"].as_f64().unwrap_or(shown as f64 + 1.0);
                 if at < 1.0 || at.fract() != 0.0 || at as usize > len + 1 {
-                    return Err(format!("{NOT_PORTED}: dropping outside the list"));
+                    return Err(format!("no row {at}"));
                 }
                 let id = self.add_item(new, true)?;
                 let order = &mut self.build.items.item_order_list;
@@ -571,7 +572,7 @@ impl<'d> TypedSession<'d> {
         let len = self.build.items.item_set_order_list.len();
         let at = at.unwrap_or(len as f64 + 1.0);
         if at < 1.0 || at.fract() != 0.0 || at as usize > len + 1 {
-            return Err(format!("{NOT_PORTED}: dropping outside the list"));
+            return Err(format!("no row {at}"));
         }
         let id = self.free_item_set_id();
         let mut set = self.build.items.new_item_set(id);

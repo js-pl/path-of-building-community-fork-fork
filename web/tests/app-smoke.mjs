@@ -219,6 +219,96 @@ async function tooltips(page) {
   await gone();
 }
 
+// Opens the sidebar's controls where a phone hides them
+async function sidebar(page, touch) {
+  if (touch && !(await page.locator(".sidebar.open").count())) await page.locator(".stats-toggle").click();
+}
+
+// Whether the popup shows whole
+async function whole(page, what) {
+  const box = await page.locator("dialog .modal-body").boundingBox();
+  const cut = await page.locator("dialog .modal-body").evaluate((e) => e.scrollWidth > e.clientWidth + 1);
+  const v = page.viewportSize();
+  assert.ok(!cut && box.x >= 0 && box.x + box.width <= v.width, `${what}: wider than the screen`);
+}
+
+// Manage Loadouts from the loadouts' drop-down: a new one by name, moved up
+async function loadouts(page, touch) {
+  await sidebar(page, touch);
+  const drop = page.locator(".sidebar .control", { has: page.getByText("Loadout", { exact: true }) }).locator("select");
+  await drop.selectOption({ label: "Manage" });
+  const manage = page.getByRole("dialog", { name: "Manage Loadouts" });
+  const rows = manage.getByRole("option");
+  await rows.first().waitFor();
+  await whole(page, "Manage Loadouts");
+  const before = await rows.count();
+  const press = (b) => (touch ? b.tap() : b.press("Enter"));
+  await press(manage.getByRole("button", { name: "New", exact: true }));
+  const name = page.getByRole("dialog", { name: "New Loadout" });
+  // Save follows what is typed; a name taken can't be saved
+  const save = name.getByRole("button", { name: "Save" });
+  assert.ok(await save.isDisabled());
+  await page.waitForFunction(() => document.activeElement?.tagName === "INPUT");
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("Bossing");
+  await page.waitForFunction(() => [...document.querySelectorAll("dialog button")].some((b) => b.textContent === "Save" && !b.disabled));
+  if (touch) await save.tap();
+  else await page.keyboard.press("Enter");
+  const made = rows.filter({ hasText: "Bossing" });
+  await made.waitFor();
+  assert.equal(await rows.count(), before + 1);
+  if (touch) await made.tap();
+  else {
+    await rows.first().focus();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+  }
+  await manage.locator('[aria-selected="true"]', { hasText: "Bossing" }).waitFor();
+  await press(manage.getByRole("button", { name: "Move up" }));
+  await manage.locator(`li:nth-child(${before})[aria-selected="true"]`, { hasText: "Bossing" }).waitFor();
+  await page.keyboard.press("Escape");
+  await manage.waitFor({ state: "detached" });
+  // The drop-down has it, and switches to it
+  await drop.selectOption({ label: "Bossing" });
+  await page.waitForFunction(() => !document.querySelector(".busy-bar.shown"));
+  await page.waitForFunction((l) => [...document.querySelectorAll(".sidebar label")].some((e) => e.textContent.startsWith("Loadout") && e.querySelector("select").selectedOptions[0].textContent.trim() === l), "Bossing");
+}
+
+// Manage Spectres at the minion's choice: one searched, added and chosen
+async function spectres(page, touch) {
+  await page.getByRole("tab", { name: "Skills" }).click();
+  await page.locator(".skills-tab textarea").first().fill("Raise Spectre 20/0 Default 1\n");
+  await page.getByRole("button", { name: "Paste", exact: true }).click();
+  await page.locator(".group-list li", { hasText: "Raise Spectre" }).locator('input[type="radio"]').check();
+  await sidebar(page, touch);
+  const open = page.locator(".sidebar").getByRole("button", { name: "Manage Spectres..." });
+  await open.waitFor();
+  if (touch) await open.tap();
+  else await open.press("Enter");
+  const library = page.getByRole("dialog", { name: "Spectre Library" });
+  const found = library.getByRole("listbox", { name: "Available Spectres:" }).getByRole("option");
+  await found.first().waitFor();
+  await whole(page, "Spectre Library");
+  const all = await found.count();
+  const spectre = (await found.nth(2).textContent()).trim();
+  await library.getByLabel("Search").pressSequentially(spectre);
+  await page.waitForFunction((n) => document.querySelectorAll('dialog [aria-label="Available Spectres:"] li').length < n, all);
+  if (touch) await found.first().tap();
+  else {
+    await found.first().focus();
+    await page.keyboard.press("Enter");
+  }
+  await library.locator(".minion-stats").waitFor();
+  const add = library.getByRole("button", { name: "Add", exact: true });
+  if (touch) await add.tap();
+  else await add.press("Enter");
+  await library.getByRole("listbox", { name: "Spectres in Build:" }).getByRole("option", { name: spectre }).waitFor();
+  await whole(page, "Spectre Library with a spectre");
+  await library.getByRole("button", { name: "Save" }).click();
+  await library.waitFor({ state: "detached" });
+  await page.waitForFunction((n) => [...document.querySelectorAll(".sidebar label")].some((e) => e.textContent.startsWith("Minion") && [...e.querySelectorAll("option")].some((o) => o.textContent.includes(n))), spectre);
+}
+
 async function noEngine(browser) {
   const page = await browser.newPage();
   await page.route("**/engine.wasm", (r) => r.abort());
@@ -238,6 +328,8 @@ try {
       await tree(page, false);
       await tooltips(page);
       await states(page);
+      await loadouts(page, false);
+      await spectres(page, false);
     })(),
     (async () => {
       const page = await open(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -249,9 +341,11 @@ try {
       await level.waitFor();
       await page.getByRole("button", { name: /Life/ }).click();
       await tree(page, true);
+      await loadouts(page, true);
+      await spectres(page, true);
     })(),
   ]);
-  console.log("ok: every tab fits at desktop and phone width, the keyboard works them, and failures show");
+  console.log("ok: every tab fits at desktop and phone width, the keyboard works them, failures show, and loadouts and spectres are managed");
 } finally {
   await browser.close();
   server.close();

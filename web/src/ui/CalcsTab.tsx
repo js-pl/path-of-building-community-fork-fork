@@ -7,6 +7,7 @@ import { engine } from "../app";
 import type { Breakdown, Calcs, Control } from "../engine/types";
 import { ColorText } from "./ColorText";
 import { ControlView } from "./Control";
+import { reportContext } from "./context";
 import { pressable } from "./keys";
 import { Answer } from "./Field";
 import { Loading, useLoad } from "./load";
@@ -38,6 +39,9 @@ export function CalcsTab({ rev, setControl }: TabProps) {
   useEffect(() => {
     if (loaded.data) setCell(loaded.data.cell);
   }, [loaded.data]);
+
+  // The cell whose breakdown is open is the selection
+  useEffect(() => reportContext({ selection: cell && openCell.current ? { calc: openCell.current.b } : null }), [cell?.key]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
