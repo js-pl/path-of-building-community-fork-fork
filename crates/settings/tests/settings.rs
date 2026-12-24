@@ -135,3 +135,79 @@ fn the_git_the_settings_give() {
     .unwrap();
     assert!(s.history.git().is_err());
 }
+
+#[test]
+fn the_agent_containers_defaults() {
+    let path = scratch("agent").join("settings.json");
+    let mut s = Settings::default();
+    s.agent.check().unwrap();
+    for (key, value, kept) in [
+        ("agent.engine", " Docker ", "docker"),
+        (
+            "agent.allow",
+            "Registry.npmjs.org, *.example.com  a.b:8443",
+            "registry.npmjs.org *.example.com a.b:8443",
+        ),
+        ("agent.memory", "8G", "8g"),
+        ("agent.cpus", "1.5", "1.5"),
+        ("agent.pids", "1024", "1024"),
+    ] {
+        s.set(key, value).unwrap();
+        assert_eq!(s.get(key).unwrap(), kept);
+    }
+    s.agent.check().unwrap();
+    s.save(&path).unwrap();
+    let back = Settings::load(&path).unwrap();
+    assert_eq!(back, s);
+    assert_eq!(
+        back.agent.allow,
+        ["registry.npmjs.org", "*.example.com", "a.b:8443"]
+    );
+
+    // Refused, and the value stays; no limit can be turned off
+    for (key, bad) in [
+        ("agent.engine", &["lxc", "podman docker"][..]),
+        (
+            "agent.allow",
+            &[
+                "*",
+                "*.com",
+                "https://a.com",
+                "a.com/x",
+                "a..b",
+                "-a.com",
+                "a.com:0",
+                "a.com:x",
+                "a.com:70000",
+                "ok.com --route",
+            ],
+        ),
+        ("agent.memory", &["0", "0g", "4", "-1", "4g --privileged"]),
+        ("agent.cpus", &["0", "0.0", "-1", "inf", "nan", "1e3", "."]),
+        ("agent.pids", &["0", "-1", "+5", "many"]),
+    ] {
+        for v in bad {
+            assert!(matches!(s.set(key, v), Err(Error::Invalid(_))), "{key} {v}");
+        }
+    }
+    assert_eq!(s, back);
+
+    // Empty is the default again
+    for (key, _) in KEYS.iter().filter(|(k, _)| k.starts_with("agent.")) {
+        s.set(key, "").unwrap();
+    }
+    assert_eq!(s, Settings::default());
+
+    // A file edited by hand is checked when it is used
+    for bad in [
+        r#"{"agent": {"engine": "lxc"}}"#,
+        r#"{"agent": {"allow": ["ok.com", "*"]}}"#,
+        r#"{"agent": {"memory": "0"}}"#,
+        r#"{"agent": {"cpus": "0"}}"#,
+        r#"{"agent": {"pids": "-1"}}"#,
+    ] {
+        std::fs::write(&path, bad).unwrap();
+        let s = Settings::load(&path).unwrap();
+        assert!(matches!(s.agent.check(), Err(Error::Invalid(_))), "{bad}");
+    }
+}

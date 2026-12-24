@@ -197,7 +197,7 @@ marked untrusted.
 | `pob mcp` | native, spawned by a local harness | MCP over stdio, passed to the host over the control socket; starts a host if none runs |
 | `pob ctl` | native, run by the user | the agent API on the command line, for the user's own scripts |
 | `pob agent <harness>` | native, in the user's terminal | starts the default container with its MCP config and token, and attaches the terminal to the harness in it |
-| the default container | Podman | the harness, a proxy beside it, defensive defaults (below); built from a Containerfile in this repository |
+| the default container | Podman, or Docker | the harness, a proxy beside it, defensive defaults (below); built from a Containerfile in this repository |
 | `crates/agent` | inside the host | the agent API's verbs, grants and agent directories; no I/O, so it also builds for wasm |
 | `crates/session`, `crates/engine` | inside the host, or in the browser's workers | exist today |
 
@@ -249,8 +249,10 @@ server's `instructions`, which harnesses pass on.
 ### The default container
 
 One Podman setup, built from a Containerfile in this repository, so the
-safe way is also the easy way. Docker can run the same image. Its
-defaults are defensive, and each can be changed in the host's config:
+safe way is also the easy way. Docker runs the same images where Podman
+isn't there ([below](#built-docker)). Its defaults are defensive; the
+engine, the allowed hosts and the limits can be changed in the app's
+settings ([below](#built-the-containers-defaults-in-the-settings)):
 
 - **Rootless Podman**, the harness as a non-root user; all capabilities
   dropped, `no-new-privileges`, the default seccomp profile, a read-only
@@ -284,8 +286,10 @@ can reach.
 - **The host** runs as a native Windows process. Its builds and history
   are under `%LOCALAPPDATA%`, the control socket is a named pipe only the
   user can open, and the web app is served on `127.0.0.1` as elsewhere.
-- **The default container** runs on Podman machine, in WSL 2. The agent
-  and proxy containers are the same Linux images as everywhere.
+- **The default container** runs on Podman machine, in WSL 2, or on
+  Docker Desktop. The agent and proxy containers are the same Linux images
+  as everywhere. The two points below are about Podman; Docker Desktop has
+  a [way to the host](#built-docker) of its own.
 - **Reaching the host.** NAT is WSL's default networking mode; mirrored
   (Windows 11 22H2 and later) is opted into with `networkingMode=mirrored`
   in `.wslconfig`'s `[wsl2]` section (checked November 2026: Microsoft
@@ -1134,8 +1138,10 @@ where the design above was silent:
   saying it is not sandboxed. `--exec -- <command>` runs a command in the
   container instead of the harness (a shell, or the smoke test).
   Arguments after `--` otherwise go to the harness.
-- **Podman only** for now (`POB_PODMAN` names another binary). Without
-  Podman, `pob agent` says how to install it or to use `--no-container`.
+- **Podman, or Docker** where Podman doesn't run (`--engine
+  auto|podman|docker`, `auto` by default; `POB_PODMAN` and `POB_DOCKER`
+  name other binaries); see [Built: Docker](#built-docker). Without
+  either, `pob agent` says how to install one or to use `--no-container`.
 - `--clean` moves the run's agent directory to the trash when it ends
   ([above](#built-the-web-app-on-the-host)).
 - **The mark for `--no-container`**: it runs `pob mcp --unsandboxed`,
@@ -1144,8 +1150,6 @@ where the design above was silent:
   information for the user, and changes nothing the connection may do.
   Only connections known to be unsandboxed have it: a harness set up with
   `pob agents install` or a token may run in a sandbox of the user's own.
-- Not built yet: Docker; changing the defaults in the host's config (today they
-  are fixed, except `--allow`).
 
 The commands, on each platform:
 
@@ -1159,6 +1163,9 @@ pob agent claude --build RF
 # (NAT or mirrored networking), then once:
 podman machine init; podman machine start
 pob agent claude --build RF
+# with Docker (28.0 or later) and no Podman: the same, nothing to set up;
+# with both, Docker only when asked for:
+pob agent claude --build RF --engine docker
 # anywhere: the harness here, unsandboxed
 pob agent claude --build RF --no-container
 ```
@@ -1167,6 +1174,95 @@ The first run builds the images (a few minutes). Logging in is the
 harness's own, inside the container: Claude Code prints a URL and takes
 the code back; Codex logs in with `codex login --device-auth` (run `pob
 agent codex --exec -- codex login --device-auth` once).
+
+### Built: Docker
+
+`pob agent` runs the same two images with Docker (`Engine` in
+`crates/cli/src/container.rs`). Podman is used whenever `podman` runs, so
+nothing changes for who has it; one named with `POB_PODMAN` or asked for
+with `--engine` is never swapped for the other. A `docker` that is
+Podman's stand-in (podman-docker) is refused, as its flags are Podman's.
+
+What the sandbox needs, checked against Docker one by one:
+
+- **The network.** Docker's `--internal` network has no route out, but
+  gives the host an address on it, on which the agent would reach every
+  service of the host that listens on all addresses. The network is made
+  with `gateway_mode_ipv4=isolated`, which leaves that address out, and
+  without IPv6. The option came with Docker Engine 28.0, so **an older
+  Docker is refused**. The resolver Docker puts on every network can't be
+  turned off; since 26.0 it passes nothing on from an internal network.
+- **The proxy** is also on Docker's default network, `bridge`, its way
+  out. It refuses internal addresses as with Podman, so it leads to no
+  service of the host or of other containers.
+- **The proxies in `~/.docker/config.json`.** Docker's client sets them in
+  every container, over the image's variables and with any password in
+  them. `pob agent` gives the variables itself, which the client then
+  leaves alone.
+- **The daemon.** Rootless Podman has none. Docker's usually runs as root
+  without a user namespace: a uid in the container is the same uid on the
+  host. The limits on the agent are the same (no capabilities,
+  `no-new-privileges`, a read-only root), but a flaw that lets it out of
+  the container does more harm. `pob agent` **says so** at each start on
+  such a Docker; it doesn't on a rootless one, one with `userns-remap`, or
+  one in a virtual machine (Docker Desktop, or any on macOS and Windows).
+  Docker's agent image has `node` as uid 65533 rather than 1000, which is
+  most often the user's own on Linux, so what gets out isn't the user.
+- **Seccomp:** Docker's own profile is asked for (`seccomp=builtin`), as
+  the daemon's default can be changed to none.
+- **The limits.** Where the kernel or a rootless Docker without cgroup
+  delegation doesn't enforce one of memory, CPU and processes, Docker
+  drops it with a warning; `pob agent` says which.
+- **Files:** the two named volumes, as with Podman; Docker gives a new one
+  the owner of the image's directory. The route's socket is mounted into
+  the proxy alone; its mode lets the proxy's uid 65534 connect, and
+  `label=disable` works as with Podman where SELinux is on.
+- **The token** goes from `pob agent`'s environment, on no command line.
+  As with Podman, the container's configuration holds it until the run
+  ends, so who may use the Docker daemon can read it; they are as good as
+  root on the machine anyway.
+- **The images** are built with Docker's own builder, whatever `docker
+  buildx use` chose, and run with `--pull never`, so an image of the same
+  name in a registry is never taken.
+- **The daemon is this machine's.** One reached over TCP or SSH
+  (`DOCKER_HOST`, a context) is refused: the token and the login would go
+  to another machine, and the route's socket isn't there. So is a Docker
+  that runs Windows containers.
+- **The route to the host:** on Linux the mounted Unix socket. With Docker
+  Desktop (on Linux too) and with any Docker on macOS and Windows the
+  daemon is in a virtual machine, and the route is to
+  `host.docker.internal:8731`, which Docker Desktop passes to this
+  machine's loopback; WSL's networking mode doesn't matter there. The
+  relay is Podman's alone.
+
+Docker Desktop, macOS and Windows are untested, as is rootless Docker.
+
+### Built: the container's defaults in the settings
+
+`agent.engine`, `agent.allow`, `agent.memory`, `agent.cpus` and
+`agent.pids` in the app's settings file ([settings.md](settings.md)), set
+with `pob settings <key> <value>`:
+
+- **The command line goes first:** `--engine` is used instead of
+  `agent.engine`. `--allow` adds to `agent.allow`, as both add to the
+  harness's list. The limits have no option, as nobody changes them by the
+  run.
+- **Only what a user has a reason to change.** The dropped capabilities,
+  the read-only root filesystem, the networks, the mounts and the proxy's
+  refusal of internal addresses have no setting. A limit can be another
+  number but not none (0 is refused), and an entry of `agent.allow` is a
+  host or `*.domain`, never everything.
+- **Checked when used too**, as the file may be edited by hand: `pob
+  agent` stops at a value `pob settings` would refuse.
+- **An agent in the container can't widen its own sandbox.** The settings
+  file is the user's, in their config directory, and isn't mounted in the
+  container; no verb of the agent API reads or writes it; and the web
+  app's Options dialog changes the history's settings alone, so no page
+  widens the container either. A program that runs as the user can write
+  the file, like any of the user's. That includes **a harness run with
+  `--no-container` or set up with `pob agents install`**: it isn't
+  sandboxed, and what it writes there holds for later containers. So `pob
+  agent` names the hosts the settings add at every start.
 
 ### Evaluating
 
@@ -1802,12 +1898,14 @@ of real listings: GGG documents no API for them.
   on Linux, macOS and Windows, there in both WSL networking modes. Built
   for Linux: `container/smoke.sh` (the images, and from inside: not root,
   no capabilities, a read-only root filesystem, the harnesses installed,
-  HTTPS to an allowed host and nowhere else, no route out) and
+  HTTPS to an allowed host and nowhere else, no route out, none of the
+  host's own services) and
   `container/smoke-agent.sh` (`pob agent --exec` end to end: MCP through
   the route with the token, another token refused, no host files, the
-  token revoked after), both on CI's `container` job (Ubuntu's rootless
-  Podman). The proxy's allowlist, CONNECT parsing and route have unit
-  tests (`crates/proxy`), as do `pob agent`'s arguments, harness configs,
+  token revoked after, a host and a limit from the settings), both on CI's `container` job, with Ubuntu's rootless
+  Podman and with its Docker (`ENGINE=docker`). The proxy's allowlist, CONNECT parsing and route have unit
+  tests (`crates/proxy`), as do `pob agent`'s arguments for both engines,
+  the choice of the engine, the checks of a Docker, harness configs,
   `.wslconfig` reading and the token's lifecycle (`crates/cli`). macOS
   and Windows are untested: by hand, run `container/smoke.sh` and
   `container/smoke-agent.sh target/release/pob` there (Git Bash or WSL on
@@ -1858,8 +1956,8 @@ Each one a PR, as usual:
   step and one commit in the build's git history.
 - The build history comes first, before any verb that changes a build.
 - PoB doesn't sandbox agents. It offers vanilla MCP (stdio, and HTTP with
-  tokens) that is safe to give to any agent, and a default Podman
-  container with defensive defaults. Login, web access, the harness's
+  tokens) that is safe to give to any agent, and a default container
+  (Podman, or Docker) with defensive defaults. Login, web access, the harness's
   hosts and resource limits are the harness's business; the default
   container picks defensive ones.
 - The agent reads broadly and writes only granted builds and its own agent
@@ -1871,7 +1969,7 @@ Each one a PR, as usual:
 - Prices come from GGG's documented Currency Exchange API only, off until
   the user turns them on; trade search is deferred, as GGG documents no API
   for it.
-- `pob agent` uses the default Podman container; `--no-container` is the
+- `pob agent` uses the default container, with Podman where it is there; `--no-container` is the
   explicit override. Its token is for the run alone, revoked when it ends.
 - The default container's allowlists add PyPI to the harness's own hosts;
   npm and anything else only with `--allow`.

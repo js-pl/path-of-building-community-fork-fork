@@ -1,14 +1,19 @@
 #!/bin/sh
-# `pob agent` end to end with Podman: it starts a host, mints a token for
+# `pob agent` end to end with Podman, or with Docker (`ENGINE=docker`): it starts a host, mints a token for
 # one build, builds the images and runs a check in the container instead
 # of the harness (`--exec`), once with Linux's route to the host and once
-# with the relay of WSL's mirrored mode, which works on Linux too. From inside, the MCP endpoint answers through
+# with the relay of WSL's mirrored mode, which works on Linux too (Podman's;
+# with Docker, once more with proxies in the client's config), then with the
+# container's defaults changed in the settings. From inside, the MCP endpoint answers through
 # the proxy's route with the token and refuses another; the host's files
 # and control socket aren't there. After the run the token is revoked, and
 # with `--clean` the build it made is in the trash.
 #
 #   container/smoke-agent.sh target/release/pob
+#   ENGINE=docker container/smoke-agent.sh target/release/pob
 set -eu
+
+engine=${ENGINE:-podman}
 
 pob=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -53,13 +58,37 @@ if find / \( -path /proc -o -path /sys \) -prune -o \( -name control.sock -o -na
 then no "no host files or control socket"; else ok "no host files or control socket"; fi
 ! curl -sS -o /dev/null --max-time 15 https://example.com/ && ok "no HTTPS to another host" \
     || no "no HTTPS to another host"
+[ "$HTTPS_PROXY $https_proxy" = "http://pob-proxy:3128 http://pob-proxy:3128" ] && ! env | grep -q "user:secret" \
+    && ok "no proxies of the user" || no "no proxies of the user"
+npm=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 20 https://registry.npmjs.org/ 2>/dev/null || true)
+memory=$(cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null | head -1)
+if [ "$1" = settings ]; then
+    [ "$npm" != 000 ] && ok "a host the settings allow" || no "a host the settings allow"
+    [ "$memory" = 3221225472 ] && ok "the memory limit of the settings" || no "the memory limit of the settings ($memory)"
+else
+    [ "$npm" = 000 ] && ok "no npm" || no "no npm ($npm)"
+    [ "$memory" = 4294967296 ] && ok "the default memory limit" || no "the default memory limit ($memory)"
+fi
 exit $fail
 '
-"$pob" agent claude --build RF --exec -- sh -c "$check"
-echo "with the relay:"
-POB_AGENT_ROUTE=relay "$pob" agent claude --build RF --agent second --clean --exec -- sh -c "$check"
-[ -z "$(podman volume ls -q --filter name=pob-relay)$(podman ps -aq --filter name=pob-relay)" ] \
-    && echo "ok    the relay is gone" || { echo "FAIL  the relay is gone"; exit 1; }
+"$pob" agent claude --engine "$engine" --build RF --exec -- sh -c "$check" sh defaults
+if [ "$engine" = docker ]; then
+    echo "with proxies in the client's config:"
+    mkdir -p "$data/docker"
+    p='"http://user:secret@proxy.invalid:3128"'
+    echo "{\"proxies\":{\"default\":{\"httpProxy\":$p,\"httpsProxy\":$p,\"ftpProxy\":$p,\"allProxy\":$p,\"noProxy\":\"user:secret\"}}}" \
+        >"$data/docker/config.json"
+    export DOCKER_CONFIG="$data/docker"
+else
+    echo "with the relay:"
+    export POB_AGENT_ROUTE=relay
+fi
+"$pob" settings agent.allow registry.npmjs.org
+"$pob" settings agent.memory 3g
+"$pob" agent claude --engine "$engine" --build RF --agent second --clean --exec -- sh -c "$check" sh settings
+[ -z "$($engine volume ls -q --filter name=pob-relay)$($engine ps -aq --filter name=pob-)$($engine network ls -q --filter name=pob-agent-)" ] \
+    && echo "ok    the run's containers and network are gone" \
+    || { echo "FAIL  the run's containers and network are gone"; exit 1; }
 [ -f "$data/builds/trash/second/try/build.xml" ] && [ ! -e "$data/builds/agents/second" ] \
     && [ "$(ls "$data/builds/agents" | wc -l)" = 1 ] && [ -f "$data/builds/RF/build.xml" ] \
     && echo "ok    --clean moved the second run's directory to the trash" \
