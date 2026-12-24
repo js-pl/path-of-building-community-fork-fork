@@ -195,7 +195,7 @@ impl TypedSession<'_> {
     /// tree `against` names, or `AddCompareNodeTooltip` of one only that has
     pub fn node_tooltip(&mut self, id: u32, req: &J) -> Result<J> {
         // A socketed jewel's comparison updates the sockets' labels
-        if self.build.spec.jewels.contains_key(&id) {
+        if self.build.spec.jewels.contains(id) {
             self.update_sockets();
         }
         let other = self.against(req)?;
@@ -217,7 +217,7 @@ impl TypedSession<'_> {
             tip.add_line(14.0, &format!("{}{text}", cc("TIP")));
         };
         if kind == NodeType::Socket && node.alloc {
-            match spec.jewels.get(&id).and_then(|j| self.build.items.item(*j)) {
+            match spec.jewels.get(id).and_then(|j| self.build.items.item(*j)) {
                 Some(jewel) => {
                     self.add_item_tooltip(&mut tip, jewel, self.socket_slot(id))?;
                     if let Some(o) = other

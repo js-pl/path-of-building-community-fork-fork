@@ -3,9 +3,6 @@
 //! radius jewels and merges the items' mods into `env.itemModDB`, with the
 //! conditions and multipliers it sets.
 //!
-//! Not ported yet: the item warnings and the names of the skills items
-//! grant (`nameSpec`).
-//!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::calc_override::{Override, REP_ITEM_ID, TOGGLE_ITEM_ID};
@@ -21,6 +18,7 @@ use crate::mods::{Mod, ModType, ModValue, Store, Sym};
 use crate::pat;
 use crate::skills::SocketGroup;
 use crate::spec::PassiveSpec;
+use crate::tree::PassiveTree;
 use lua::ljtab::LjMap;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -30,6 +28,8 @@ pub type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Copy)]
 pub struct ItemsInput<'a, 't> {
     pub spec: &'a PassiveSpec<'t>,
+    /// `build.latestTree`
+    pub latest_tree: &'a PassiveTree,
     /// `env.allocNodes` before the granted passives
     pub alloc: &'a LjMap<usize>,
     /// The calculation's override (`repItem`, `toggleFlask`, ...)
@@ -109,6 +109,9 @@ pub struct ItemsSetup {
     /// the main hand, -2 in the off hand), for the items tab's `generated`
     pub generated: BTreeMap<i64, std::sync::Arc<Item>>,
     pub warnings: ItemWarnings,
+    /// Whether each socketed jewel is over its limit, by item id
+    /// (`jewelData.limitDisabled`)
+    pub over_limit: Vec<(i64, bool)>,
 }
 
 /// `env.itemWarnings`: jewels over their limit, slots with more gems than
@@ -472,9 +475,15 @@ fn equip<'a>(
                     let count = jewel_limits.entry(key.clone()).or_insert(0.0);
                     if *count >= limit {
                         out.warnings.jewel_limit.push(key);
+                        if item.jewel_data.is_some() {
+                            out.over_limit.push((item_id as i64, true));
+                        }
                         continue;
                     }
                     *count += 1.0;
+                }
+                if item.jewel_data.is_some() {
+                    out.over_limit.push((item_id as i64, false));
                 }
                 add_radius_jewels(out, input, node_id, item, item_id)?;
             }
@@ -616,6 +625,7 @@ pub fn setup_items(input: &ItemsInput) -> Result<ItemsSetup> {
         weapon1_mods: None,
         generated: BTreeMap::new(),
         warnings: ItemWarnings::default(),
+        over_limit: Vec::new(),
     };
     let p = input.precision;
     let spec = input.spec;

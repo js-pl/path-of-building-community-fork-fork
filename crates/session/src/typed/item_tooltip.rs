@@ -958,6 +958,7 @@ impl<'d> TypedSession<'d> {
         let mut spec = (*self.build.spec).clone();
         spec.alloc_subgraph_nodes.clear();
         spec.alloc_extended_nodes.clear();
+        spec.jewels = spec.jewels.copied();
         match rep {
             // An item not in the items tab takes a free negative id
             Some(item) => {
@@ -974,18 +975,12 @@ impl<'d> TypedSession<'d> {
                 spec.jewels.insert(socket, id);
             }
             None => {
-                spec.jewels.remove(&socket);
+                spec.jewels.remove(socket);
             }
         }
         spec.set_tree_jewels(&self.build.items);
-        match rep.and_then(engine::spec::TreeJewel::of) {
-            Some(j) => {
-                spec.tree_jewels.insert(socket, j);
-            }
-            None => {
-                spec.tree_jewels.remove(&socket);
-            }
-        }
+        let jewel = rep.and_then(engine::spec::TreeJewel::of);
+        spec.replace_tree_jewel(socket, jewel);
         spec.build_all_depends_and_paths()?;
         Ok(std::sync::Arc::new(spec))
     }

@@ -128,12 +128,12 @@ impl<'t> PassiveSpec<'t> {
 
     /// `GetSocketedJewel(nodeId)`
     fn socketed_jewel<'i>(&self, tab: &'i ItemsTab, node: u32) -> Option<&'i Item> {
-        let mut id = self.jewels.get(&node).copied();
+        let mut id = self.jewels.get(node).copied();
         if id.is_none_or(|i| i == 0.0)
             && let Some(rev) = &self.legacy_reverse
             && let Some(legacy) = rev.get(&node)
         {
-            id = self.jewels.get(legacy).copied();
+            id = self.jewels.get(*legacy).copied();
         }
         self.jewel(tab, id)
     }
@@ -321,10 +321,11 @@ impl<'t> PassiveSpec<'t> {
                 }
             }
         }
-        self.jewels = std::mem::take(&mut self.jewels)
-            .into_iter()
-            .map(|(k, v)| (mapped(self, k), v))
-            .collect();
+        let mut converted = LjMap::default();
+        for (k, v) in self.jewels.iter() {
+            converted.insert(mapped(self, k), *v);
+        }
+        self.jewels = converted;
     }
 
     /// `BuildSubgraph(jewel, parentSocket, id, upSize)`

@@ -7,7 +7,7 @@
 //! Upstream marks the supports items grant as from an item on the shared
 //! granted effect (`grantedEffect.fromItem = true`), so it stays marked
 //! for every later calculation; here the mark holds for the calculation
-//! that makes it. Not ported yet: the gems' requirements.
+//! that makes it.
 //!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 

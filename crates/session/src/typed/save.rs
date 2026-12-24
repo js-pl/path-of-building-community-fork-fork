@@ -889,12 +889,14 @@ fn save_spec(spec: &engine::spec::PassiveSpec) -> X {
     ));
     x.push(url);
     let mut sockets = X::new("Sockets");
-    for (node, item) in &spec.jewels {
-        if *item > 0.0 {
+    let mut jewels: Vec<(u32, f64)> = spec.jewels.iter().map(|(k, v)| (k, *v)).collect();
+    jewels.sort_unstable_by_key(|(node, _)| *node);
+    for (node, item) in jewels {
+        if item > 0.0 {
             sockets.push(
                 X::new("Socket")
                     .a("nodeId", node.to_string())
-                    .a("itemId", n(*item)),
+                    .a("itemId", n(item)),
             );
         }
     }

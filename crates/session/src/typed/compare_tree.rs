@@ -52,7 +52,7 @@ pub(super) fn same_jewel(a: Option<&Item>, b: Option<&Item>) -> bool {
 impl<'d> TypedSession<'d> {
     /// The jewel in the active tree's socket
     fn socketed(&self, id: u32) -> Option<&Item> {
-        self.build.items.item(*self.build.spec.jewels.get(&id)?)
+        self.build.items.item(*self.build.spec.jewels.get(id)?)
     }
 
     /// The tree a request's `against` names: `"build"`, or the number of one
