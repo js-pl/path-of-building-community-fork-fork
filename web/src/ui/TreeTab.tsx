@@ -136,21 +136,23 @@ export function TreeTab({ act, rev }: TabProps) {
     };
   }, [version]);
 
-  // Node power runs on the background worker after every change
+  // Node power runs on the engine's pool after every change, which cancels
+  // the search before it
   useEffect(() => {
     if (!powerIndex) {
       setPower(null);
+      setPowerBusy(false);
       return;
     }
-    let stale = false;
+    const search = new AbortController();
+    const stale = () => search.signal.aborted;
     setPowerBusy(true);
     engine
-      .background_<NodePower>("nodePower", { index: powerIndex })
-      .then((p) => !stale && setPower(p))
-      .finally(() => !stale && setPowerBusy(false));
-    return () => {
-      stale = true;
-    };
+      .nodePower({ index: powerIndex }, search.signal)
+      .then((p) => !stale() && setPower(p))
+      .catch((e) => !stale() && console.error(e))
+      .finally(() => !stale() && setPowerBusy(false));
+    return () => search.abort();
   }, [powerIndex, rev]);
 
   const byId = useMemo(() => {

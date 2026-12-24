@@ -112,8 +112,21 @@ oracle/  upstream itself, headless on LuaJIT: committed outputs and a live sessi
   The module holds no Lua interpreter, and commands the typed engine does
   not have are `not ported: <cmd>` errors.
 - **Workers.** One engine instance per worker, communicating by messages: a
-  main worker holds the build being edited, a background worker runs slow
-  calculations (node power) on a copy, so edits never wait for them.
+  main worker holds the build being edited, and a pool
+  (`web/src/engine/pool.ts`) runs node power on copies, so edits never wait
+  for it. The page loads the engine once and sends it, compiled, to every
+  worker. Each of the pool's workers lists the search's calculations
+  (`nodePowerStart`), they make them in slices of about 80 ms, whoever is
+  free taking the next (`nodePowerPart`), and the first one makes the
+  answer from all the numbers (`nodePowerFinish`): `nodePower`'s own, to
+  the bit. An edit cancels a search between two slices. The workers start
+  with the first search: one per core but one, at most four, two on
+  devices with up to 4 GB of memory and one with up to 2 GB; each takes up
+  to 200 MB, and all but the first stop after a minute unused. Helpers
+  that fail leave the work to the first worker. The other searches that
+  calculate many candidates (gems by DPS, items by a stat, anoints) run on
+  the main worker as part of a control's answer; the web UI does not ask
+  for them yet, and they can be split the same way when it does.
   Shared-memory wasm threads would need cross-origin isolation (COOP/COEP)
   and are left as a later option.
 - **Frontend** (`web/`, Preact and Vite). Mirrors upstream's tabs and features,
@@ -398,7 +411,7 @@ each optimisation's numbers are in `docs/progress.md`.
    config, notes, party, tree (with upstream's art for trees from 3.20,
    copied from the submodule at build time), skill and config sets, export
    (code, link, XML) and builds saved in the browser. Open: compare,
-   character import via OAuth, trade, node power split over several workers.
+   character import via OAuth, trade.
 6. **Sync.** With the `sync` skill (`.claude/skills/sync/SKILL.md`), on
    request, against the oracle.
 7. **Typed engine.** Done for everything the engine API serves: the typed
@@ -499,8 +512,8 @@ each optimisation's numbers are in `docs/progress.md`.
    What calculations share (game data, the mod parser, trees, a build's
    shared parts, mods' shared pieces) is `Arc` and `Send + Sync`, checked
    at compile time, so calculations can run on threads natively (node
-   power's candidates on a `rayon` pool); the browser stays on one
-   thread per worker.
+   power's candidates on a `rayon` pool); the browser has one thread per
+   worker and splits node power over several workers.
 
    Upstream mutates shared data in a few places, and the typed engine does
    not copy that by accident: `modLib.mergeKeystones` sets the source of a
@@ -509,7 +522,7 @@ each optimisation's numbers are in `docs/progress.md`.
 
 ## Open questions
 
-- Worker pool vs wasm threads, and memory per engine instance.
+- Wasm threads instead of the worker pool.
 - Corpus sources and where to store them.
 - Hosting, and the site's name.
 - PoE 2 later.

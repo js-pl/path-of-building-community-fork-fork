@@ -12,7 +12,7 @@
     "build": "node scripts/build-art.mjs --if-present && tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
-    "test:client": "node --test tests/client.test.mjs tests/import.test.mjs"
+    "test:client": "node --test tests/client.test.mjs tests/import.test.mjs tests/pool.test.mjs"
   },
   "dependencies": {
     "preact": "10.29.8"
