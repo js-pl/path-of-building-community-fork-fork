@@ -864,3 +864,35 @@
 {"cmd": "popupButton", "name": "import"}
 {"cmd": "treeSpecs"}
 {"cmd": "state"}
+
+# boss skill presets lock the damage type over config sets
+{"cmd": "loadXml", "xml": "gen-0010"}
+{"cmd": "control", "path": "config.presetBossSkills", "sel": 1}
+{"cmd": "config"}
+{"cmd": "control", "path": "config.presetBossSkills", "sel": 5}
+{"cmd": "config"}
+{"cmd": "control", "path": "configTab.setManage", "click": true}
+{"cmd": "config"}
+{"cmd": "control", "path": "popup.1.new", "click": true}
+{"cmd": "config"}
+{"cmd": "control", "path": "popup.edit", "text": "B"}
+{"cmd": "config"}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "config"}
+{"cmd": "closePopup"}
+{"cmd": "config"}
+{"cmd": "control", "path": "configTab.setSelect", "sel": 1}
+{"cmd": "config"}
+{"cmd": "control", "path": "config.presetBossSkills", "sel": 3}
+{"cmd": "config"}
+{"cmd": "control", "path": "build.characterLevel", "text": "70"}
+{"cmd": "config"}
+{"cmd": "control", "path": "config.presetBossSkills", "sel": 1}
+{"cmd": "config"}
+{"cmd": "control", "path": "config.presetBossSkills", "sel": 4}
+{"cmd": "config"}
+{"cmd": "control", "path": "configTab.setSelect", "sel": 2}
+{"cmd": "config"}
+{"cmd": "undo"}
+{"cmd": "config"}
+{"cmd": "saveXml"}

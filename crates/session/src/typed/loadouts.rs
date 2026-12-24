@@ -268,7 +268,10 @@ impl<'d> TypedSession<'d> {
     /// something was switched, else the next frame's
     /// `RefreshSkillSelectControls` (the minion drop-down lists the item
     /// sets)
-    fn change_loadouts(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+    pub(super) fn change_loadouts(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
         self.deferred(f)?;
         self.ui.unsaved = true;
         self.refresh_controls()
