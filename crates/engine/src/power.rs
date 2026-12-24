@@ -290,7 +290,7 @@ pub fn mod_key(lines: &[StatLine]) -> String {
     k
 }
 
-fn spec_mod_key(spec: &PassiveSpec, i: usize) -> String {
+pub fn spec_mod_key(spec: &PassiveSpec, i: usize) -> String {
     match &spec.nodes[i].stats {
         Some(s) => mod_key(&s.mods),
         None => mod_key(&spec.tree_node(i).mods),

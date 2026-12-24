@@ -5,6 +5,8 @@
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{Result, TypedSession, num};
+use engine::mods::Sym;
+use engine::spec::PassiveSpec;
 use engine::tree::NodeType;
 use serde_json::{Map, Value as J, json};
 use std::collections::HashSet;
@@ -20,6 +22,80 @@ const CLASS_ART: [&str; 7] = [
     "centershadow",
 ];
 
+/// A node of a spec as `tree` gives it, `None` for one without a place
+pub(super) fn node_json(spec: &PassiveSpec, i: usize) -> Option<J> {
+    let tn = spec.tree_node(i);
+    let (Some(x), Some(y)) = (tn.x, tn.y) else {
+        return None;
+    };
+    let mut n = Map::new();
+    n.insert("id".into(), json!(spec.nodes[i].id));
+    n.insert("name".into(), json!(spec.dn(i)));
+    let kind = match tn.kind {
+        NodeType::Socket if tn.expansion_jewel.is_some() => "ClusterSocket",
+        k => k.name(),
+    };
+    n.insert("kind".into(), json!(kind));
+    n.insert("x".into(), num(x));
+    n.insert("y".into(), num(y));
+    if let Some(a) = tn.ascendancy_name {
+        n.insert("ascendancy".into(), json!(a.as_str()));
+    }
+    let stats: Vec<&str> = spec.sd(i).iter().map(|l| &**l).collect();
+    n.insert("stats".into(), json!(stats));
+    if tn.kind == NodeType::ClassStart
+        && let Some(art) = tn
+            .class_start_index
+            .and_then(|c| CLASS_ART.get(usize::try_from(c).ok()?))
+    {
+        n.insert("classStart".into(), json!(art));
+    }
+    // A tattoo or timeless passive brings its own art (`ReplaceNode`)
+    let icon = match &spec.nodes[i].overlay {
+        Some(o) => o.icon.as_deref(),
+        None => tn.icon.as_deref(),
+    };
+    if let Some(icon) = icon {
+        n.insert("icon".into(), json!(icon));
+    }
+    if tn.kind == NodeType::Mastery && !tn.mastery_effects.is_empty() {
+        n.insert("mastery".into(), json!(true));
+    }
+    Some(J::Object(n))
+}
+
+/// The connector between two nodes of a spec as `tree` gives it
+pub(super) fn connector_json(spec: &PassiveSpec, a: u32, b: u32, asc: Option<Sym>) -> Option<J> {
+    let tree = spec.tree;
+    let (&i1, &i2) = (spec.index.get(&a)?, spec.index.get(&b)?);
+    let mut c = Map::new();
+    c.insert("a".into(), json!(a));
+    c.insert("b".into(), json!(b));
+    if let Some(asc) = asc {
+        c.insert("ascendancy".into(), json!(asc.as_str()));
+    }
+    // `node.g`: a cluster jewel's nodes have none, those a Putrid
+    // Seed grows are the tree's
+    let g = |i: usize| {
+        let n = spec.tree_node(i);
+        (spec.nodes[i].synth.is_none() || n.is_blightcore).then_some(n.group)
+    };
+    let (n1, n2) = (spec.tree_node(i1), spec.tree_node(i2));
+    if g(i1) == g(i2)
+        && n1.orbit == n2.orbit
+        && let Some(group) = n1.group.and_then(|g| tree.groups.get(&g))
+        && let Some(r) = n1
+            .orbit
+            .and_then(|o| tree.orbit_radii.get(usize::try_from(o).ok()?))
+    {
+        c.insert(
+            "arc".into(),
+            json!({ "x": num(group.x), "y": num(group.y), "r": num(*r) }),
+        );
+    }
+    Some(J::Object(c))
+}
+
 impl TypedSession<'_> {
     /// `tree`: the geometry of the tree as the build's spec has it
     pub fn tree(&self) -> Result<J> {
@@ -29,45 +105,8 @@ impl TypedSession<'_> {
         live.sort_by_key(|&(id, _)| id);
 
         let mut nodes = Vec::new();
-        for &(id, i) in &live {
-            let tn = spec.tree_node(i);
-            let (Some(x), Some(y)) = (tn.x, tn.y) else {
-                continue;
-            };
-            let mut n = Map::new();
-            n.insert("id".into(), json!(id));
-            n.insert("name".into(), json!(spec.dn(i)));
-            let kind = match tn.kind {
-                NodeType::Socket if tn.expansion_jewel.is_some() => "ClusterSocket",
-                k => k.name(),
-            };
-            n.insert("kind".into(), json!(kind));
-            n.insert("x".into(), num(x));
-            n.insert("y".into(), num(y));
-            if let Some(a) = tn.ascendancy_name {
-                n.insert("ascendancy".into(), json!(a.as_str()));
-            }
-            let stats: Vec<&str> = spec.sd(i).iter().map(|l| &**l).collect();
-            n.insert("stats".into(), json!(stats));
-            if tn.kind == NodeType::ClassStart
-                && let Some(art) = tn
-                    .class_start_index
-                    .and_then(|c| CLASS_ART.get(usize::try_from(c).ok()?))
-            {
-                n.insert("classStart".into(), json!(art));
-            }
-            // A tattoo or timeless passive brings its own art (`ReplaceNode`)
-            let icon = match &spec.nodes[i].overlay {
-                Some(o) => o.icon.as_deref(),
-                None => tn.icon.as_deref(),
-            };
-            if let Some(icon) = icon {
-                n.insert("icon".into(), json!(icon));
-            }
-            if tn.kind == NodeType::Mastery && !tn.mastery_effects.is_empty() {
-                n.insert("mastery".into(), json!(true));
-            }
-            nodes.push(J::Object(n));
+        for &(_, i) in &live {
+            nodes.extend(node_json(spec, i));
         }
 
         // The tree's connectors, then the subgraphs', each pair once
@@ -82,38 +121,15 @@ impl TypedSession<'_> {
             .iter()
             .flat_map(|(_, sg)| sg.connectors.iter().map(|&(a, b)| (a, b, None)));
         for (a, b, asc) in tree_pairs.chain(sub_pairs) {
-            let (Some(&i1), Some(&i2)) = (spec.index.get(&a), spec.index.get(&b)) else {
+            if !spec.index.contains_key(&a) || !spec.index.contains_key(&b) {
                 continue;
-            };
+            }
             if !seen.insert((a.min(b), a.max(b))) {
                 continue;
             }
-            let mut c = Map::new();
-            c.insert("a".into(), json!(a));
-            c.insert("b".into(), json!(b));
-            if let Some(asc) = asc {
-                c.insert("ascendancy".into(), json!(asc.as_str()));
+            if let Some(c) = connector_json(spec, a, b, asc) {
+                connectors.push((a, b, c));
             }
-            // `node.g`: a cluster jewel's nodes have none, those a Putrid
-            // Seed grows are the tree's
-            let g = |i: usize| {
-                let n = spec.tree_node(i);
-                (spec.nodes[i].synth.is_none() || n.is_blightcore).then_some(n.group)
-            };
-            let (n1, n2) = (spec.tree_node(i1), spec.tree_node(i2));
-            if g(i1) == g(i2)
-                && n1.orbit == n2.orbit
-                && let Some(group) = n1.group.and_then(|g| tree.groups.get(&g))
-                && let Some(r) = n1
-                    .orbit
-                    .and_then(|o| tree.orbit_radii.get(usize::try_from(o).ok()?))
-            {
-                c.insert(
-                    "arc".into(),
-                    json!({ "x": num(group.x), "y": num(group.y), "r": num(*r) }),
-                );
-            }
-            connectors.push((a, b, J::Object(c)));
         }
         connectors.sort_by_key(|&(a, b, _)| (a, b));
 

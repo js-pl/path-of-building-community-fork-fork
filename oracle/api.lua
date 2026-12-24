@@ -14,8 +14,11 @@ local api = { }
 -- build file when it closes; the engine does no I/O
 main.disableDevAutoSave = true
 
+-- The build a request is about: the open one, or for a tree request with
+-- `compare`, the one the Compare tab compares it with
+local compared
 local function build()
-	return main.modes.BUILD
+	return compared or main.modes.BUILD
 end
 
 -- Values of upstream tables as plain JSON-able tables
@@ -729,11 +732,37 @@ end
 
 -- Passive tree
 
+local against
+
 local function nodeKind(node)
 	if node.type == "Socket" then
 		return node.expansionJewel and "ClusterSocket" or "Socket"
 	end
 	return node.type
+end
+
+local function treeNode(id, node)
+	return {
+		id = id,
+		name = node.dn,
+		kind = nodeKind(node),
+		x = node.x,
+		y = node.y,
+		ascendancy = node.ascendancyName,
+		stats = arrayOf(node.sd, function(l) return l end),
+		classStart = node.type == "ClassStart" and node.startArt or nil,
+		icon = node.icon,
+		mastery = node.type == "Mastery" and node.masteryEffects ~= nil or nil,
+	}
+end
+
+local function treeConnector(spec, c)
+	local n1, n2 = spec.nodes[c.nodeId1], spec.nodes[c.nodeId2]
+	local conn = { a = n1.id, b = n2.id, ascendancy = c.ascendancyName }
+	if n1.g == n2.g and n1.o == n2.o and n1.group then
+		conn.arc = { x = n1.group.x, y = n1.group.y, r = spec.tree.orbitRadii[n1.o + 1] }
+	end
+	return conn
 end
 
 -- Geometry of the tree as the build's spec has it (cluster jewel subgraphs
@@ -744,18 +773,7 @@ function api.tree()
 	local nodes = { }
 	for id, node in pairs(spec.nodes) do
 		if node.group and not node.isProxy and not node.group.isProxy and node.x then
-			t_insert(nodes, {
-				id = id,
-				name = node.dn,
-				kind = nodeKind(node),
-				x = node.x,
-				y = node.y,
-				ascendancy = node.ascendancyName,
-				stats = arrayOf(node.sd, function(l) return l end),
-				classStart = node.type == "ClassStart" and node.startArt or nil,
-				icon = node.icon,
-				mastery = node.type == "Mastery" and node.masteryEffects ~= nil or nil,
-			})
+			t_insert(nodes, treeNode(id, node))
 		end
 	end
 	table.sort(nodes, function(a, b) return a.id < b.id end)
@@ -771,11 +789,7 @@ function api.tree()
 			return
 		end
 		seen[key] = true
-		local conn = { a = n1.id, b = n2.id, ascendancy = c.ascendancyName }
-		if n1.g == n2.g and n1.o == n2.o and n1.group then
-			conn.arc = { x = n1.group.x, y = n1.group.y, r = tree.orbitRadii[n1.o + 1] }
-		end
-		t_insert(connectors, conn)
+		t_insert(connectors, treeConnector(spec, c))
 	end
 	for _, c in pairs(tree.connectors) do
 		addConnector(c)
@@ -847,14 +861,38 @@ function api.nodePath(req)
 	return { path = arrayOf(path, function(n) return n.id end) }
 end
 
+-- The tree the view compares the build's with: the Compare tab's build's, or
+-- one of the build's own by number
+function against(req)
+	if type(req.against) == "number" then
+		local specs = build().treeTab.specList
+		return specs[math.min(math.max(req.against, 1), #specs)]
+	elseif req.against then
+		local _, entry = compareView("TREE")
+		return entry.spec
+	end
+end
+
 function api.nodeTooltip(req)
 	local b = build()
+	local otherSpec = against(req)
 	local node = b.spec.nodes[req.id]
+	if not node and otherSpec and otherSpec.nodes[req.id] then
+		local tooltip = newTooltip()
+		local viewer = b.treeTab.viewer
+		viewer.compareSpec = otherSpec
+		viewer:AddCompareNodeTooltip(tooltip, otherSpec.nodes[req.id], b)
+		viewer.compareSpec = nil
+		return { lines = tooltipLines(tooltip) }
+	end
 	if not node then
 		error("no node " .. tostring(req.id))
 	end
 	local tooltip = newTooltip()
-	b.treeTab.viewer:AddNodeTooltip(tooltip, node, b)
+	local viewer = b.treeTab.viewer
+	viewer.compareSpec = otherSpec
+	viewer:AddNodeTooltip(tooltip, node, b)
+	viewer.compareSpec = nil
 	return { lines = tooltipLines(tooltip) }
 end
 
@@ -2117,6 +2155,217 @@ function api.compareCopyItem(req)
 	local tab, entry = compareView("ITEMS")
 	tab:CopyCompareItemToPrimary(req.slot, entry, req.use)
 	return { }
+end
+
+-- The tree with the changes the view colours when it compares it: `added`
+-- green, `removed` red and `changed` blue, and what only the other tree has
+function api.compareTree(req)
+	local b = build()
+	local spec, other = b.spec, against(req)
+	if not other then
+		error("nothing to compare with", 0)
+	end
+	local viewer = b.treeTab.viewer
+	viewer.compareSpec = other
+	local nodes = { }
+	for id, node in pairs(spec.nodes) do
+		local red, green, blue = viewer:GetCompareNodeColor(node, other.nodes[id], spec, b, "")
+		if red ~= "" then
+			nodes[tostring(id)] = green == 1 and "added" or red == 1 and "removed" or blue == 1 and "changed"
+		end
+	end
+	viewer.compareSpec = nil
+	local connectors, seen = { }, { }
+	-- renderConnector's colours
+	local function addConnector(c)
+		local c1, c2 = other.nodes[c.nodeId1], other.nodes[c.nodeId2]
+		local n1, n2 = spec.nodes[c.nodeId1], spec.nodes[c.nodeId2]
+		if not (c1 and c2 and n1 and n2) then
+			return
+		end
+		local key = math.min(n1.id, n2.id) .. ":" .. math.max(n1.id, n2.id)
+		local ours, theirs = (n1.alloc and n2.alloc) or false, (c1.alloc and c2.alloc) or false
+		if ours ~= theirs and not seen[key] then
+			seen[key] = true
+			t_insert(connectors, { n1.id, n2.id, theirs and "added" or "removed" })
+		end
+	end
+	for _, c in pairs(spec.tree.connectors) do
+		addConnector(c)
+	end
+	for _, subGraph in pairs(spec.subGraphs) do
+		for _, c in pairs(subGraph.connectors) do
+			addConnector(c)
+		end
+	end
+	table.sort(connectors, function(x, y)
+		if x[1] ~= y[1] then return x[1] < y[1] end
+		return x[2] < y[2]
+	end)
+	local only = { nodes = { }, connectors = { } }
+	for id, node in pairs(other.nodes) do
+		if not spec.nodes[id] and node.alloc and node.x and node.y and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
+			t_insert(only.nodes, treeNode(id, node))
+		end
+	end
+	table.sort(only.nodes, function(x, y) return x.id < y.id end)
+	local links = { }
+	for id, subGraph in pairs(other.subGraphs) do
+		if not spec.subGraphs[id] then
+			for _, c in pairs(subGraph.connectors) do
+				local c1, c2 = other.nodes[c.nodeId1], other.nodes[c.nodeId2]
+				if c1 and c2 and c1.alloc and c2.alloc and not links[c1.id .. ":" .. c2.id] then
+					links[c1.id .. ":" .. c2.id] = true
+					t_insert(only.connectors, treeConnector(other, c))
+				end
+			end
+		end
+	end
+	table.sort(only.connectors, function(x, y)
+		if x.a ~= y.a then return x.a < y.a end
+		return x.b < y.b
+	end)
+	setmetatable(connectors, { __jsontype = "array" })
+	setmetatable(only.nodes, { __jsontype = "array" })
+	setmetatable(only.connectors, { __jsontype = "array" })
+	return { nodes = nodes, connectors = connectors, only = only }
+end
+
+-- The power report: what of the other build would change a stat, by the
+-- categories `req` has not switched off; without `index`, the stats. The
+-- passives by id, the others in upstream's order
+function api.comparePower(req)
+	local b = build()
+	local tab, entry = compareView()
+	b.itemsTab:UpdateSockets()
+	entry.itemsTab:UpdateSockets()
+	local list = tab.controls.comparePowerStatSelect.list
+	if not req.index then
+		local stats = { }
+		for i = 2, #list do
+			t_insert(stats, list[i].label)
+		end
+		return { stats = stats }
+	end
+	local stat = list[req.index + 1]
+	if not stat then
+		error("no such power stat", 0)
+	end
+	-- `pairs` of the allocated nodes, whose first with a `modKey` is
+	-- calculated for all: filled in in the order of their ids
+	local allocNodes = entry.spec.allocNodes
+	local ids = { }
+	for id in pairs(allocNodes) do
+		t_insert(ids, id)
+	end
+	table.sort(ids)
+	local sorted = { }
+	for _, id in ipairs(ids) do
+		sorted[id] = allocNodes[id]
+	end
+	entry.spec.allocNodes = sorted
+	-- A group of a skill an item of the other build grants is gone after
+	-- the calculation, and the report then takes the build's own last group
+	-- away in its place: put one there for it
+	local groups = b.skillsTab.socketGroupList
+	local calcs = tab.calcs
+	tab.calcs = setmetatable({ getMiscCalculator = function(...)
+		local count = #groups
+		local calcFunc, calcBase = calcs.getMiscCalculator(...)
+		while #groups < count do
+			t_insert(groups, { gemList = { } })
+		end
+		return calcFunc, calcBase
+	end }, { __index = calcs })
+	-- An option's `apply` can set another option (the boss skill presets the
+	-- damage type, with its control), which the report leaves changed for its next options and
+	-- in the build: take it back with the option itself, before each second
+	-- `BuildModList`
+	local input, before = b.configTab.input, copyTable(b.configTab.input, true)
+	local damageType = b.configTab.varControls.enemyDamageType
+	local enabled, selIndex = damageType.enabled, damageType.selIndex
+	local builds = 0
+	b.configTab.BuildModList = function(self)
+		builds = builds + 1
+		if builds % 2 == 0 then
+			wipeTable(input)
+			for k, v in pairs(before) do
+				input[k] = v
+			end
+			damageType.enabled, damageType.selIndex = enabled, selIndex
+		end
+		return getmetatable(self).__index.BuildModList(self)
+	end
+	local ok, err = pcall(tab.ComparePowerBuilder, tab, entry, stat, {
+		treeNodes = req.tree ~= false,
+		items = req.items ~= false,
+		skillGems = req.skillGems ~= false,
+		supportGems = req.supportGems ~= false,
+		config = req.config ~= false,
+	})
+	tab.calcs = calcs
+	b.configTab.BuildModList = nil
+	entry.spec.allocNodes = allocNodes
+	if not ok then
+		error(err, 0)
+	end
+	local nodes, rows = { }, { }
+	for _, r in ipairs(tab.comparePowerResults) do
+		local row = {
+			category = r.category,
+			color = r.categoryColor,
+			name = r.nameColor .. r.name,
+			node = r.nodeId,
+			slot = r.slotName or r.itemObj and "?",
+			impact = r.impact,
+			text = r.combinedImpactStr,
+			points = r.pathDist,
+			perPoint = r.perPoint,
+			perPointText = r.perPointStr,
+		}
+		t_insert(r.nodeId and nodes or rows, row)
+	end
+	tab.comparePowerResults = nil
+	table.sort(nodes, function(x, y) return x.node < y.node end)
+	for _, row in ipairs(rows) do
+		t_insert(nodes, row)
+	end
+	return { rows = setmetatable(nodes, { __jsontype = "array" }) }
+end
+
+-- An item of the report as it draws its tooltip
+function api.comparePowerTooltip(req)
+	local b = build()
+	local _, entry = compareView()
+	b.itemsTab:UpdateSockets()
+	entry.itemsTab:UpdateSockets()
+	local slot = entry.itemsTab.slots[req.slot]
+	local item = new("Item"):Item(entry.itemsTab.items[slot.selItemId].raw)
+	item:NormaliseQuality()
+	local tooltip = newTooltip()
+	b.itemsTab:AddItemTooltip(tooltip, item)
+	return { lines = tooltipLines(tooltip) }
+end
+
+-- The tree's requests with `compare` are about the build compared with
+for _, name in ipairs({ "tree", "treeState", "nodePath", "nodeTooltip", "masteryOptions", "clickNode", "selectMastery" }) do
+	local f = api[name]
+	api[name] = function(req)
+		if not req.compare or compared then
+			return f(req)
+		end
+		local _, entry = compareView("TREE")
+		compared = entry
+		local errMsg, res = PCall(f, req)
+		compared = nil
+		if errMsg then
+			error(errMsg, 0)
+		end
+		if entry.buildFlag then
+			entry:Rebuild()
+		end
+		return res
+	end
 end
 
 -- Dispatch: one JSON request {cmd, ...}, one JSON response. Each command is

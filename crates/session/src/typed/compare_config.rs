@@ -34,7 +34,7 @@ fn kind(v: &ConfigVar) -> Option<Kind> {
 
 /// `NormalizeConfigVals`, then `tostring`: values that mean the same are
 /// the same text
-fn normal(v: &ConfigVar, val: Option<&Val>) -> String {
+pub(super) fn normal(v: &ConfigVar, val: Option<&Val>) -> String {
     let val = val.filter(|v| v.truthy());
     let none = match v.kind.as_deref() {
         Some("check") => "false",
@@ -62,7 +62,7 @@ struct Row<'v> {
 }
 
 impl TypedSession<'_> {
-    fn input(&self, v: &ConfigVar) -> Option<&Val> {
+    pub(super) fn input(&self, v: &ConfigVar) -> Option<&Val> {
         self.build.config.active().input.get(v.var.as_deref()?)
     }
 
