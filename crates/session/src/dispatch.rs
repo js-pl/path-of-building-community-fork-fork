@@ -117,6 +117,11 @@ impl<'d> Dispatcher<'d> {
         self.typed.is_some()
     }
 
+    /// The game's data the session runs on
+    pub fn data(&self) -> &'d TypedData {
+        self.data
+    }
+
     /// The typed engine's build, when it holds one
     pub fn typed_build(&self) -> Option<&engine::build::Build<'d>> {
         self.typed.as_ref().map(TypedSession::build)
@@ -125,6 +130,16 @@ impl<'d> Dispatcher<'d> {
     /// The item in the typed engine's item editor (`displayItem`)
     pub fn editor_item(&self) -> Option<&engine::item::Item> {
         self.typed.as_ref()?.editor_item()
+    }
+
+    /// An item's text as the item editor reads a pasted one: with the anoint
+    /// and implicits it takes over from the item worn, its quality
+    /// normalised. `None` where the engine doesn't know its base.
+    pub fn read_item(&self, raw: &str) -> Result<Option<engine::item::Item>, String> {
+        self.typed
+            .as_ref()
+            .ok_or("no build is open")?
+            .read_item(raw)
     }
 
     /// The typed engine's sidebar calculation (`outputs`), as the engine

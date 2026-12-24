@@ -91,6 +91,7 @@ fn search_fields() -> J {
         "candidates": { "type": "integer", "minimum": 1, "maximum": 500, "description": "how many moves of a ranked or long generator are evaluated exactly; default 40" },
         "group": index("supports: the socket group; default the main one"),
         "gem": index("supports: one gem of the group to replace"),
+        "slot": { "type": "string", "description": "anoints, uniques, items_remove: only this slot; default every slot shown" },
     })
 }
 
@@ -193,9 +194,14 @@ fn change(verb: &str) -> Option<(J, &'static [&'static str])> {
         "add_item" => (
             json!({
                 "text": s("the item's text, as copied in game or from the trade site"),
+                "unique": s("instead of `text`, a unique by its name (`search` with kind `uniques`), from the engine's template with its rolls in the middle"),
+                "variant": {
+                    "type": ["integer", "string"],
+                    "description": "the unique's variant, by number or name as its template lists them; default the template's own",
+                },
                 "slot": s("the slot to equip it in"),
             }),
-            &["text"],
+            &[],
         ),
         "equip" => (
             json!({
@@ -215,7 +221,7 @@ fn change(verb: &str) -> Option<(J, &'static [&'static str])> {
                     "type": ["string", "integer", "null"],
                     "description": "the notable to anoint (its name, \"#id\" or \"Name #id\"; `search` with kind `anoints` finds them), or null to remove the anoint",
                 },
-                "index": index("which anoint, for an item that takes several; default 1"),
+                "index": index("which anoint, for an item that takes several; without it the anoint is added beside those it has"),
             }),
             &["anoint"],
         ),
@@ -422,7 +428,7 @@ pub fn input_schema(verb: &str) -> Option<J> {
                 .iter()
                 .chain(job_fields().as_object().unwrap())
             {
-                if k != "group" && k != "gem" {
+                if !["group", "gem", "slot"].contains(&k.as_str()) {
                     props[k] = v.clone();
                 }
             }

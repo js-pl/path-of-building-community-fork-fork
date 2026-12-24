@@ -34,6 +34,7 @@ mod search;
 pub mod store;
 pub mod text;
 pub mod ui;
+mod uniques;
 mod write;
 
 pub use grant::{AGENT_PREFIX, Grant, agent_dir_name};
@@ -89,7 +90,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ),
     (
         "best",
-        "one generator's moves (tree, tree_remove, masteries, supports, gem_levels, items_remove), each evaluated exactly and ranked by an objective under constraints; says how much it searched; changes nothing",
+        "one generator's moves (tree, tree_remove, masteries, supports, gem_levels, items_remove, anoints, uniques), each evaluated exactly and ranked by an objective under constraints; says how much it searched; changes nothing",
     ),
     (
         "improve",
@@ -134,7 +135,10 @@ pub const VERBS: &[(&str, &str)] = &[
     ("add_group", "a socket group with gems"),
     ("set_group", "a group's state, Full DPS inclusion or slot"),
     ("set_main_skill", "the main socket group and skill"),
-    ("add_item", "an item from its text, as copied in game"),
+    (
+        "add_item",
+        "an item from its text, as copied in game, or a unique by name",
+    ),
     ("equip", "an item, or nothing, in a slot"),
     (
         "craft",

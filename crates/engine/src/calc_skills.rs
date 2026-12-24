@@ -662,7 +662,7 @@ pub fn create_minion_skill(
     let can = |e: &SkillEffect, skill: &ActiveSkill| {
         can_support_summoned(e, skill, Some(summon), &[], weapons, data, false)
     };
-    keep_constriction(&mut skill, &can);
+    keep_constriction(&mut skill, can);
     // Pass 1: the skill types compatible supports add
     for i in 0..skill.support_list.len() {
         let support = skill.support_list[i].clone();

@@ -38,7 +38,7 @@ pub(crate) fn craft(s: &mut Dispatcher, c: &J) -> R<(String, J)> {
         .get("anoint")
         .ok_or("craft takes anoint: a notable, or null to remove the anoint")?;
     let target = target(s, c)?;
-    let index = opt_u64(c, "index")?.unwrap_or(1) as usize;
+    let index = opt_u64(c, "index")?.map(|i| i as usize);
     set_anoint(s, &target, anoint, index)
 }
 
@@ -129,7 +129,7 @@ fn notable<'t>(tree: &'t PassiveTree, r: &J) -> R<&'t Node> {
 /// The notable an enchantment line allocates (or grows, on a Putrid
 /// Seed), if it is an anoint: its name as the game has it, so the item's
 /// own text is never quoted
-fn anointed<'t>(tree: &'t PassiveTree, line: &str) -> Option<&'t Node> {
+pub(crate) fn anointed<'t>(tree: &'t PassiveTree, line: &str) -> Option<&'t Node> {
     let name = line
         .strip_prefix("Allocates ")
         .or_else(|| line.strip_prefix("1 Added Passive Skill is "))?;
@@ -138,8 +138,10 @@ fn anointed<'t>(tree: &'t PassiveTree, line: &str) -> Option<&'t Node> {
         .find(|n| n.dn.eq_ignore_ascii_case(name.trim()))
 }
 
-/// Anoints the item with a notable, or removes its anoint
-fn set_anoint(s: &mut Dispatcher, t: &Target, want: &J, index: usize) -> R<(String, J)> {
+/// Anoints the item with a notable, or removes its anoint. Without an
+/// index the anoint replaces the one of an item that takes one, and on an
+/// item that takes several is added beside those it has.
+fn set_anoint(s: &mut Dispatcher, t: &Target, want: &J, index: Option<usize>) -> R<(String, J)> {
     let tree = s.typed_build().ok_or("no build is open")?.spec.tree;
     let item = item_of(s, t.id)?;
     let slots = item.anoint_slots();
@@ -147,29 +149,12 @@ fn set_anoint(s: &mut Dispatcher, t: &Target, want: &J, index: usize) -> R<(Stri
     if slots == 0 {
         return Err(format!("{name} can't be anointed"));
     }
-    if index == 0 || index > slots {
-        return Err(format!(
-            "{name} takes {slots} anoint{}; index is 1 to {slots}",
-            if slots == 1 { "" } else { "s" }
-        ));
-    }
     let lines: Vec<&str> = item
         .enchant_mod_lines
         .iter()
         .map(|l| l.line.as_str())
         .collect();
-    let now = lines.get(index - 1).map(|l| {
-        anointed(tree, l).map_or("an enchantment".to_string(), |n| {
-            clean(&n.dn, NAME_CAP, false)
-        })
-    });
     let node = if want.is_null() {
-        if now.is_none() {
-            return Ok((
-                format!("no anoint {index} on {name}"),
-                json!({ "item": t.id as u64, "slot": t.slot, "already": true }),
-            ));
-        }
         None
     } else {
         let node = notable(tree, want)?;
@@ -182,16 +167,43 @@ fn set_anoint(s: &mut Dispatcher, t: &Target, want: &J, index: usize) -> R<(Stri
                 json!({ "item": t.id as u64, "slot": t.slot, "index": i + 1, "already": true }),
             ));
         }
-        if index > lines.len() + 1 {
-            return Err(format!(
-                "{name} has {} anoint{}; index {} adds one",
-                lines.len(),
-                if lines.len() == 1 { "" } else { "s" },
-                lines.len() + 1
-            ));
-        }
         Some(node)
     };
+    let has = lines.len();
+    let index = match index {
+        Some(i) => i,
+        None if slots == 1 || has <= 1 && node.is_none() => 1,
+        None if has < slots && node.is_some() => has + 1,
+        None => {
+            return Err(format!(
+                "{name} has {has} anoints; name the one to change by `index`, 1 to {has}"
+            ));
+        }
+    };
+    if index == 0 || index > slots {
+        return Err(format!(
+            "{name} takes {slots} anoint{}; index is 1 to {slots}",
+            if slots == 1 { "" } else { "s" }
+        ));
+    }
+    let now = lines.get(index - 1).map(|l| {
+        anointed(tree, l).map_or("an enchantment".to_string(), |n| {
+            clean(&n.dn, NAME_CAP, false)
+        })
+    });
+    if node.is_none() && now.is_none() {
+        return Ok((
+            format!("no anoint {index} on {name}"),
+            json!({ "item": t.id as u64, "slot": t.slot, "already": true }),
+        ));
+    }
+    if index > has + 1 {
+        return Err(format!(
+            "{name} has {has} anoint{}; index {} adds one",
+            if has == 1 { "" } else { "s" },
+            has + 1
+        ));
+    }
     let row = node.map(|n| {
         let list = anointable(tree);
         list.iter().position(|x| x.id == n.id).unwrap_or(0) + 1

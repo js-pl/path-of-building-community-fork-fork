@@ -44,8 +44,23 @@ pub enum Msg {
     Ui { client: u64, text: String },
     /// A web app client is gone
     Close { client: u64 },
+    /// The user's own command on agent directories (`pob agents`)
+    Admin { req: J, reply: mpsc::Sender<R<J>> },
     /// The host stops
     Stop,
+}
+
+/// How the control socket's admin requests reach the engine thread
+pub fn engine(to: mpsc::Sender<Msg>) -> crate::connections::Engine {
+    let to = std::sync::Mutex::new(to);
+    std::sync::Arc::new(move |req| {
+        let (reply, answer) = mpsc::channel();
+        let gone = |_| "the host is stopping".to_string();
+        let to = to.lock().unwrap().clone();
+        to.send(Msg::Admin { req, reply })
+            .map_err(|_| "the host is stopping")?;
+        answer.recv().map_err(gone)?
+    })
 }
 
 /// Passes the agent API's calls on to the engine thread
@@ -202,6 +217,9 @@ impl<'d> Host<'d> {
                     self.active = None;
                 }
             }
+            Msg::Admin { req, reply } => {
+                let _ = reply.send(self.admin(&req));
+            }
             Msg::Stop => {}
         }
         // The builds the clients show stay open; others close when idle
@@ -223,6 +241,46 @@ impl<'d> Host<'d> {
         }
         self.agent.set_ui(view);
         self.broadcast();
+    }
+
+    /// An admin request on agent directories: `"agent_directories"`, or
+    /// `{"clean": <directory>}`, or `null` for all but those an open
+    /// connection has (`in_use`)
+    fn admin(&mut self, req: &J) -> R<J> {
+        if req == "agent_directories" {
+            return self.agent_dirs();
+        }
+        let all = self.agent.store().agent_dirs()?;
+        match &req["clean"] {
+            J::Null => {
+                let open = self.registry.as_ref().map(|r| r.dirs()).unwrap_or_default();
+                let (in_use, idle) = all.into_iter().partition(|d| open.contains(d));
+                let in_use: Vec<String> = in_use;
+                Ok(json!({ "cleaned": self.clean(idle)?, "in_use": in_use }))
+            }
+            // One that isn't there, as when its agent made no build, is
+            // nothing to clean
+            J::String(d) => {
+                let dirs = all.into_iter().filter(|a| a == d).collect();
+                Ok(json!({ "cleaned": self.clean(dirs)?, "in_use": [] }))
+            }
+            _ => Err("clean takes an agent directory, or null for all".into()),
+        }
+    }
+
+    /// Moves agent directories to `trash/`: each with where it went
+    fn clean(&mut self, dirs: Vec<String>) -> R<Vec<J>> {
+        let mut moved = Vec::new();
+        for d in dirs {
+            for name in self.agent.store().list(&Owner::Agent(d.clone()))? {
+                self.agent.close(&BuildId::agent(d.clone(), name));
+            }
+            let to = self.agent.store_mut().clean(&d)?;
+            let owner = Owner::Agent(d.clone());
+            self.moved(|b| b.owner == owner, None)?;
+            moved.push(json!({ "dir": d, "trash": to.display().to_string() }));
+        }
+        Ok(moved)
     }
 
     /// What the UI shows: the build, tab and selection of the client used
@@ -446,17 +504,7 @@ impl<'d> Host<'d> {
                     Some(d) => vec![d.to_string()],
                     None => self.agent.store().agent_dirs()?,
                 };
-                let mut moved = Vec::new();
-                for d in dirs {
-                    for name in self.agent.store().list(&Owner::Agent(d.clone()))? {
-                        self.agent.close(&BuildId::agent(d.clone(), name));
-                    }
-                    let to = self.agent.store_mut().clean(&d)?;
-                    let owner = Owner::Agent(d.clone());
-                    self.moved(|b| b.owner == owner, None)?;
-                    moved.push(json!({ "dir": d, "trash": to.display().to_string() }));
-                }
-                json!({ "cleaned": moved })
+                json!({ "cleaned": self.clean(dirs)? })
             }
             "jobs" => json!({ "jobs": self.agent.jobs_json() }),
             "cancel_job" => {

@@ -94,9 +94,11 @@ pub fn connection(
     connection_in(stream, calls, now, None)
 }
 
-/// An answer to an `admin` hello, which only the host's own registry
-/// answers: `"connections"`, `{"disconnect": <id>}` or `{"revoked": <token
-/// id>}` (closes the connections made with a token just revoked)
+/// An answer to an `admin` hello, the user's own commands, which no verb
+/// reaches: `"connections"`, `{"disconnect": <id>}` or `{"revoked": <token
+/// id>}` (closes the connections made with a token just revoked) from the
+/// host's registry; `"agent_directories"` and `{"clean": <directory> |
+/// null}` from the engine thread
 fn admin(req: &J, registry: &Registry) -> J {
     if req == "connections" {
         return json!({ "ok": { "connections": registry.list() } });
@@ -113,7 +115,13 @@ fn admin(req: &J, registry: &Registry) -> J {
     if let Some(t) = req.get("revoked").and_then(J::as_str) {
         return json!({ "ok": { "closed": registry.disconnect_token(t) } });
     }
-    json!({ "error": "admin is \"connections\", \"ui_build\", {\"disconnect\": <id>} or {\"revoked\": <token id>}" })
+    if req == "agent_directories" || req.get("clean").is_some() {
+        return match registry.ask_engine(req.clone()) {
+            Ok(v) => json!({ "ok": v }),
+            Err(e) => json!({ "error": e }),
+        };
+    }
+    json!({ "error": "admin is \"connections\", \"agent_directories\", {\"clean\": <directory> | null}, \"ui_build\", {\"disconnect\": <id>} or {\"revoked\": <token id>}" })
 }
 
 /// Serves one connection, listed in `registry` (with how to close it)

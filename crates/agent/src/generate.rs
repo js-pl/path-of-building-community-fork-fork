@@ -2,13 +2,19 @@
 //! each a list of changes as `apply` takes them. The searches of step 9
 //! combine the same moves.
 //!
-//! Generators that make few moves make them all; the tree's, which can
-//! reach hundreds of paths, first rank them by node power (`engine::power`,
-//! the misc calculator on all cores) and keep the best `candidates`. Every
-//! move kept is then evaluated exactly; the answer says which were.
+//! Generators that make few moves make them all; those that can reach
+//! hundreds first rank them with the misc calculator on all cores (the
+//! tree's by node power, `engine::power`; items' by the objective) and
+//! keep the best `candidates`. Every move kept is then evaluated exactly;
+//! the answer says which were.
 
+use crate::craft::{anointable, anointed};
 use crate::{Names, R, cmd};
+use engine::calc_override::Override;
 use engine::calculator::MiscCalculator;
+use engine::item::{Item, ModLine};
+use engine::mod_weights::{StatWeight, weighted_ratio};
+use engine::parallel::{self, Threads};
 use engine::power::{PowerOptions, node_power};
 use engine::tree::NodeType;
 use serde_json::{Value as J, json};
@@ -41,13 +47,21 @@ pub(crate) const GENERATORS: &[(&str, &str)] = &[
         "items_remove",
         "empties each slot of the active set that holds an item, one at a time: what each item is worth, the weakest (least lost) first",
     ),
+    (
+        "anoints",
+        "anoints each notable not allocated or anointed yet on each equipped item that takes an anoint, in place of its anoint or beside it while there is room; ranked by the objective, the best `candidates` kept",
+    ),
+    (
+        "uniques",
+        "each unique that still drops, in each slot it fits and with each variant, that the character's level and attributes allow; ranked by the objective, the best `candidates` kept",
+    ),
 ];
 
 /// Why no generator changes the configuration
 pub(crate) const NO_CONFIG: &str = "the configuration is no move: it sets up the conditions the numbers assume (the enemy, buffs, charges), and changing it makes any build look stronger without changing the build; no search changes it. `assumptions` with a `stat` shows how much a number depends on it";
 
 /// Not generated yet, with where they come
-pub(crate) const NOT_YET: &str = "anoints, uniques, crafts and rares have no generator yet; evaluate_item evaluates a pasted item and its slot's mod weights";
+pub(crate) const NOT_YET: &str = "crafts other than anoints and rares have no generator yet; evaluate_item evaluates a pasted item and its slot's mod weights";
 
 /// A move: changes as `apply` takes them
 #[derive(Clone, Debug)]
@@ -55,6 +69,19 @@ pub(crate) struct Move {
     pub changes: Vec<J>,
     /// The ranking's estimate of the move, where there is one
     pub estimate: Option<f64>,
+    /// How many moves on the same thing and part combine (an item that
+    /// takes several anoints); 1 where only one does
+    pub room: usize,
+}
+
+impl Move {
+    pub fn new(change: J, estimate: Option<f64>) -> Move {
+        Move {
+            changes: vec![change],
+            estimate,
+            room: 1,
+        }
+    }
 }
 
 /// What a generator made
@@ -81,8 +108,13 @@ pub(crate) struct Options {
     pub candidates: usize,
     pub group: Option<u64>,
     pub gem: Option<u64>,
+    /// The one slot the generators of items change
+    pub slot: Option<String>,
     /// The power stat the tree is ranked by, and whether lower is wanted
-    pub rank: engine::mod_weights::StatWeight,
+    pub rank: StatWeight,
+    /// What the generators of item changes rank by: the best of each are
+    /// kept in turn
+    pub rankings: Vec<Vec<StatWeight>>,
 }
 
 /// The moves of a generator on the build the session holds
@@ -98,7 +130,9 @@ pub(crate) fn generate(
         "masteries" => masteries(s),
         "supports" => supports(names, s, o),
         "gem_levels" => gem_levels(s),
-        "items_remove" => items_remove(s),
+        "items_remove" => items_remove(s, o),
+        "anoints" => anoints(data, s, o),
+        "uniques" => uniques(data, s, o),
         "config" => Err(NO_CONFIG.into()),
         k => Err(format!(
             "no generator {:?}; the generators: {}",
@@ -156,9 +190,11 @@ fn tree(add: bool, data: &TypedData, s: &mut Dispatcher, o: &Options) -> R<Gener
     let moves = ranked
         .into_iter()
         .take(o.candidates)
-        .map(|(p, id)| Move {
-            changes: vec![json!({ "verb": verb, "nodes": [format!("#{id}")] })],
-            estimate: Some(sign * p),
+        .map(|(p, id)| {
+            Move::new(
+                json!({ "verb": verb, "nodes": [format!("#{id}")] }),
+                Some(sign * p),
+            )
         })
         .collect::<Vec<_>>();
     let what = if add {
@@ -201,14 +237,14 @@ fn masteries(s: &mut Dispatcher) -> R<Generated> {
             if taken {
                 continue;
             }
-            moves.push(Move {
-                changes: vec![json!({
+            moves.push(Move::new(
+                json!({
                     "verb": "set_mastery",
                     "node": format!("#{}", n.id),
                     "effect": effect as u64,
-                })],
-                estimate: None,
-            });
+                }),
+                None,
+            ));
         }
     }
     let possible = moves.len();
@@ -249,10 +285,10 @@ fn supports(names: &mut Names, s: &mut Dispatcher, o: &Options) -> R<Generated> 
             continue;
         }
         for name in &supports {
-            moves.push(Move {
-                changes: vec![json!({ "verb": "set_gem", "group": g, "gem": k, "name": name })],
-                estimate: None,
-            });
+            moves.push(Move::new(
+                json!({ "verb": "set_gem", "group": g, "gem": k, "name": name }),
+                None,
+            ));
         }
     }
     if moves.is_empty() {
@@ -298,9 +334,11 @@ fn gem_levels(s: &mut Dispatcher) -> R<Generated> {
             if gem["enabled"] == false {
                 continue;
             }
-            let set = |field: &str, v: u64| Move {
-                changes: vec![json!({ "verb": "set_gem", "group": g + 1, "gem": k + 1, field: v })],
-                estimate: None,
+            let set = |field: &str, v: u64| {
+                Move::new(
+                    json!({ "verb": "set_gem", "group": g + 1, "gem": k + 1, field: v }),
+                    None,
+                )
             };
             if let Some(l) = gem["level"].as_u64()
                 && l < 21
@@ -322,18 +360,10 @@ fn gem_levels(s: &mut Dispatcher) -> R<Generated> {
     })
 }
 
-fn items_remove(s: &mut Dispatcher) -> R<Generated> {
-    let items = cmd(s, json!({ "cmd": "items" }))?;
-    let moves: Vec<Move> = items["slots"]
-        .as_array()
+fn items_remove(s: &mut Dispatcher, o: &Options) -> R<Generated> {
+    let moves: Vec<Move> = equipped(s, o)?
         .into_iter()
-        .flatten()
-        .filter(|x| x["shown"] == true && x["item"].is_number())
-        .filter_map(|x| x["name"].as_str())
-        .map(|slot| Move {
-            changes: vec![json!({ "verb": "equip", "slot": slot, "item": null })],
-            estimate: None,
-        })
+        .map(|(slot, _)| Move::new(json!({ "verb": "equip", "slot": slot, "item": null }), None))
         .collect();
     if moves.is_empty() {
         return Err("no item is equipped".into());
@@ -344,4 +374,243 @@ fn items_remove(s: &mut Dispatcher) -> R<Generated> {
         possible,
         how: "each equipped slot of the active item set emptied, one at a time, all evaluated exactly: a row's change is what that item adds, so the first rows are the weakest items, the upgrades to look at first; evaluate_item gives a slot's mod weights and checks a replacement".into(),
     })
+}
+
+/// Moves that each replace a slot's item, as the misc calculator sees
+/// them. When there are more than `candidates`, they are ranked by it: by
+/// each of the options' rankings, the best of each kept in turn, so a
+/// search over several objectives gets moves for all of them. Ties keep the
+/// moves' order.
+fn keep_best(
+    data: &TypedData,
+    s: &Dispatcher,
+    o: &Options,
+    mut moves: Vec<(Move, String, Item)>,
+) -> R<Vec<Move>> {
+    if moves.len() <= o.candidates {
+        return Ok(moves.into_iter().map(|(m, _, _)| m).collect());
+    }
+    let build = s.typed_build().ok_or("no build is open")?;
+    let calc_data = data.calc_data();
+    let calc = MiscCalculator::new(build, &calc_data)?;
+    let full_dps = o
+        .rankings
+        .iter()
+        .flatten()
+        .any(|w| w.stat.stat.as_deref() == Some("FullDPS"));
+    let base = calc.calculate(&Override::default(), full_dps)?;
+    let overrides: Vec<Override> = moves
+        .iter_mut()
+        .map(|(_, slot, item)| Override {
+            rep_item: Some((std::mem::take(slot), Some(std::mem::take(item)))),
+            ..Override::default()
+        })
+        .collect();
+    // Each ranking's gain; a move the calculator can't do comes last
+    let gains: Vec<Vec<f64>> = parallel::map(overrides, Threads::available(), |ovr| {
+        let out = calc.calculate(&ovr, full_dps).ok();
+        o.rankings
+            .iter()
+            .map(|w| {
+                out.as_ref()
+                    .map(|out| weighted_ratio(&base, out, w) - weighted_ratio(&base, &base, w))
+                    .filter(|g| !g.is_nan())
+                    .unwrap_or(f64::NEG_INFINITY)
+            })
+            .collect()
+    });
+    let mut orders: Vec<std::vec::IntoIter<usize>> = (0..o.rankings.len())
+        .map(|r| {
+            let mut order: Vec<usize> = (0..moves.len()).collect();
+            order.sort_by(|&a, &b| gains[b][r].total_cmp(&gains[a][r]).then(a.cmp(&b)));
+            order.into_iter()
+        })
+        .collect();
+    let mut kept: Vec<usize> = Vec::new();
+    let mut taken = vec![false; moves.len()];
+    while kept.len() < o.candidates {
+        let before = kept.len();
+        for order in &mut orders {
+            if kept.len() < o.candidates
+                && let Some(i) = order.find(|&i| !taken[i])
+            {
+                taken[i] = true;
+                kept.push(i);
+            }
+        }
+        if kept.len() == before {
+            break;
+        }
+    }
+    Ok(kept
+        .into_iter()
+        .map(|i| {
+            let mut m = moves[i].0.clone();
+            // With several rankings no one number estimates the move
+            if let [g] = gains[i].as_slice() {
+                m.estimate = Some(*g);
+            }
+            m
+        })
+        .collect())
+}
+
+/// How [`keep_best`] chose, for the answer
+fn how_kept(what: &str, possible: usize, kept: usize, o: &Options) -> String {
+    if kept == possible {
+        return format!("{what}: {possible} moves, all evaluated exactly");
+    }
+    let by = if o.rankings.len() > 1 {
+        "each objective in turn"
+    } else {
+        "the objective"
+    };
+    format!(
+        "{what}: {possible} moves, ranked by {by} with the misc calculator (an estimate); the best {kept} evaluated exactly"
+    )
+}
+
+fn anoints(data: &TypedData, s: &mut Dispatcher, o: &Options) -> R<Generated> {
+    let slots = equipped(s, o)?;
+    let build = s.typed_build().ok_or("no build is open")?;
+    let ctx = data.item_context();
+    let notables = anointable(build.spec.tree);
+    let mut moves = Vec::new();
+    let mut on = Vec::new();
+    for (slot, id) in slots {
+        let Some(item) = build.items.item(id) else {
+            continue;
+        };
+        let room = item.anoint_slots();
+        let lines = &item.enchant_mod_lines;
+        let now: Vec<Option<u32>> = lines
+            .iter()
+            .map(|l| anointed(build.spec.tree, &l.line).map(|n| n.id))
+            .collect();
+        // Each anoint of the item (an enchantment that is none stays), and
+        // one more while there is room
+        let mut at: Vec<usize> = (0..lines.len().min(room))
+            .filter(|&i| now[i].is_some())
+            .collect();
+        if lines.len() < room {
+            at.push(lines.len());
+        }
+        if at.is_empty() {
+            continue;
+        }
+        on.push(slot.clone());
+        for n in &notables {
+            if build.spec.alloc_nodes.contains(n.id) || now.contains(&Some(n.id)) {
+                continue;
+            }
+            for &i in &at {
+                let mut m = Move::new(
+                    json!({ "verb": "craft", "slot": slot, "anoint": format!("#{}", n.id) }),
+                    None,
+                );
+                let mut new = item.clone();
+                let mut line = ModLine {
+                    line: format!("Allocates {}", n.dn),
+                    ..ModLine::default()
+                };
+                line.flags.crafted = true;
+                if i < lines.len() {
+                    m.changes[0]["index"] = json!(i + 1);
+                    new.enchant_mod_lines[i] = line;
+                } else {
+                    m.room = room - lines.len();
+                    new.enchant_mod_lines.push(line);
+                }
+                moves.push((m, slot.clone(), new));
+            }
+        }
+    }
+    if on.is_empty() {
+        return Err("no equipped item takes an anoint".into());
+    }
+    let possible = moves.len();
+    if possible > o.candidates {
+        // As the editor reads the anointed item
+        for (_, _, item) in &mut moves {
+            *item = Item::new(&ctx, &item.build_raw(), None, false)?;
+        }
+    }
+    let moves = keep_best(data, s, o, moves)?;
+    let how = how_kept(
+        &format!(
+            "each notable not allocated or anointed yet on {}",
+            on.join(", ")
+        ),
+        possible,
+        moves.len(),
+        o,
+    );
+    Ok(Generated {
+        moves,
+        possible,
+        how,
+    })
+}
+
+/// Each unique the character can use in each slot it fits, but not over
+/// the same one
+fn uniques(data: &TypedData, s: &mut Dispatcher, o: &Options) -> R<Generated> {
+    let slots = slots(s, o)?;
+    let names: Vec<&str> = slots.iter().map(|(n, _)| n.as_str()).collect();
+    let usable = crate::uniques::usable(data, s, &names)?;
+    let build = s.typed_build().ok_or("no build is open")?;
+    let mut moves = Vec::new();
+    for (slot, id) in slots {
+        let worn = id
+            .and_then(|id| build.items.item(id))
+            .and_then(|i| i.title.clone());
+        for u in &usable {
+            if (worn.is_some() && u.title == worn) || !crate::uniques::fits(data, s, &u.item, &slot)
+            {
+                continue;
+            }
+            let mut change = json!({ "verb": "add_item", "unique": u.name, "slot": slot });
+            if let Some(v) = u.variant {
+                change["variant"] = json!(v);
+            }
+            moves.push((Move::new(change, None), slot.clone(), u.item.clone()));
+        }
+    }
+    if moves.is_empty() {
+        return Err("no unique the character can use fits".into());
+    }
+    let possible = moves.len();
+    let moves = keep_best(data, s, o, moves)?;
+    let what = "each unique that still drops, with rolls in the middle and each variant of now (the first choice, where it has several), in each slot it fits, that the character's level and attributes allow now";
+    let how = how_kept(what, possible, moves.len(), o);
+    Ok(Generated {
+        moves,
+        possible,
+        how,
+    })
+}
+
+/// The slots shown of the active item set, or the one asked for, with the
+/// id of the item each holds
+fn slots(s: &mut Dispatcher, o: &Options) -> R<Vec<(String, Option<f64>)>> {
+    if let Some(slot) = &o.slot {
+        crate::write::check_slot(s, slot)?;
+    }
+    let items = cmd(s, json!({ "cmd": "items" }))?;
+    Ok(items["slots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|x| x["shown"] == true)
+        .filter_map(|x| Some((x["name"].as_str()?.to_string(), x["item"].as_f64())))
+        .filter(|(n, _)| o.slot.as_ref().is_none_or(|w| w == n))
+        .collect())
+}
+
+/// Those that hold an item
+fn equipped(s: &mut Dispatcher, o: &Options) -> R<Vec<(String, f64)>> {
+    Ok(slots(s, o)?
+        .into_iter()
+        .filter_map(|(n, id)| Some((n, id?)))
+        .collect())
 }

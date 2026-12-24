@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Engine, isNotPorted } from "./engine/client";
 import type { State } from "./engine/types";
 import { Sidebar } from "./ui/Sidebar";
@@ -16,6 +16,7 @@ import { AgentsTab } from "./ui/AgentsTab";
 import { OptionsDialog } from "./ui/OptionsDialog";
 import { BuildPicker } from "./ui/BuildPicker";
 import { reportContext } from "./ui/context";
+import { typing } from "./ui/keys";
 import type { SetControl } from "./ui/Control";
 
 export const engine = new Engine();
@@ -36,6 +37,12 @@ const hostTabs = ["History", "Agents"] as const;
 type Tab = (typeof baseTabs)[number] | (typeof hostTabs)[number];
 const tabs: readonly Tab[] = engine.hosted ? [...baseTabs, ...hostTabs] : baseTabs;
 
+// Ctrl+I, and Ctrl+1 to 7 from the tree on, as upstream
+function shortcut(t: Tab): string | undefined {
+  const n = (baseTabs as readonly Tab[]).indexOf(t);
+  return n < 0 ? undefined : n === 0 ? "Ctrl+I" : `Alt+${n}`;
+}
+
 export function App() {
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +62,11 @@ export function App() {
     setTab(t);
   };
   useEffect(() => reportContext({ tab }), []);
+  // The tab strip scrolls on small screens
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [tab, !!state]);
   const [options, setOptions] = useState(false);
   const [busy, setBusy] = useState(false);
   // Only a slow edit shows the busy bar, so quick ones never flicker
@@ -64,6 +76,15 @@ export function App() {
     const t = setTimeout(() => setShowBusy(true), 150);
     return () => clearTimeout(t);
   }, [busy]);
+
+  // Above an open dialog too, which covers everything else
+  const toasts = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const t = toasts.current;
+    if (!t?.showPopover) return;
+    if (t.matches(":popover-open")) t.hidePopover();
+    if (error || notice) t.showPopover();
+  }, [error, notice, !!state]);
 
   const refresh = useCallback(async () => {
     const s = await engine.call<State>("state");
@@ -123,6 +144,41 @@ export function App() {
     })();
   }, [refresh]);
 
+  // Upstream's shortcuts (Build.lua). A browser keeps Ctrl with a digit for
+  // its own tabs, so Alt does the same
+  const ready = !!state;
+  useEffect(() => {
+    if (!ready) return;
+    const key = (e: KeyboardEvent) => {
+      const ctrl = e.ctrlKey || e.metaKey;
+      if ((!ctrl && !e.altKey) || e.shiftKey || document.querySelector("dialog[open]")) return;
+      const run = (f: () => void) => {
+        e.preventDefault();
+        f();
+      };
+      const digit = e.code.match(/^Digit([1-7])$/);
+      if (digit && ctrl !== e.altKey) return run(() => pickTab(baseTabs[Number(digit[1])]));
+      if (!ctrl || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "i") return run(() => pickTab("Import/Export"));
+      if (k === "f") {
+        const search = document.querySelector<HTMLInputElement>(".content [data-search]");
+        if (search)
+          run(() => {
+            search.focus();
+            search.select();
+          });
+        return;
+      }
+      if (typing(e)) return;
+      if (k === "z") run(() => void act("undo"));
+      // Only the host has a redo list
+      else if (k === "y" && engine.hosted) run(() => void act("redo"));
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [ready, act]);
+
   if (!state) {
     return (
       <div class="loading">
@@ -146,9 +202,21 @@ export function App() {
           {/* On the host every edit is saved at once */}
           {state.unsaved && !engine.hosted ? <span class="unsaved" title="Unsaved changes" /> : null}
         </span>
-        <nav class="tabs" role="tablist">
+        <nav
+          class="tabs"
+          role="tablist"
+          ref={strip}
+          onKeyDown={(e) => {
+            const at = tabs.indexOf(tab);
+            const to = { ArrowRight: (at + 1) % tabs.length, ArrowLeft: (at + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
+            if (to === undefined) return;
+            e.preventDefault();
+            pickTab(tabs[to]);
+            (e.currentTarget.children[to] as HTMLElement).focus();
+          }}
+        >
           {tabs.map((t) => (
-            <button key={t} role="tab" aria-selected={t === tab} class={t === tab ? "active" : ""} onClick={() => pickTab(t)}>
+            <button key={t} role="tab" aria-selected={t === tab} tabIndex={t === tab ? 0 : -1} title={shortcut(t)} class={t === tab ? "active" : ""} onClick={() => pickTab(t)}>
               {t}
             </button>
           ))}
@@ -160,11 +228,9 @@ export function App() {
         ) : null}
         <div class={"busy-bar" + (showBusy ? " shown" : "")} aria-hidden={!showBusy} />
       </header>
-      <aside class="sidebar">
-        <Sidebar {...props} />
-      </aside>
-      <main class="content">
-        <div class="toasts">
+      <Sidebar {...props} />
+      <main class="content" role="tabpanel" aria-label={tab}>
+        <div class="toasts" ref={toasts} popover="manual">
           {error ? (
             <div class="toast error-toast" role="alert">
               <span>{error}</span>

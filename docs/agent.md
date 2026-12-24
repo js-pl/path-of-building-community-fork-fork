@@ -166,8 +166,9 @@ marked untrusted.
   clean`. Only the user cleans up, not the agent, so the rule that no verb
   deletes a build stays simple. Removed directories go to the builds'
   `trash/`, which only the user empties.
-- **On exit.** `pob agent --clean` removes the agent's directory when its
-  container stops, except builds the user kept.
+- **On exit.** `pob agent --clean` removes the agent's directory (to the
+  trash, too) when its container stops, except builds the user kept.
+
 
 ### The pieces
 
@@ -469,7 +470,7 @@ Each edit resolves names, is idempotent, and returns a `StatDiff`:
 `allocate(nodes)` and `deallocate(nodes)` (with the path and the points
 spent), `set_mastery`, `set_ascendancy`, `set_gem`, `add_group`,
 `set_main_skill`, `add_item(text)` (as copied in game or from the trade
-site), `equip`, `craft` (bench mods, anoints, eldritch implicits, enchants,
+site; or `unique`, a name from the unique list), `equip`, `craft` (bench mods, anoints, eldritch implicits, enchants,
 corruptions), `set_config`, `select_set`, `undo`. `apply(changes)` makes
 several edits one undo step. Each verb maps onto the session's commands
 (`nodePath`, `clickNode`, `setGem`, `addItem`, `craftItem`, `control`, ...),
@@ -542,6 +543,11 @@ above was silent:
   would quote an item's name say "an item" instead.
 - **Limits.** Requests up to 8 MB, items' text 20 kB, 200 changes per
   `apply`; unknown fields are errors, so a typo isn't ignored.
+- **Uniques by name.** `add_item` takes `unique` instead of `text`: a name
+  `search` with kind `uniques` gives (or its title, when one base has it),
+  and `variant`, by number or name. The item is the engine's template, its
+  rolls in the middle, added as a pasted text is; its name is the game's,
+  so labels quote it. An item that doesn't go in `slot` is refused.
 - Not ported yet: `export` as JSON, setting the class, custom modifiers
   through `set_config`.
 
@@ -551,7 +557,7 @@ above was silent:
 step and commit, taken by `apply` and `eval`.
 
 ```
-{"verb": "craft", "slot" | "item", "anoint": notable | null, "index"?: 1}
+{"verb": "craft", "slot" | "item", "anoint": notable | null, "index"?}
 ```
 
 - **The item** is the one in `slot`, or `item`, an id `items` gives. It
@@ -565,8 +571,9 @@ step and commit, taken by `apply` and `eval`.
 - **Anoints**: any notable with oils, by name, `#id` or `Name #id`;
   `search` with kind `anoints` finds them with their stats and oils.
   `null` removes the anoint. An amulet, or an item that says it can be
-  anointed; `index` picks among the anoints of one that takes several
-  (Stranglegasp). A notable already anointed on the item changes nothing.
+  anointed. On one that takes several (Stranglegasp) the anoint is added
+  beside those it has; `index` changes one of them. A notable already
+  anointed on the item changes nothing.
   The label names the anoint replaced (`(was Herbalism)`), or
   "an enchantment" for a line that is no anoint, which could be the
   author's text.
@@ -714,8 +721,19 @@ step and commit, taken by `apply` and `eval`.
   directory, or all of them, with what is left in it, to the builds'
   `trash/` (a reserved name like `agents`), which only the user empties.
   A client showing a build that moved follows it (or shows the first
-  build). Not yet: `pob agents clean` on the command line and `pob agent
-  --clean` (with step 5's container).
+  build).
+- **Cleaning up from the command line.** `pob agents dirs` lists the agent
+  directories with their builds and sizes, `pob agents clean <dir>` moves
+  one to `trash/`, and `pob agents clean` all of them but those a connected
+  agent has, which it names. `pob agent --clean` does it for its run's
+  directory once the harness has ended and the token is revoked (with
+  `--no-container` too, where it names the directory for `pob mcp`). They
+  are `admin` hellos on the control socket, `"agent_directories"` and
+  `{"clean": <dir> | null}`, which the registry passes on to the engine
+  thread, so they run the same code as the tab's Clean up: open builds are
+  closed and their waiting edits committed first, histories move along,
+  and builds the user kept have left the directory. No verb reaches them,
+  and a connection's hello can't be followed by one.
 - **Options** (on the host only, a button in the top bar): a dialog laid
   out like upstream's Options popup (`main:OpenOptionsPopup`: a header
   per section, labels right-aligned before their controls, Save and
@@ -1015,9 +1033,9 @@ where the design above was silent:
   Arguments after `--` otherwise go to the harness.
 - **Podman only** for now (`POB_PODMAN` names another binary). Without
   Podman, `pob agent` says how to install it or to use `--no-container`.
-- Not built yet: `--clean` (removing the agent directory when the run
-  ends: the host cleans up only from the UI's Agents tab so far, so it
-  needs `pob agents clean` on the control socket first); the Agents tab's
+- `--clean` moves the run's agent directory to the trash when it ends
+  ([above](#built-the-web-app-on-the-host)).
+- Not built yet: the Agents tab's
   "unsandboxed" mark for `--no-container` connections; Docker; changing the defaults in the host's config (today they
   are fixed, except `--allow`).
 
@@ -1232,15 +1250,15 @@ changes as `apply` takes them.
 
 ```
 {"verb": "best", "build"?, "generator": "tree" | "tree_remove" | "masteries" | "supports"
-   | "gem_levels" | "items_remove", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
- "depth"?: 3, "candidates"?: 40, "group"?, "gem"?}
+   | "gem_levels" | "items_remove" | "anoints" | "uniques", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
+ "depth"?: 3, "candidates"?: 40, "group"?, "gem"?, "slot"?}
 → {"objective", "constraints", "stats", "base", "base_breaks", "rows": [{"apply": [...],
    "changes": "label", "values", "change", "gain", "points"?, "estimate"?, "breaks"?}],
    "search": {"moves_possible", "evaluated", "feasible", "better", "how", "effort",
    "failed"}, "claim", "exact", "not_yet"}
 
 {"verb": "improve", "build"?, "generators"?: ["masteries"], "objective"?,
- "constraints"?, "stats"?, "steps"?: 3, "depth"?, "candidates"?, "group"?, "gem"?}
+ "constraints"?, "stats"?, "steps"?: 3, "depth"?, "candidates"?, "group"?, "gem"?, "slot"?}
 → {"steps": [{"step", "apply", "changes", "values", "change", "gain",
    "moves_evaluated", "generated"}], "final": {...}, "apply": {"verb": "apply",
    "changes": [...], "expect": <version>}, "search": {"generators",
@@ -1269,11 +1287,31 @@ changes as `apply` takes them.
   knows in place of each support of a group), `gem_levels` (each gem a
   level higher, or at 20 quality), `items_remove` (each equipped slot of
   the active item set emptied: what each item adds, so the first rows are
-  the weakest items, or one that costs more than it gives). The
-  tree's two rank by node power (`engine::power`, the misc calculator) and
-  keep the best `candidates`; the others keep all, up to `candidates` for
-  `supports`. Every move kept is evaluated exactly. Not yet: anoints,
-  uniques, crafts and rares.
+  the weakest items, or one that costs more than it gives), `anoints`
+  (each notable not allocated or anointed yet on each equipped item that
+  takes an anoint: in place of each anoint it has, and beside them while
+  there is room), `uniques` (each unique in each slot it fits, below).
+  `slot` limits the generators of items to one slot. The tree's two rank by node power (`engine::power`, the
+  misc calculator) and keep the best `candidates`. The generators of item
+  changes, when they make more than `candidates`, rank by the misc
+  calculator with the changed item in its slot, scored by the objective
+  (`front` and `dominating`: by each stat objective, the best of each kept
+  in turn); that estimate is close to the exact gain. The others keep all,
+  up to `candidates` for `supports`. Every move kept is evaluated exactly.
+  Measured on 4 threads, `gen-0003`: all 459 anoints evaluated exactly in
+  3.5 s, or ranked with the best 40 evaluated in 1 s; the uniques of one
+  slot in about 1.5 s, of all 19 slots (5198 moves) in 13 s, which is why
+  `uniques` is no default of `front` and `dominating`. Not yet: other
+  crafts and rares.
+- **`uniques`** makes the templates the unique list shows by default (not
+  those that no longer drop) whose level and attribute requirements the
+  character meets now; the `requirements` constraint checks the build as
+  it is after. Rolls are in the middle, and an amulet takes over the
+  anoint worn, as a pasted one does. Each variant that isn't of an older
+  patch is a move of its own; an item with several choices (Watcher's Eye)
+  varies the first and keeps the template's others, and one that picks its
+  variants in groups keeps them all. Left out: the unique worn in the slot,
+  and the Forbidden jewels, which do nothing but as a pair.
 - **The configuration is never a move** (decided by the owner). It sets
   up the conditions the numbers assume (the enemy, buffs, charges,
   bandit, pantheon), and any build can be made to look overpowered by
@@ -1332,8 +1370,9 @@ changes as `apply` takes them.
   of the beam's candidates (`beam`, the best of the last round by
   non-dominated sorting, ties by the sum of the stat objectives' relative
   changes) by one of the best `2 × beam` single moves (the pool, 8 to 40)
-  that touches nothing it touches (a mastery, a gem's field, a config
-  option, a node removed), up to `combine` moves; every new combination is
+  that touches nothing it touches (a mastery, a gem's field, a slot's
+  item, a node removed; an item takes as many anoints as it has room for),
+  up to `combine` moves; every new combination is
   evaluated exactly as a whole build, never added up from its moves. Only
   candidates that hold the constraints are extended.
 - **Repair.** Up to 6 candidates that break a constraint and that no
@@ -1383,7 +1422,8 @@ changes as `apply` takes them.
   friendlier one. Asked for, it is refused; `assumptions` shows what the
   configuration changes.
 - Measured on 4 threads, `gen-0003`: the default `front` (135 single
-  moves of tree, masteries, supports and gem_levels, combinations of up to
+  moves of tree, masteries, supports and gem_levels, before anoints joined
+  the default, combinations of up to
   3 by a beam of 12, 562 candidates) in 14 s, as is `dominating` (38 of
   them dominate the build); `items_remove` alone, exhaustive at 2 moves
   (153 combinations of 17), in 2 s.
@@ -1420,11 +1460,9 @@ changes as `apply` takes them.
   nodes and keystones.
 - Not yet: MCP progress notifications (the HTTP endpoint has no SSE
   stream), the UI's view of jobs, flags as constraints (an ailment
-  immunity), repairs by crafts. The anoint generator needs a verb that
-  anoints an item (`craft`, not built) so its moves are changes `apply`
-  takes; uniques, crafts and rares need item moves of the same kind
+  immunity), repairs by crafts; the unique, craft and rare generators
   (`add_item` with an item's text would quote the author's text in a
-  search's answer), so they wait for `craft` too.
+  search's answer, so they need changes of their own).
 
 ### Answers sized for an LLM
 
@@ -1593,11 +1631,10 @@ Each one a PR, as usual:
 7. `ui_context` and several open builds. Done
    ([below](#built-several-open-builds)).
 8. `eval`, `assumptions`, objectives, constraints, the generators, `best`
-   and `improve`. Done (#204, #208), except the anoint, unique, craft and
-   rare generators.
+   and `improve`. Done (#204, #208), except the craft and rare generators.
 9. `dominating` and `front` with the combination and respec search; jobs
-   with progress and cancelling. Done (#212, #222), except the anoint,
-   unique, craft and rare generators, which need `craft`.
+   with progress and cancelling. Done (#212, #222), except the craft
+   and rare generators.
 10. The port of the mod weights with its oracle test; `evaluate_item`.
     Done (#189, #195).
 11. Later: trade and prices, cloud sessions, an agent in the browser, a

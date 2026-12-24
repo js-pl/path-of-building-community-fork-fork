@@ -14,6 +14,7 @@ import type { NodePower, Tree, TreeNode, TreeState, TooltipLine } from "../engin
 import { FloatingTooltip } from "./Tooltip";
 import { reportContext } from "./context";
 import { ColorText } from "./ColorText";
+import { Dialog } from "./Dialog";
 import { type Art, asset, backgroundPattern, drawSprite, loadArt } from "./treeArt";
 
 // Hit radius of a node in tree units: upstream's frame size (art width * 1.33)
@@ -413,7 +414,7 @@ export function TreeTab({ act, rev }: TabProps) {
           </select>
         ) : null}
         <div class="search-box">
-          <input type="search" placeholder="Search nodes" value={search} onInput={(e) => setSearch((e.target as HTMLInputElement).value)} />
+          <input type="search" data-search aria-label="Search nodes" placeholder="Search nodes" value={search} onInput={(e) => setSearch((e.target as HTMLInputElement).value)} />
           <span class="search-count">{matches ? `${matches.size} found` : ""}</span>
         </div>
         <label class="inline">
@@ -476,27 +477,24 @@ export function TreeTab({ act, rev }: TabProps) {
       </div>
       {showTip ? <FloatingTooltip lines={tip!.lines} x={hover!.x} y={hover!.y} gap={hover!.r} /> : null}
       {mastery ? (
-        <div class="modal-back" onClick={() => setMastery(null)}>
-          <div class="modal" onClick={(e) => e.stopPropagation()}>
-            <h3>{mastery.name || "Choose a mastery effect"}</h3>
-            <p class="muted">Choose a mastery effect</p>
-            {mastery.options.map((o) => (
-              <button
-                key={o.id}
-                class="mastery-option"
-                onClick={async () => {
-                  setMastery(null);
-                  await act("selectMastery", { id: mastery.id, effect: o.id });
-                }}
-              >
-                <ColorText text={o.label} />
-              </button>
-            ))}
-            <div class="buttons">
-              <button onClick={() => setMastery(null)}>Cancel</button>
-            </div>
+        <Dialog title={mastery.name || "Choose a mastery effect"} onClose={() => setMastery(null)}>
+          <p class="muted">Choose a mastery effect</p>
+          {mastery.options.map((o) => (
+            <button
+              key={o.id}
+              class="mastery-option"
+              onClick={async () => {
+                setMastery(null);
+                await act("selectMastery", { id: mastery.id, effect: o.id });
+              }}
+            >
+              <ColorText text={o.label} />
+            </button>
+          ))}
+          <div class="buttons">
+            <button onClick={() => setMastery(null)}>Cancel</button>
           </div>
-        </div>
+        </Dialog>
       ) : null}
     </div>
   );

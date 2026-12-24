@@ -5,13 +5,14 @@
 // unique, rare and viscera templates.
 
 import { Fragment } from "preact";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { reportContext } from "./context";
 import type { TabProps } from "../app";
 import { engine } from "../app";
 import type { DisplayItem, Item, Items, TooltipLine } from "../engine/types";
 import { ColorText } from "./ColorText";
 import { ControlView } from "./Control";
+import { listKeys, rowTab } from "./keys";
 import { TooltipView } from "./Tooltip";
 import { isNotPorted } from "../engine/client";
 import { NotPorted, notPortedTitle } from "./NotPorted";
@@ -64,6 +65,10 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
       .then(setDisplay)
       .catch(() => setDisplay(null));
   }, [rev]);
+
+  // An opened list is for searching
+  const dbInput = useRef<HTMLInputElement>(null);
+  useEffect(() => dbInput.current?.focus(), [db?.kind]);
 
   const byId = useMemo(() => new Map((items?.items ?? []).map((i) => [i.id, i])), [items]);
 
@@ -132,10 +137,18 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
       </div>
       <div class="item-list">
         <h3>All items</h3>
-        <ul>
-          {items.items.map((i) => (
-            <li key={i.id} class={selected === i.id ? "selected" : ""} onClick={() => setSelected(i.id)} style={{ color: rarityColor[i.rarity] }}>
-              {i.name}
+        <ul onKeyDown={listKeys}>
+          {items.items.map((i, n) => (
+            <li key={i.id} class={selected === i.id ? "selected" : ""}>
+              <button
+                class="row"
+                aria-pressed={selected === i.id}
+                tabIndex={rowTab(n, items.items.findIndex((x) => x.id === selected))}
+                onClick={() => setSelected(i.id)}
+                style={{ color: rarityColor[i.rarity] }}
+              >
+                {i.name}
+              </button>
             </li>
           ))}
         </ul>
@@ -165,17 +178,20 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
         {db && !db.list ? <NotPorted what={dbName ?? db.kind} /> : null}
         {db?.list ? (
           <div class="item-db">
-            <input type="search" placeholder={`Search ${dbName}`} value={dbSearch} onInput={(e) => setDbSearch((e.target as HTMLInputElement).value)} />
-            <ul>
+            <input type="search" data-search ref={dbInput} placeholder={`Search ${dbName}`} value={dbSearch} onInput={(e) => setDbSearch((e.target as HTMLInputElement).value)} />
+            <ul onKeyDown={listKeys}>
               {dbList.map((t, i) => (
-                <li
-                  key={i}
-                  onClick={async () => {
-                    setDb(null);
-                    await act("setDisplayItem", { text: t.raw });
-                  }}
-                >
-                  <ColorText text={t.name} /> <span class="base">{t.base}</span>
+                <li key={i}>
+                  <button
+                    class="row"
+                    tabIndex={rowTab(i, 0)}
+                    onClick={async () => {
+                      setDb(null);
+                      await act("setDisplayItem", { text: t.raw });
+                    }}
+                  >
+                    <ColorText text={t.name} /> <span class="base">{t.base}</span>
+                  </button>
                 </li>
               ))}
             </ul>

@@ -215,16 +215,28 @@ impl<'d> TypedSession<'d> {
 
     /// `CreateDisplayItemFromRaw(raw, normalise)`
     pub(super) fn display_item_from_raw(&mut self, raw: &str, normalise: bool) -> Result<()> {
-        let Some(mut item) = self.new_item(raw)? else {
-            return Ok(());
+        let item = if normalise {
+            self.read_item(raw)?
+        } else {
+            self.new_item(raw)?
         };
-        if normalise {
-            // `main.migrateEldritchImplicits`, true by default
-            self.copy_anoints_and_eldritch_implicits(&mut item, true)?;
-            item.normalise_quality();
-            item.build_mod_list(&self.data.item_context())?;
+        match item {
+            Some(item) => self.set_display(Some(item)),
+            None => Ok(()),
         }
-        self.set_display(Some(item))
+    }
+
+    /// `CreateDisplayItemFromRaw(raw, true)`'s item, before the editor
+    /// shows it
+    pub fn read_item(&self, raw: &str) -> Result<Option<Item>> {
+        let Some(mut item) = self.new_item(raw)? else {
+            return Ok(None);
+        };
+        // `main.migrateEldritchImplicits`, true by default
+        self.copy_anoints_and_eldritch_implicits(&mut item, true)?;
+        item.normalise_quality();
+        item.build_mod_list(&self.data.item_context())?;
+        Ok(Some(item))
     }
 
     /// `SetDisplayItem(item)`

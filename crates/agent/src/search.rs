@@ -22,6 +22,7 @@ pub(crate) const BEST_FIELDS: &[&str] = &[
     "candidates",
     "group",
     "gem",
+    "slot",
 ];
 
 /// The fields `improve` takes
@@ -36,6 +37,7 @@ pub(crate) const IMPROVE_FIELDS: &[&str] = &[
     "candidates",
     "group",
     "gem",
+    "slot",
 ];
 
 /// `improve`'s generators when none are named
@@ -64,7 +66,9 @@ pub(crate) fn options(req: &J, objective: &Objective) -> R<Options> {
             .clamp(1, crate::eval::MAX_VARIANTS as u64) as usize,
         group: opt_u64(req, "group")?,
         gem: opt_u64(req, "gem")?,
+        slot: opt_str(req, "slot")?.map(String::from),
         rank: objective.rank_stat().clone(),
+        rankings: vec![objective.weights.clone()],
     })
 }
 
@@ -194,7 +198,9 @@ impl<'d, S: Store> Agent<'d, S> {
                 .iter()
                 .take(limit)
                 .map(|(i, gain, breaks)| {
-                    let Move { changes, estimate } = &generated.moves[*i];
+                    let Move {
+                        changes, estimate, ..
+                    } = &generated.moves[*i];
                     let r = rows[*i].as_ref().expect("ranked rows are evaluated");
                     ranked_row(&stats, &base, r, changes, *gain, breaks, *estimate)
                 })

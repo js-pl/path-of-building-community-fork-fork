@@ -47,16 +47,20 @@
 //!                               revoke <id>            revokes one
 //!                               connections            the running host's connections
 //!                               disconnect <id>        closes one
+//!                               dirs                   the agent directories
+//!                               clean [<directory>]    moves one, or all but those of
+//!                                                      connected agents, to the trash
 //!                               install [--build <name>]...
 //!                                                      adds `pob mcp` to the harnesses
 //!                                                      found (Claude Code, Codex)
 //!   pob agent claude|codex [--build <name>]... [--agent <dir>] [--allow <host>]...
-//!           [--rebuild] [--reset-login] [--no-container] [--exec] [-- <args>...]
+//!           [--rebuild] [--reset-login] [--clean] [--no-container] [--exec] [-- <args>...]
 //!                             the harness in the default Podman container, attached to
 //!                             this terminal: starts a host if none runs, mints a token
 //!                             for the builds named (revoked when it ends), builds the
 //!                             images, starts the proxy; --no-container runs the harness
-//!                             here with `pob mcp`, unsandboxed; --exec runs the command
+//!                             here with `pob mcp`, unsandboxed; --clean moves its agent
+//!                             directory to the trash when it ends; --exec runs the command
 //!                             after `--` in the container instead of the harness
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -283,9 +287,9 @@ fn usage() -> ! {
          pob ctl [--socket <path>] [--build <name>]... [--agent <dir>] [--json] <verb> [key=value]...\n       \
          pob mcp [--socket <path>] [--builds <dir>] [--build <name>]... [--agent <dir>] [--no-start]\n       \
          pob agents token [--build <name>]... [--name <n>] [--agent <dir>] [--url <url>] | tokens | \
-         revoke <id> | connections | disconnect <id> | install [--build <name>]...   [--tokens <file>] [--socket <path>] [--json]\n       \
+         revoke <id> | connections | disconnect <id> | dirs | clean [<agent directory>] | install [--build <name>]...   [--tokens <file>] [--socket <path>] [--json]\n       \
          pob agent claude|codex [--build <name>]... [--agent <dir>] [--allow <host>]... [--rebuild] \
-         [--reset-login] [--no-container] [--exec] [-- <harness args or, with --exec, a command>]",
+         [--reset-login] [--clean] [--no-container] [--exec] [-- <harness args or, with --exec, a command>]",
     )
 }
 
@@ -585,6 +589,7 @@ fn serve_host(
         let endpoint = host::http::Http::new(h.tokens, tx.clone(), registry.clone());
         std::thread::spawn(move || endpoint.serve(h.listener, h.tls));
     }
+    registry.set_engine(host::ui::engine(msgs.clone()));
     let listed = registry.clone();
     std::thread::spawn(move || host::local::serve(listener, tx, registry));
     let to = msgs.clone();
@@ -748,7 +753,58 @@ fn agents(args: &[String]) {
             }
             println!("closed {id}");
         }
+        ["dirs"] => print(
+            admin(&socket_path(&flags), serde_json::json!("agent_directories"))
+                .unwrap_or_else(|e| die(e)),
+        ),
+        ["clean", dir @ ..] => {
+            let dir = dir.first();
+            let v = admin(&socket_path(&flags), serde_json::json!({ "clean": dir }))
+                .unwrap_or_else(|e| die(e));
+            if json_out {
+                println!("{v}");
+                return;
+            }
+            let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+            for c in list("cleaned") {
+                println!("{} moved to {}", str_of(&c["dir"]), str_of(&c["trash"]));
+            }
+            for d in list("in_use") {
+                let d = str_of(&d).to_string();
+                println!("{d} left: its agent is connected (`pob agents clean {d}` moves it too)");
+            }
+            if list("cleaned").is_empty() && list("in_use").is_empty() {
+                match dir {
+                    Some(d) => die(format!(
+                        "no agent directory {d}; `pob agents dirs` lists them"
+                    )),
+                    None => println!("no agent directories"),
+                }
+            }
+        }
         _ => usage(),
+    }
+}
+
+fn str_of(v: &serde_json::Value) -> &str {
+    v.as_str().unwrap_or_default()
+}
+
+/// Moves the agent directory of a run that ended to the trash (`pob agent
+/// --clean`); builds the user kept aren't in it any more
+fn clean_after(socket: &Path, dir: &str) {
+    match admin(socket, serde_json::json!({ "clean": dir })) {
+        Ok(v) => {
+            if let Some(c) = v["cleaned"].get(0) {
+                eprintln!(
+                    "pob agent: agent directory {dir} moved to {}",
+                    str_of(&c["trash"])
+                );
+            }
+        }
+        Err(e) => eprintln!(
+            "pob agent: agent directory {dir} not cleaned up: {e} (`pob agents clean {dir}`)"
+        ),
     }
 }
 
@@ -1235,7 +1291,13 @@ fn agent_cmd(args: &[String]) {
             "--tokens",
             "--endpoint",
         ],
-        &["--no-container", "--rebuild", "--reset-login", "--exec"],
+        &[
+            "--no-container",
+            "--rebuild",
+            "--reset-login",
+            "--clean",
+            "--exec",
+        ],
     );
     if !rest.is_empty() {
         usage();
@@ -1246,6 +1308,11 @@ fn agent_cmd(args: &[String]) {
         .map(|(_, v)| *v)
         .collect();
     let socket = socket_path(&flags);
+    let clean = flag(&flags, "--clean").is_some();
+    let now = host::control::now();
+    let dir = flag(&flags, "--agent")
+        .map(String::from)
+        .unwrap_or_else(|| agent::agent_dir_name(harness.connection(), now));
 
     if flag(&flags, "--no-container").is_some() {
         let exe = std::env::current_exe().unwrap_or_else(|e| die(format!("where pob is: {e}")));
@@ -1254,6 +1321,10 @@ fn agent_cmd(args: &[String]) {
             if matches!(*f, "--build" | "--builds" | "--socket" | "--agent") {
                 mcp_flags.extend([f.to_string(), v.to_string()]);
             }
+        }
+        // Named here, so it can be cleaned up after
+        if clean && flag(&flags, "--agent").is_none() {
+            mcp_flags.extend(["--agent".to_string(), dir.clone()]);
         }
         let line = install::command_line(&exe, &mcp_flags);
         let cmd = harness.local_command(&line, extra);
@@ -1265,6 +1336,9 @@ fn agent_cmd(args: &[String]) {
             .args(&cmd[1..])
             .status()
             .unwrap_or_else(|e| die(format!("{}: {e}", cmd[0])));
+        if clean {
+            clean_after(&socket, &dir);
+        }
         std::process::exit(status.code().unwrap_or(1));
     }
 
@@ -1312,10 +1386,6 @@ fn agent_cmd(args: &[String]) {
 
     // A token for this run alone
     let tokens = host::tokens::Tokens::new(tokens_path(&flags));
-    let now = host::control::now();
-    let dir = flag(&flags, "--agent")
-        .map(String::from)
-        .unwrap_or_else(|| agent::agent_dir_name(harness.connection(), now));
     let mut grant = agent::Grant::new(harness.connection().to_string(), dir);
     for b in &builds {
         if *b == "agents" {
@@ -1498,6 +1568,10 @@ fn agent_cmd(args: &[String]) {
         eprintln!("pob agent: {e}");
         1
     });
+    // After the token is revoked, so its sessions are closed
+    if clean {
+        clean_after(&socket, &entry.agent);
+    }
     std::process::exit(code);
 }
 

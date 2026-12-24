@@ -10,7 +10,21 @@
   --accent: #d4a94f;
   --accent-soft: rgba(212, 169, 79, 0.14);
   --error: #ff6b6b;
+  --good: #33ff77;
+  /* What floats over the tree */
+  --overlay: rgba(15, 17, 20, 0.88);
   --radius: 6px;
+  /* Spacing, one scale for every tab */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  /* Type: headings of sections, text, dense tables, notes */
+  --fs-head: 15px;
+  --fs: 14px;
+  --fs-dense: 13px;
+  --fs-small: 12px;
+  accent-color: var(--accent);
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   color-scheme: dark;
 }
@@ -24,14 +38,30 @@ body {
   background: var(--bg);
   color: var(--text);
   font:
-    14px/1.4 system-ui,
+    var(--fs)/1.4 system-ui,
     -apple-system,
     "Segoe UI",
     sans-serif;
   -webkit-font-smoothing: antialiased;
 }
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
 #app {
-  height: calc(100% - 22px);
+  flex: 1;
+  min-height: 0;
+}
+h3 {
+  margin: 0 0 var(--s2);
+  font-size: var(--fs-head);
+}
+h4 {
+  margin: var(--s3) 0 var(--s1);
+}
+p {
+  margin: var(--s2) 0;
 }
 ::-webkit-scrollbar {
   width: 10px;
@@ -63,7 +93,7 @@ textarea {
   background: var(--panel2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 4px 8px;
+  padding: 3px var(--s2);
   transition:
     border-color 0.12s,
     background-color 0.12s,
@@ -71,18 +101,21 @@ textarea {
 }
 input[type="checkbox"],
 input[type="range"] {
-  accent-color: var(--accent);
   padding: 0;
 }
 select {
   cursor: pointer;
 }
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-button:focus-visible {
+:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+/* Where the box around would cut the outline off */
+.tabs button:focus-visible,
+.stats-toggle:focus-visible,
+.row:focus-visible,
+.calc-sub :is(h4, td, select):focus-visible {
+  outline-offset: -2px;
 }
 button {
   cursor: pointer;
@@ -181,14 +214,21 @@ input[type="search"] {
 }
 .toasts {
   position: fixed;
-  right: 16px;
-  bottom: 34px;
+  inset: auto 16px 34px auto;
   z-index: 40;
-  display: flex;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: none;
+  color: inherit;
   flex-direction: column;
   gap: 8px;
   max-width: min(520px, calc(100vw - 32px));
   pointer-events: none;
+}
+.toasts:popover-open {
+  display: flex;
 }
 .toast {
   pointer-events: auto;
@@ -225,15 +265,13 @@ input[type="search"] {
   color: var(--muted);
 }
 .disclaimer {
-  height: 22px;
   font-size: 11px;
   color: var(--muted);
   text-align: center;
-  line-height: 22px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  padding: 0 8px;
+  line-height: 14px;
+  padding: var(--s1) var(--s2);
+  background: var(--panel);
+  border-top: 1px solid var(--border);
 }
 
 /* Layout */
@@ -395,18 +433,26 @@ input[type="search"] {
 .control {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 3px 0;
+  gap: var(--s2);
+  margin: 2px 0;
 }
 .control-label {
   min-width: 84px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-dense);
+}
+.sidebar .control {
+  margin: 0;
+}
+/* The skill of the main socket group belongs to the drop-down above it */
+.sidebar .control > select:only-child {
+  margin-left: 92px;
 }
 .control select,
 .control input[type="text"] {
   flex: 1;
   min-width: 0;
+  text-overflow: ellipsis;
 }
 .stats {
   width: 100%;
@@ -423,13 +469,13 @@ input[type="search"] {
 }
 .stats .stat-label {
   text-align: right;
-  width: 55%;
+  width: 58%;
 }
 .stats .center {
   text-align: center;
 }
 .stats .gap td {
-  height: 8px;
+  height: 6px;
   background: none;
 }
 .warnings {
@@ -463,16 +509,6 @@ input[type="search"] {
   from {
     opacity: 0;
   }
-}
-.modal-back {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(2px);
-  display: grid;
-  place-items: center;
-  z-index: 30;
-  animation: fade-in 0.15s ease-out;
 }
 .modal {
   background: var(--panel);
@@ -653,7 +689,7 @@ label.inline {
   padding: 6px 10px;
   font-size: 12px;
   color: var(--muted);
-  background: rgba(15, 17, 20, 0.85);
+  background: var(--overlay);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   opacity: 0;
@@ -677,7 +713,7 @@ label.inline {
   padding: 6px 10px;
   font-size: 12px;
   color: var(--muted);
-  background: rgba(15, 17, 20, 0.85);
+  background: var(--overlay);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   pointer-events: none;
@@ -712,7 +748,21 @@ label.inline {
   flex-direction: column;
   gap: 8px;
 }
+/* The damage tables, three columns wide upstream too */
+.calcs-wide {
+  columns: 520px;
+  column-gap: var(--s2);
+  padding: var(--s2) var(--s2) 0;
+}
+.calcs-wide .calc-section {
+  break-inside: avoid;
+  margin-bottom: var(--s2);
+}
+.calcs-grid + .calcs-wide {
+  padding: 0 var(--s2) var(--s2);
+}
 .calc-section {
+  min-width: 0;
   border: 1px solid var(--border);
   border-top-width: 3px;
   border-radius: var(--radius);
@@ -752,12 +802,31 @@ label.inline {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.calc-sub {
+  overflow-x: auto;
+}
 .calc-sub th {
   text-align: right;
   font-weight: normal;
   color: var(--muted);
   width: 40%;
   padding-right: 6px;
+}
+.calcs-wide .calc-sub th {
+  position: sticky;
+  left: 0;
+  width: 1%;
+  min-width: 90px;
+  background: var(--panel);
+}
+.calcs-wide .calc-sub td:not(:only-of-type) {
+  white-space: nowrap;
+}
+.calc-sub .control select {
+  width: 0;
+}
+.calc-sub .control {
+  margin: 1px 0;
 }
 .calc-sub td {
   padding: 0 3px;
@@ -822,7 +891,7 @@ label.inline {
 
 /* Config */
 .config-grid {
-  columns: 380px;
+  columns: 360px;
   column-gap: 8px;
   padding: 8px;
 }
@@ -836,24 +905,32 @@ label.inline {
 }
 .config-section h3 {
   margin: 4px 0 6px;
-  font-size: 14px;
   color: var(--accent);
 }
-.config-section .control-label {
-  min-width: 200px;
-  max-width: 220px;
+.config-section .control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 24px;
+}
+.config-section .control > input[type="checkbox"] {
+  justify-self: start;
 }
 
 /* Notes, import */
+.notes-tab {
+  height: 100%;
+  padding: var(--s2);
+}
 .notes-tab textarea {
-  height: calc(100vh - 110px);
-  margin: 8px;
-  width: calc(100% - 16px);
-  font-size: 14px;
-  padding: 10px;
+  height: 100%;
+  resize: none;
+  font-size: var(--fs);
+  padding: var(--s3);
 }
 .import-tab {
-  padding: 16px;
+  display: grid;
+  gap: var(--s4);
+  padding: var(--s4);
   max-width: 900px;
 }
 .import-tab .file input {
@@ -870,7 +947,7 @@ label.inline {
   margin: 4px 0;
 }
 .good {
-  color: #33ff77;
+  color: var(--good);
 }
 .import-tab .file {
   border: 1px solid var(--border);
@@ -904,12 +981,21 @@ label.inline {
 }
 
 /* Skills, items */
-.skills-tab,
-.items-tab {
+.skills-tab {
   display: flex;
-  gap: 12px;
-  padding: 8px;
+  gap: var(--s4);
+  padding: var(--s2);
   align-items: flex-start;
+}
+.items-tab {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) minmax(240px, 1fr) minmax(320px, 1.2fr);
+  gap: var(--s4);
+  padding: var(--s2);
+  align-items: start;
+}
+.items-tab > * {
+  min-width: 0;
 }
 .group-list {
   width: 320px;
@@ -925,9 +1011,24 @@ label.inline {
 .group-list li,
 .item-list li,
 .item-db li {
-  padding: 3px 6px;
-  cursor: pointer;
   border-radius: 4px;
+}
+/* A list's row: a button that looks like text */
+.row {
+  flex: 1;
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  text-align: left;
+  white-space: normal;
+}
+.row:hover,
+.row:active {
+  background: none;
 }
 .group-list li:hover,
 .item-list li:hover,
@@ -938,6 +1039,14 @@ label.inline {
 .item-list li.selected {
   background: var(--accent-soft);
   box-shadow: inset 2px 0 0 var(--accent);
+}
+.group-list li {
+  display: flex;
+  align-items: baseline;
+  padding-left: 6px;
+}
+.group-list .toolbar {
+  padding: 0 0 var(--s2);
 }
 .group-list li.disabled {
   opacity: 0.5;
@@ -954,7 +1063,7 @@ label.inline {
   flex: 1;
   min-width: 0;
 }
-.group-editor .row {
+.group-editor .fields {
   display: flex;
   gap: 12px;
   flex-wrap: wrap;
@@ -985,16 +1094,20 @@ label.inline {
   color: var(--muted);
   padding-right: 6px;
 }
+.slots table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.slots th {
+  width: 1%;
+  white-space: nowrap;
+}
+.slots td {
+  padding: 1px 0;
+}
 .slots select {
-  width: 260px;
-}
-.item-list {
-  width: 360px;
-  flex-shrink: 0;
-}
-.item-editor {
-  flex: 1;
-  min-width: 300px;
+  width: 100%;
+  text-overflow: ellipsis;
 }
 .item-db ul {
   max-height: 320px;
@@ -1012,17 +1125,42 @@ label.inline {
 .modal .control-label {
   min-width: 120px;
 }
+/* One control a row, buttons and check boxes side by side */
 .party-tab {
-  padding: 8px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--s3);
+  padding: var(--s2) var(--s3);
   max-width: 1000px;
 }
 .party-tab .control {
+  flex-basis: 100%;
+}
+.party-tab .control:has(> textarea) {
   align-items: flex-start;
+}
+.party-tab .control:has(> button),
+.party-tab .control:has(> input[type="checkbox"]) {
+  flex-basis: auto;
 }
 .party-tab textarea {
   min-height: 80px;
 }
 
+/* The stats in one line, only on small screens (Sidebar.tsx) */
+.stats-toggle {
+  display: none;
+}
+
+@media (max-width: 1250px) {
+  .items-tab {
+    grid-template-columns: minmax(300px, 1fr) minmax(300px, 1.2fr);
+  }
+  .item-editor {
+    grid-column: 1 / -1;
+    order: -1;
+  }
+}
 @media (max-width: 800px) {
   .app {
     grid-template-columns: minmax(0, 1fr);
@@ -1032,29 +1170,182 @@ label.inline {
     grid-column: 1;
     flex-wrap: wrap;
     gap: 0;
+    min-height: 0;
   }
   .topbar .title {
-    width: 100%;
-    padding-top: 8px;
+    flex: 1 0 60%;
+    width: auto;
+    padding: var(--s2) 0 0;
+  }
+  .options-button {
+    margin-top: var(--s2);
+  }
+  /* The tabs scroll sideways; the fade shows there are more */
+  .tabs {
+    order: 1;
+    width: calc(100% + 24px);
+    margin: 0 -12px;
+    padding: 0 var(--s1);
+    mask-image: linear-gradient(90deg, transparent, #000 16px calc(100% - 24px), transparent);
   }
   .tabs button {
-    padding: 10px 10px;
+    padding: 9px 10px;
   }
   .sidebar {
-    max-height: 40vh;
+    padding: 0;
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
-  .skills-tab,
-  .items-tab {
-    flex-direction: column;
+  .sidebar.open {
+    max-height: 60dvh;
   }
-  .group-list,
-  .item-list {
+  .stats-toggle {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: block;
+    width: 100%;
+    border: 0;
+    border-radius: 0;
+    background: var(--panel);
+    padding: var(--s2) 36px var(--s2) var(--s3);
+    font-size: var(--fs-dense);
+    font-variant-numeric: tabular-nums;
+  }
+  /* One line: stats that don't fit wrap out of sight */
+  .stats-line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--s3);
+    height: 20px;
+    line-height: 20px;
+    overflow: hidden;
+  }
+  .stats-toggle .chevron {
+    position: absolute;
+    right: 14px;
+    top: 15px;
+  }
+  .sidebar.open .stats-toggle .chevron {
+    transform: rotate(180deg);
+  }
+  .sidebar-body {
+    display: none;
+    padding: 0 var(--s3) var(--s3);
+  }
+  .sidebar.open .sidebar-body {
+    display: block;
+  }
+  .skills-tab {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .items-tab {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .item-editor {
+    order: 0;
+  }
+  .group-list {
+    width: 100%;
+  }
+  /* A gem's name on a row of its own, its numbers below */
+  .gems,
+  .gems tbody {
+    display: block;
+  }
+  .gems thead {
+    display: none;
+  }
+  .gems tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto 1fr auto;
+    align-items: end;
+    gap: var(--s1) var(--s2);
+    padding: var(--s2) 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .gems td {
+    padding: 0;
+  }
+  .gems td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: var(--fs-small);
+  }
+  .gems td:first-child {
+    grid-column: 1 / -1;
+  }
+  .gems input[type="number"],
+  .gems input[type="text"] {
     width: 100%;
   }
   .tree-toolbar .spacer {
     display: none;
+  }
+  .tree-toolbar .search-box {
+    flex: 1 0 50%;
+  }
+  .tree-toolbar label.inline {
+    flex: 1 0 40%;
+    white-space: nowrap;
+  }
+  .tree-toolbar .search-box input,
+  .tree-toolbar label.inline select {
+    width: 100%;
+    min-width: 0;
+  }
+  .tree-toolbar label.inline,
+  .tree-toolbar > button {
+    order: 1;
+  }
+  .breakdown {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: auto;
+    max-height: 70dvh;
+    border-radius: 10px 10px 0 0;
+  }
+}
+/* Fingers: larger targets, and 16px inputs so iOS doesn't zoom in */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  button,
+  select,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+    min-height: 36px;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+  .group-list li,
+  .item-list li,
+  .item-db li {
+    align-items: center;
+  }
+  .row {
+    padding-block: 7px;
+  }
+  .import-tab .file {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+  }
+}
+@media (max-width: 800px) {
+  .disclaimer {
+    font-size: 10px;
+    line-height: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1171,7 +1462,7 @@ label.inline {
   padding: 4px 6px 4px 12px;
   font-size: 12px;
   color: var(--muted);
-  background: rgba(15, 17, 20, 0.85);
+  background: var(--overlay);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
