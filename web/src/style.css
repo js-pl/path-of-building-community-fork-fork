@@ -1726,6 +1726,22 @@ label.inline {
 .history-tab .versions td.label {
   width: 100%;
 }
+.history-tab .versions td.actions {
+  white-space: nowrap;
+  text-align: right;
+}
+.history-tab .versions .given-name {
+  display: block;
+  color: var(--accent);
+}
+.history-tab .versions summary {
+  cursor: pointer;
+}
+.history-tab .versions details ol {
+  margin: 4px 0;
+  padding-left: 24px;
+  color: var(--muted);
+}
 .source {
   font-size: 0.8em;
   padding: 1px 6px;

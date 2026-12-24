@@ -15,7 +15,7 @@
 //! every save, and what they wrote is committed as a version of its own
 //! (`Source: outside`) before anything goes over it.
 
-use agent::store::{BuildId, Entry, Outside, Owner, Result, Step, Store};
+use agent::store::{BuildId, Edit, Entry, Outside, Owner, Result, Step, Store};
 use history::{BUILD_FILE, BuildRepo, Git, Message, Recorder, Source};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -168,7 +168,7 @@ impl FsStore {
                 Some(git) => Some(BuildRepo::at(git.clone(), self.dir(id)?)),
                 None => None,
             };
-            let mut r = Recorder::new(repo);
+            let mut r = Recorder::new(repo).with_totals(agent::totals);
             if let Some(q) = self.quiet {
                 r = r.with_quiet(q);
             }
@@ -383,6 +383,16 @@ struct Found {
     waiting: bool,
 }
 
+/// Which versions [`FsStore::log_noted`] gives
+pub enum Page {
+    /// The last ones, this many
+    Last(usize),
+    /// This many before a version
+    Before(String, usize),
+    /// Those with a name
+    Named,
+}
+
 /// Commits as [`Store::made`] gives them
 fn hashed(made: Vec<(history::Version, Vec<u8>)>) -> impl Iterator<Item = (String, u64)> {
     made.into_iter()
@@ -455,7 +465,7 @@ impl Store for FsStore {
         self.recorders.get(id).is_some_and(Recorder::is_pending)
     }
 
-    fn user_edit(&mut self, id: &BuildId, xml: &str, area: &str, label: &str) -> Result<()> {
+    fn user_edit(&mut self, id: &BuildId, xml: &str, edit: &Edit) -> Result<()> {
         let file = self.dir(id)?.join(BUILD_FILE);
         if !file.exists() {
             return Err(format!("no build {}", id.name));
@@ -469,31 +479,18 @@ impl Store for FsStore {
         // The file is saved at once; its commit waits for the user's next
         // edits (`Recorder`)
         self.write(id, xml)?;
-        self.recorder(id)?.user_edit(xml, area, label);
+        let edit = history::Edit {
+            area: edit.area.into(),
+            label: edit.label.into(),
+            before: edit.before.into(),
+            after: edit.after.into(),
+        };
+        self.recorder(id)?.user_edit(xml, edit);
         Ok(())
     }
 
     fn log(&self, id: &BuildId, n: usize) -> Result<Vec<Entry>> {
-        let Some(git) = &self.git else {
-            return Ok(Vec::new());
-        };
-        let dir = self.dir(id)?;
-        if !dir.join(".git").exists() {
-            return Ok(Vec::new());
-        }
-        let repo = BuildRepo::open(git.clone(), dir).map_err(|e| e.to_string())?;
-        Ok(repo
-            .log(n)
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .map(|e| Entry {
-                version: e.version.as_str().to_string(),
-                time: e.time,
-                label: e.label,
-                source: e.source.to_string(),
-                trailers: e.trailers,
-            })
-            .collect())
+        self.page(id, &Page::Last(n))
     }
 
     fn read_version(&self, id: &BuildId, version: &str) -> Result<String> {
@@ -615,9 +612,46 @@ impl FsStore {
         self.health.insert(id.clone());
     }
 
-    /// [`Store::log`], noting whether the history can be read
-    pub fn log_noted(&mut self, id: &BuildId, n: usize) -> Result<Vec<Entry>> {
-        let log = self.log(id, n);
+    /// Versions of a build, newest first; empty without a history
+    fn page(&self, id: &BuildId, page: &Page) -> Result<Vec<Entry>> {
+        let Some(git) = &self.git else {
+            return Ok(Vec::new());
+        };
+        let dir = self.dir(id)?;
+        if !dir.join(".git").exists() {
+            return Ok(Vec::new());
+        }
+        let repo = BuildRepo::open(git.clone(), dir).map_err(|e| e.to_string())?;
+        let log = match page {
+            Page::Last(n) => repo.log(*n),
+            Page::Before(v, n) => repo.resolve(v).and_then(|v| repo.log_before(Some(&v), *n)),
+            Page::Named => repo.named(),
+        };
+        Ok(log
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|e| Entry {
+                version: e.version.as_str().to_string(),
+                time: e.time,
+                label: e.label,
+                source: e.source.to_string(),
+                trailers: e.trailers,
+                steps: e.steps,
+                name: e.name,
+            })
+            .collect())
+    }
+
+    /// Names a version, or takes its name away when `name` is empty
+    pub fn name_version(&mut self, id: &BuildId, version: &str, name: &str) -> Result<()> {
+        let repo = self.repo(id)?.ok_or("there is no history: git is off")?;
+        let v = repo.resolve(version).map_err(|e| e.to_string())?;
+        repo.set_name(&v, name).map_err(|e| e.to_string())
+    }
+
+    /// Versions of a build, noting whether the history can be read
+    pub fn log_noted(&mut self, id: &BuildId, page: &Page) -> Result<Vec<Entry>> {
+        let log = self.page(id, page);
         self.health_is(id, log.as_ref().err().cloned(), true);
         log
     }
@@ -741,7 +775,7 @@ impl FsStore {
         }
         self.write(id, xml)?;
         let rec = self.recorder(id)?;
-        rec.user_edit(xml, "", label);
+        rec.user_edit(xml, history::Edit::new("", label));
         rec.flush().map(|_| ()).map_err(|e| e.to_string())
     }
 

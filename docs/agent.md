@@ -760,14 +760,19 @@ step and commit, taken by `apply` and `eval`.
   that a build's history began to fail, with git's message, or works again
   (`null`); `hello` and `open` have it as `historyError`. Host requests (`{"id", "host", "args"}`):
   `builds`, `open`, `steps`, `history`, `restore`, `import`, `agents`, `keep`,
-  `clean`, `connections`, `disconnect`, `revoke`, `newHistory`, `putBack`.
+  `clean`, `connections`, `disconnect`, `revoke`, `newHistory`, `putBack`,
+  `nameVersion`, `compareVersion`.
 - **The History tab** (on the host only): every change since the host
   opened the build, newest first, with who made it (`you`, the agent's
   connection), an undo button naming the step it takes back and a redo
   button naming the step it applies again (`steps`: the undo stack, the
   redo list and the changes; an undo moves its step from the one to the
   other, a redo back). Below, the build's git log
-  (`history`: label, source, trailers, time) with a restore per version:
+  (`history`: label, steps, source, trailers, name, time; 100 at a time,
+  `before` a version for the next, or only the `named` ones). The steps of
+  edits committed together show on expanding. A version can be named
+  (`nameVersion`, [history.md](history.md)), put beside the build in the
+  Compare tab (`compareVersion`, which changes nothing) and restored:
   `restore` commits the version on top at once (`Source: restore`),
   after the user's waiting edits, so it can be undone too; a version
   equal to the build changes nothing and says so. Whether the user's

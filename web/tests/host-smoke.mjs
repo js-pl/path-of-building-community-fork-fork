@@ -91,6 +91,20 @@ try {
   await page.getByRole("button", { name: /^Undo/ }).click();
   await changesShown(4);
 
+  // A version named, found again, and put beside the build
+  const versions = page.locator(".history-tab .versions tr");
+  await versions.last().getByRole("button", { name: "Name" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Before it all");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.locator(".given-name", { hasText: "Before it all" }).waitFor();
+  await page.getByLabel("Only named versions").check();
+  await page.waitForFunction(() => document.querySelectorAll(".history-tab .versions tr").length === 1, null, { timeout: 30_000 });
+  await versions.last().getByRole("button", { name: "Compare" }).click();
+  await page.getByRole("tab", { name: "Compare", selected: true }).waitFor();
+  await page.locator("main").getByText("Before it all").first().waitFor({ state: "attached" });
+  await page.getByRole("tab", { name: "History" }).click();
+  console.log("the history: a version named, and compared with now");
+
   const restoreButtons = page.getByRole("button", { name: "Restore" });
   await restoreButtons.first().waitFor();
   // The newest commit, the redone step, which the undo (still waiting to

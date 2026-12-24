@@ -43,8 +43,9 @@ mod version;
 mod write;
 
 pub use grant::{AGENT_PREFIX, Grant, agent_dir_name};
-pub use store::{BuildId, Entry, MemStore, Outside, Owner, Step, Store};
+pub use store::{BuildId, Edit, Entry, MemStore, Outside, Owner, Step, Store};
 pub use version::content_hash;
+pub use write::totals;
 
 use serde_json::{Value as J, json};
 use session::Dispatcher;

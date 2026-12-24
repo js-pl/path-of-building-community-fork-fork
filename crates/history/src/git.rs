@@ -206,6 +206,8 @@ impl Git {
             // Git for Windows stops at 260 characters otherwise
             "core.longpaths=true",
             "commit.gpgsign=false",
+            "tag.gpgSign=false",
+            "tag.forceSignAnnotated=false",
             "log.showSignature=false",
             "i18n.logOutputEncoding=UTF-8",
             "i18n.commitEncoding=UTF-8",

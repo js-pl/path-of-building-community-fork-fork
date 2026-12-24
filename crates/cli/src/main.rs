@@ -362,9 +362,10 @@ fn history(dir: &Path, args: &[String]) {
                     .map(|(k, v)| format!("  {k}: {v}"))
                     .collect();
                 println!(
-                    "{}  {:<8}  {}{trailers}",
+                    "{}  {:<8}  {}{}{trailers}",
                     e.version.short(),
                     e.source.to_string(),
+                    e.name.map(|n| format!("[{n}] ")).unwrap_or_default(),
                     e.label
                 );
             }
