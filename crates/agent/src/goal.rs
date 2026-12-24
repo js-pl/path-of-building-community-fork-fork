@@ -11,8 +11,10 @@
 
 use crate::R;
 use crate::eval::{Outcome, Stat};
+use engine::actor::OutVal;
 use engine::calculator::CalcOutput;
 use engine::mod_weights::{StatWeight, weighted_ratio};
+use engine::mods::Sym;
 use serde_json::{Value as J, json};
 
 /// The objective presets
@@ -140,6 +142,56 @@ pub(crate) enum Constraint {
     Keystone(String),
     /// Every keystone allocated now still allocated
     Keystones,
+    /// Immune to one of [`IMMUNITIES`]
+    Immune(&'static str),
+    /// Every immunity the build has now kept
+    Immunities,
+}
+
+/// What a build can be immune to: a chance to avoid it of 100%
+/// (`<name>AvoidChance` of the output) or a flag (`<name>Immunity`)
+const IMMUNITIES: &[&str] = &[
+    "Ignite",
+    "Chill",
+    "Freeze",
+    "Shock",
+    "Scorch",
+    "Brittle",
+    "Sap",
+    "Bleed",
+    "Poison",
+    "Stun",
+    "Curse",
+    "Silence",
+    "Blind",
+    "Impale",
+    "CorruptedBlood",
+    "Maim",
+    "Hinder",
+    "Knockback",
+];
+
+/// How far a build is from an immunity, in percent of chance to avoid it:
+/// 0 is immune
+fn exposed(out: &CalcOutput, what: &str) -> f64 {
+    let flag = out
+        .player
+        .get(&Sym::new(&format!("{what}Immunity")))
+        .is_some_and(|v| *v == OutVal::Bool(true));
+    if flag {
+        return 0.0;
+    }
+    let chance = out.num(&format!("{what}AvoidChance")).unwrap_or(0.0);
+    (100.0 - chance).clamp(0.0, 100.0)
+}
+
+/// The immunities of one build that another lacks
+fn lost(base: &CalcOutput, r: &CalcOutput) -> Vec<&'static str> {
+    IMMUNITIES
+        .iter()
+        .copied()
+        .filter(|i| exposed(base, i) == 0.0 && exposed(r, i) > 0.0)
+        .collect()
 }
 
 /// The constraint names a request takes
@@ -149,6 +201,7 @@ const NAMED: &[&str] = &[
     "reservation",
     "no_new_warnings",
     "keystones",
+    "immunities",
 ];
 
 impl Constraint {
@@ -170,8 +223,9 @@ impl Constraint {
                     "reservation" => Ok(Constraint::Reservation),
                     "no_new_warnings" => Ok(Constraint::NoNewWarnings),
                     "keystones" => Ok(Constraint::Keystones),
+                    "immunities" => Ok(Constraint::Immunities),
                     s => Err(format!(
-                        "no constraint {:?}; the named ones: {}, and {{\"stat\", \"min\"}}, {{\"stat\", \"max\"}}, {{\"keep\": stat}}, {{\"points\": n}}, {{\"keystone\": name}}",
+                        "no constraint {:?}; the named ones: {}, and {{\"stat\", \"min\"}}, {{\"stat\", \"max\"}}, {{\"keep\": stat}}, {{\"points\": n}}, {{\"keystone\": name}}, {{\"immune\": name}}",
                         crate::text::clean(s, 60, false),
                         NAMED.join(", ")
                     )),
@@ -192,6 +246,18 @@ impl Constraint {
                     if let Some(k) = o.get("keystone") {
                         let k = k.as_str().filter(|k| o.len() == 1 && !k.is_empty()).ok_or("{\"keystone\": name} takes a keystone's name")?;
                         return Ok(Constraint::Keystone(crate::text::clean(k, 60, false)));
+                    }
+                    if let Some(k) = o.get("immune") {
+                        let k = k.as_str().filter(|_| o.len() == 1).ok_or("{\"immune\": name} takes what to be immune to")?;
+                        return IMMUNITIES
+                            .iter()
+                            .find(|i| i.eq_ignore_ascii_case(k.trim()))
+                            .map(|i| Constraint::Immune(i))
+                            .ok_or_else(|| format!(
+                                "no immunity {:?}; there are {}",
+                                crate::text::clean(k, 60, false),
+                                IMMUNITIES.join(", ")
+                            ));
                     }
                     if let Some(p) = num("points")? {
                         if o.len() > 1 || p < 0.0 {
@@ -279,6 +345,19 @@ impl Constraint {
                 (!lost.is_empty())
                     .then(|| format!("keystones no longer allocated: {}", lost.join(", ")))
             }
+            Constraint::Immune(i) => {
+                let left = exposed(&r.out, i);
+                (left > 0.0).then(|| {
+                    format!(
+                        "not immune to {i}: {}% to avoid it",
+                        crate::write::num(100.0 - left)
+                    )
+                })
+            }
+            Constraint::Immunities => {
+                let lost = lost(&base.out, &r.out);
+                (!lost.is_empty()).then(|| format!("no longer immune to {}", lost.join(", ")))
+            }
         }
     }
 
@@ -313,6 +392,11 @@ impl Constraint {
                     .filter(|k| !r.keystones.contains(k))
                     .count() as f64)
             }
+            Constraint::Immune(i) => -exposed(&r.out, i),
+            Constraint::Immunities => -lost(&base.out, &r.out)
+                .into_iter()
+                .map(|i| exposed(&r.out, i))
+                .sum::<f64>(),
         }
     }
 
@@ -329,6 +413,8 @@ impl Constraint {
             Constraint::Points(p) => format!("at most {p} more passive points"),
             Constraint::Keystone(k) => format!("{k} allocated"),
             Constraint::Keystones => "the keystones allocated now kept".into(),
+            Constraint::Immune(i) => format!("immune to {i}"),
+            Constraint::Immunities => "the immunities of now kept".into(),
         }
     }
 }
