@@ -1616,18 +1616,33 @@ fn align_keystone_lines(typed: &J, tr: &mut J, tree: &engine::tree::PassiveTree)
 /// The lines of a `compareCalcsTooltip` the oracle shows without their
 /// item's name take the typed ones: an item made anew without an id (the
 /// power report's) leaves `Item:-1` as the source of the mods it shares
-/// with the build's own
+/// with the build's own. The stat's name follows where the cell has several.
 fn align_unnamed_items(typed: &J, tr: &mut J) {
     let theirs = tr["ok"]["lines"].as_array_mut().into_iter().flatten();
     let ours = typed["ok"]["lines"].as_array().into_iter().flatten();
     for (a, b) in ours.zip(theirs) {
         if let (Some(x), Some(y)) = (a["text"].as_str(), b["text"].as_str())
-            && let Some((value, stat)) = y.split_once("^7Item   ^7  ")
+            && let Some((value, stat)) = y.split_once("^7Item   ^7")
+            && (stat.is_empty() || stat.starts_with("  "))
             && let Some(rest) = x.strip_prefix(value)
             && rest.starts_with("^7Item   ^7^x")
-            && rest.ends_with(&format!("  {stat}"))
+            && rest.ends_with(stat)
         {
             b["text"] = a["text"].clone();
+        }
+    }
+}
+
+/// Names Explosive Trap as the source of the mods it shares with its
+/// transfigured variant (`baseMods`), on both sides: they carry the skill
+/// `pairs(data.skills)` visits last, by LuaJIT's string hash
+fn shared_skill_source(tooltip: &mut J) {
+    let lines = tooltip["ok"]["lines"].as_array_mut();
+    for l in lines.into_iter().flatten() {
+        if let Some(t) = l["text"].as_str()
+            && t.contains("^7Skill  ^7Explosive Trap of Shrapnel")
+        {
+            l["text"] = json!(t.replace("Explosive Trap of Shrapnel", "Explosive Trap"));
         }
     }
 }
@@ -1871,6 +1886,8 @@ fn compare_tab_matches(data: &TypedData, d: &mut Dispatcher) {
                     drop_wiped_reminder(&mut typed, &tr);
                 }
                 if cmd == "compareCalcsTooltip" {
+                    shared_skill_source(&mut typed);
+                    shared_skill_source(&mut tr);
                     aligned += align_keystone_lines(&typed, &mut tr, latest);
                     align_unnamed_items(&typed, &mut tr);
                     sort_equal_mods(&mut typed);

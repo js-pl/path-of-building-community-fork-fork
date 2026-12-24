@@ -352,6 +352,12 @@ of them, so each difference is one between the translation and LuaJIT):
     as x86's `maxsd`; `math.min` alike), where the Lua runtime and the
     engine's `m_max` kept the left one, as PUC Lua does. Both now follow
     LuaJIT, a NaN or a -0 on either side giving the right operand;
+  - the Compare tab's calcs tooltip naming "Explosive Trap" or "Explosive
+    Trap of Shrapnel" as a mod's source (gen-0004 and gen-0016 with 15
+    steps): explained, upstream's `pairs` order. The transfigured skill's
+    `baseMods` are the other's table, and `Data.lua` gives its mods the
+    source of whichever skill `pairs(data.skills)` visits last; both names
+    count as "Explosive Trap" there;
   - a Calcs cell's list of debuffs (`Maim, Assassin's Mark, Frostbite`) in
     another order: explained with the party's curses above.
 

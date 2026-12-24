@@ -8,6 +8,7 @@ pub mod connections;
 pub mod control;
 pub mod http;
 pub mod local;
+pub mod lock;
 pub mod mcp;
 pub mod store;
 pub mod tokens;
