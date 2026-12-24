@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 pub const MAX_RUNNING: usize = 2;
 /// Jobs kept after they finish, the oldest going first
 const KEEP: usize = 32;
+/// How often a waiting call is told its job's progress
+const PROGRESS_EVERY: Duration = Duration::from_secs(1);
 /// A search's time budget when none is given, and the most it may ask
 pub const DEFAULT_SECONDS: f64 = 30.0;
 pub const MAX_SECONDS: f64 = 600.0;
@@ -145,6 +147,10 @@ struct Waiter {
     job: Arc<Job>,
     until: Instant,
     reply: Box<dyn FnOnce(String)>,
+    /// Takes the job's state while the call waits, when it was asked for
+    progress: Option<Box<dyn FnMut(J)>>,
+    /// When it was last told
+    told: Instant,
 }
 
 /// The jobs of an agent
@@ -218,24 +224,46 @@ impl<'d, S: Store> Agent<'d, S> {
     /// that waits for a job, once the job finishes or the wait is up;
     /// [`Agent::poll`] sends those. A host calls this on its engine thread.
     pub fn submit(&mut self, grant: &Grant, request: &str, reply: impl FnOnce(String) + 'static) {
+        self.submit_with(grant, request, None, reply)
+    }
+
+    /// [`Agent::submit`], with the job's state (as `job` lists it) given to
+    /// `progress` about every second while the call waits for one
+    pub fn submit_with(
+        &mut self,
+        grant: &Grant,
+        request: &str,
+        progress: Option<Box<dyn FnMut(J)>>,
+        reply: impl FnOnce(String) + 'static,
+    ) {
         match self.respond_str(grant, request) {
             Reply::Now(v) => reply(v.to_string()),
             Reply::Wait(job, until) => self.jobs.waiters.push(Waiter {
                 job,
                 until,
                 reply: Box::new(reply),
+                progress,
+                told: Instant::now(),
             }),
         }
     }
 
     /// Sends the answers of the calls whose job finished or whose wait is
-    /// up
+    /// up, and the others' progress
     pub fn poll(&mut self) {
         let now = Instant::now();
         let (ready, waiting): (Vec<Waiter>, Vec<Waiter>) = std::mem::take(&mut self.jobs.waiters)
             .into_iter()
             .partition(|w| w.job.done() || now >= w.until);
         self.jobs.waiters = waiting;
+        for w in &mut self.jobs.waiters {
+            if let Some(p) = &mut w.progress
+                && now.duration_since(w.told) >= PROGRESS_EVERY
+            {
+                w.told = now;
+                p(w.job.json());
+            }
+        }
         for w in ready {
             (w.reply)(finish_answer(&w.job).to_string());
         }

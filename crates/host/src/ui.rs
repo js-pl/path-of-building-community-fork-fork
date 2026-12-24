@@ -167,9 +167,16 @@ impl<'d> Host<'d> {
                 // A call waiting for a search job is answered by `poll`
                 // once the job finishes, so it holds nothing up
                 let reply = c.reply;
-                self.agent.submit(&c.grant, &c.line, move |a| {
-                    let _ = reply.send(a);
+                let progress = c.progress.then(|| {
+                    let to = reply.clone();
+                    Box::new(move |job: J| {
+                        let _ = to.send(crate::control::progress_line(&job));
+                    }) as Box<dyn FnMut(J)>
                 });
+                self.agent
+                    .submit_with(&c.grant, &c.line, progress, move |a| {
+                        let _ = reply.send(a);
+                    });
             }
             Msg::Open { client, out } => {
                 self.clients.insert(
