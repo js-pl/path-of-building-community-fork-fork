@@ -41,6 +41,7 @@ pub(crate) const FIELDS: &[&str] = &[
     "group",
     "gem",
     "slot",
+    "affixes",
     "combine",
     "beam",
     "limit",

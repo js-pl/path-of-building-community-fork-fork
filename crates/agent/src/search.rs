@@ -23,6 +23,7 @@ pub(crate) const BEST_FIELDS: &[&str] = &[
     "group",
     "gem",
     "slot",
+    "affixes",
 ];
 
 /// The fields `improve` takes
@@ -38,6 +39,7 @@ pub(crate) const IMPROVE_FIELDS: &[&str] = &[
     "group",
     "gem",
     "slot",
+    "affixes",
 ];
 
 /// `improve`'s generators when none are named
@@ -67,6 +69,7 @@ pub(crate) fn options(req: &J, objective: &Objective) -> R<Options> {
         group: opt_u64(req, "group")?,
         gem: opt_u64(req, "gem")?,
         slot: opt_str(req, "slot")?.map(String::from),
+        affixes: opt_u64(req, "affixes")?.unwrap_or(4).clamp(1, 6) as usize,
         rank: objective.rank_stat().clone(),
         rankings: vec![objective.weights.clone()],
     })

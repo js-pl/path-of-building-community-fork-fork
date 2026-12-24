@@ -92,7 +92,8 @@ fn search_fields() -> J {
         "candidates": { "type": "integer", "minimum": 1, "maximum": 500, "description": "how many moves of a ranked or long generator are evaluated exactly; default 40" },
         "group": index("supports: the socket group; default the main one"),
         "gem": index("supports: one gem of the group to replace"),
-        "slot": { "type": "string", "description": "anoints, crafts, corruptions, uniques, items_remove: only this slot; default every slot shown" },
+        "affixes": { "type": "integer", "minimum": 1, "maximum": 6, "description": "rares: how many affixes each gets; default 4" },
+        "slot": { "type": "string", "description": "anoints, crafts, corruptions, uniques, rares, items_remove: only this slot; default every slot shown" },
     })
 }
 
@@ -196,6 +197,8 @@ fn change(verb: &str) -> Option<(J, &'static [&'static str])> {
             json!({
                 "text": s("the item's text, as copied in game or from the trade site"),
                 "unique": s("instead of `text`, a unique by its name (`search` with kind `uniques`), from the engine's template with its rolls in the middle"),
+                "base": s("instead of `text`, a rare of this base (`search` with kind `bases`), as the engine's editor crafts it"),
+                "mods": { "type": "array", "maxItems": 6, "items": { "type": "string" }, "description": "the rare's affixes by their ids, prefixes and suffixes in any order, rolled in the middle" },
                 "variant": {
                     "type": ["integer", "string"],
                     "description": "the unique's variant, by number or name as its template lists them; default the template's own",
@@ -435,7 +438,7 @@ pub fn input_schema(verb: &str) -> Option<J> {
                 .iter()
                 .chain(job_fields().as_object().unwrap())
             {
-                if !["group", "gem", "slot"].contains(&k.as_str()) {
+                if !["group", "gem", "slot", "affixes"].contains(&k.as_str()) {
                     props[k] = v.clone();
                 }
             }
