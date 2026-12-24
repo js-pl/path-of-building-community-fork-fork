@@ -459,6 +459,12 @@ What remains for the full migration, in order:
    when the tab is asked after an edit. The test compares its views with
    upstream's of the build saved with that loadout open
    (`loadouts_are_compared`).
+   `bringOver` replaces the tree, gear, gems or options of the open loadout
+   with a copy of another's. Where other loadouts use the set by its link
+   ids (`{1,2}`), they keep it and the open one gets its own;
+   `bringOverPlan` says so before. In the browser `undo` right after goes
+   back to the build before (`Dispatcher::brought`); on the host it is a
+   step as any other (`loadout_parts_are_brought_over`).
 
    Tooltips, notes and the party view are typed
    (`session::typed::tooltip`, `node_tooltip`, `item_tooltip`, `notes`,

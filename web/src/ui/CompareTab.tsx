@@ -22,6 +22,7 @@ import type {
   PowerRow,
   TooltipLine,
 } from "../engine/types";
+import { BringOver } from "./BringOver";
 import { ColorText, stripColors } from "./ColorText";
 import { ControlView } from "./Control";
 import { Answer } from "./Field";
@@ -119,6 +120,7 @@ export function CompareTab(props: TabProps) {
           {control("compareBuildSelect", "Compare with")}
           <button onClick={() => setControl("compare.removeBtn", { click: true })}>Remove</button>
           <LoadoutChoice {...props} />
+          {compare.loadout ? <BringOver key={compare.loadout.theirs} {...props} from={compare.loadout.theirs} /> : null}
           {choices.map(([name, label]) => control(name, label))}
         </div>
         <div class="toolbar compare-build">{skill.map(([name, label]) => control(name, label))}</div>
