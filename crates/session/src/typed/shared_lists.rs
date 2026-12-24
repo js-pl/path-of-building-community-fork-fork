@@ -6,7 +6,7 @@
 //! next build it loads; once a reference session took over they are
 //! unknown (`None`) until it gives them.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::item_db::DbKind;
 use super::item_popups::{Deletion, ItemPopup};

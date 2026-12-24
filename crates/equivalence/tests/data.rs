@@ -18,19 +18,6 @@ fn path(raw: &importer::Raw, path: &[&str]) -> Value {
     v
 }
 
-/// The item bases as the oracle's dump has them: without the Wickerman's,
-/// which `--test game_data` compares with the running program's
-fn without_viscera(bases: &Value) -> Value {
-    let out = lua::TableRef::new();
-    for (k, v) in bases.as_table().expect("itemBases").entries() {
-        let typ = v.as_table().map(|b| b.get_str("type"));
-        if typ.as_ref().and_then(Value::as_str).map(|t| t.as_bytes()) != Some(b"Viscera") {
-            out.set(k.to_value(), v);
-        }
-    }
-    Value::Table(out)
-}
-
 #[test]
 fn every_table_matches_upstream() {
     let raw = importer::import(&upstream_src()).unwrap_or_else(|e| panic!("{e}"));
@@ -89,7 +76,7 @@ fn every_table_matches_upstream() {
             "Gems" => path(&raw, &["gems"]),
             "Minions" => path(&raw, &["minions"]),
             "Spectres" => path(&raw, &["spectres"]),
-            "Bases" => without_viscera(&path(&raw, &["itemBases"])),
+            "Bases" => path(&raw, &["itemBases"]),
             k if k.starts_with("Mod") => item_mods(&k[3..]),
             k => panic!("no importer table for {k}"),
         }

@@ -375,14 +375,33 @@ pub fn mod_variants() -> Vec<(String, String)> {
     const LINES: [&str; 1] = [
         "Mana is increased by 50% of Overcapped Lightning Resistance&#10;+60% to Lightning Resistance",
     ];
-    let builds: Vec<(String, String)> = corpus_builds()
+    let generated: Vec<(String, String)> = corpus_builds()
         .into_iter()
         .filter(|(id, _)| id.starts_with("gen-"))
-        .step_by(12)
         .collect();
-    let mut out = Vec::new();
+    let mut jobs: Vec<(String, String, &(String, String))> = Vec::new();
     for (k, line) in LINES.iter().enumerate() {
-        for (id, xml) in &builds {
+        for b in generated.iter().step_by(12) {
+            jobs.push((k.to_string(), line.to_string(), b));
+        }
+    }
+    if let Ok(file) = std::env::var("MODS_LINES") {
+        let lines = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let lines = lines
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'));
+        for (k, line) in lines.enumerate() {
+            for i in 0..2 {
+                let b = &generated[(k * 7 + i * 29) % generated.len()];
+                let line = line.replace('&', "&amp;").replace('"', "&quot;");
+                let line = line.replace('<', "&lt;");
+                jobs.push((format!("line{}", k + 1), line, b));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (k, line, (id, xml)) in &jobs {
+        {
             let Some(at) = xml.find("<ConfigSet id=\"1\">") else {
                 continue;
             };

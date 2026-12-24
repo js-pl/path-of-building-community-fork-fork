@@ -5,7 +5,7 @@
 //! cluster jewel, affixes, custom modifiers, range lines), placed by their
 //! anchors as `Control:GetPos` does and sorted top to bottom, left to right.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{Result, TypedSession, num};
 use engine::item::{INFLUENCES, Item};
@@ -184,15 +184,6 @@ fn slider_desc(val: Option<f64>) -> Map<String, J> {
 /// selection clamped to the list
 fn clamp_sel(sel: f64, len: usize) -> f64 {
     sel.min(len as f64).max(1.0)
-}
-
-/// `isAnointable(item)`
-fn anointable(item: &Item) -> bool {
-    item.base.as_ref().is_some_and(|b| {
-        !b.cannot_be_anointed
-            && b.sub_type.as_deref() != Some("Talisman")
-            && (item.can_be_anointed || b.typ == "Amulet")
-    })
 }
 
 impl<'d> TypedSession<'d> {
@@ -426,7 +417,7 @@ impl<'d> TypedSession<'d> {
         );
         l.ctls[enchant2].shown = has_enchantments && item.can_have_two_enchants && enchants > 0;
         l.ctls[enchant2].desc = Some(button_desc("Change Enchantment 2..."));
-        let anointable = anointable(item);
+        let anointable = item.anointable();
         let mut prev = enchant2;
         let mut anoints = Vec::new();
         for (k, (label, shown)) in [

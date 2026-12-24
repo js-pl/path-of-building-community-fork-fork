@@ -359,6 +359,198 @@ fn items_and_config(d: &'static TypedData) {
     assert_eq!(r["done"][0]["ascendancy"], "Ascendant");
 }
 
+/// The build's XML after the item editor's own commands anoint its amulet,
+/// as the UI runs them
+fn anointed_by_the_editor(d: &'static TypedData, notables: &[&str]) -> String {
+    let mut s = session::Dispatcher::typed(d);
+    let mut run = |req: J| -> J {
+        let r: J = serde_json::from_str(&s.request(&req.to_string()).unwrap()).unwrap();
+        assert!(r.get("error").is_none(), "{req}: {r}");
+        r["ok"].clone()
+    };
+    run(json!({ "cmd": "loadXml", "xml": corpus(BUILD), "name": "RF" }));
+    run(json!({ "cmd": "setDisplayItem", "id": 7 }));
+    for (i, n) in notables.iter().enumerate() {
+        let button = match i {
+            0 => "items.displayItemAnoint".to_string(),
+            i => format!("items.displayItemAnoint{}", i + 1),
+        };
+        run(json!({ "cmd": "control", "path": button, "click": true }));
+        let state = run(json!({ "cmd": "state" }));
+        let list = state["popups"][0]["controls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["path"] == "popup.notableDB")
+            .unwrap()["list"]
+            .clone();
+        let row = list.as_array().unwrap().iter().position(|x| x == n);
+        run(
+            json!({ "cmd": "control", "path": "popup.notableDB", "sel": row.unwrap_or_else(|| panic!("{n}")) + 1 }),
+        );
+        run(json!({ "cmd": "popupButton", "name": "save" }));
+    }
+    run(json!({ "cmd": "saveDisplayItem" }));
+    run(json!({ "cmd": "saveXml" }))["xml"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn craft_anoints(d: &'static TypedData) {
+    let mut a = agent(d, corpus(BUILD));
+    let g = grant();
+    // The notables that can be anointed, by name or stat text
+    let r = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "search", "kind": "anoints", "query": "herbalism" }),
+    );
+    let found = &r["found"][0];
+    assert!(
+        found["anoint"].as_str().unwrap().starts_with("Herbalism #"),
+        "{r}"
+    );
+    assert_eq!(found["oils"].as_array().unwrap().len(), 3, "{r}");
+    // The amulet of this build takes four anoints
+    let r = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "craft", "slot": "Amulet", "anoint": "herbalism", "expect": 0 }),
+    );
+    let label = r["label"].as_str().unwrap();
+    assert!(
+        label.starts_with("anoint Herbalism on Amulet: Onyx Amulet"),
+        "{r}"
+    );
+    assert!(r["changed"].to_string().contains("Life"), "{r}");
+    assert_eq!(r["done"][0]["anoint"], found["anoint"], "{r}");
+    assert_eq!(a.store().log(&BuildId::user("RF"), 10).unwrap().len(), 2);
+    assert_eq!(xml_of(&mut a), anointed_by_the_editor(d, &["Herbalism"]));
+    let items = ok(&mut a, &g, json!({ "verb": "items" }));
+    let amulet = |v: &J| {
+        v["equipped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["slot"] == "Amulet")
+            .unwrap()
+            .clone()
+    };
+    assert!(
+        amulet(&items)["lines"]
+            .to_string()
+            .contains("Allocates Herbalism"),
+        "{items}"
+    );
+    // The same again changes nothing
+    let r = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "craft", "slot": "Amulet", "anoint": found["anoint"] }),
+    );
+    assert_eq!(r["unchanged"], true, "{r}");
+    // A second, by the item's id
+    let r = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "craft", "item": 7, "anoint": "Tireless", "index": 2 }),
+    );
+    assert_eq!(r["done"][0]["index"], 2, "{r}");
+    assert_eq!(
+        xml_of(&mut a),
+        anointed_by_the_editor(d, &["Herbalism", "Tireless"])
+    );
+    // One in place of another names it
+    let r = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "craft", "slot": "Amulet", "anoint": "Juggernaut" }),
+    );
+    assert!(
+        r["label"].as_str().unwrap().contains("(was Herbalism)"),
+        "{r}"
+    );
+    // Removed, then all of it undone
+    let r = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "craft", "slot": "Amulet", "anoint": null }),
+    );
+    assert!(
+        r["label"]
+            .as_str()
+            .unwrap()
+            .starts_with("remove anoint of Amulet: Onyx Amulet (was Juggernaut)"),
+        "{r}"
+    );
+    for _ in 0..4 {
+        ok(&mut a, &g, json!({ "verb": "undo" }));
+    }
+    assert_eq!(xml_of(&mut a), anointed_by_the_editor(d, &[]));
+    // An open popup of the user's neither blocks a craft nor closes
+    ui(&mut a, json!({ "cmd": "setDisplayItem", "id": 9 }));
+    ui(&mut a, json!({ "cmd": "craftItem" }));
+    ok(
+        &mut a,
+        &g,
+        json!({ "verb": "craft", "slot": "Amulet", "anoint": "Herbalism" }),
+    );
+    let state = ui(&mut a, json!({ "cmd": "state" }));
+    assert_eq!(state["popups"].as_array().unwrap().len(), 1, "{state}");
+    // An enchantment the author wrote isn't quoted
+    let xml = corpus(BUILD).replacen(
+        "Stranglegasp\nOnyx Amulet\nLevelReq: 52\nImplicits: 1\n",
+        &format!("{MARK}\nOnyx Amulet\nLevelReq: 52\nImplicits: 2\n{{crafted}}{MARK}\n"),
+        1,
+    );
+    let mut h = agent(d, xml);
+    let r = ok(
+        &mut h,
+        &g,
+        json!({ "verb": "craft", "slot": "Amulet", "anoint": "Herbalism" }),
+    );
+    assert!(!r.to_string().contains(MARK), "{r}");
+    assert!(
+        r["label"]
+            .as_str()
+            .unwrap()
+            .contains("(was an enchantment)"),
+        "{r}"
+    );
+    for (req, want) in [
+        (json!({ "verb": "craft", "slot": "Amulet" }), "takes anoint"),
+        (json!({ "verb": "craft", "anoint": "Herbalism" }), "slot"),
+        (
+            json!({ "verb": "craft", "slot": "Amulet", "item": 7, "anoint": "Herbalism" }),
+            "slot",
+        ),
+        (
+            json!({ "verb": "craft", "item": 999, "anoint": "Herbalism" }),
+            "no item 999",
+        ),
+        (
+            json!({ "verb": "craft", "slot": "Boots", "anoint": "Herbalism" }),
+            "can't be anointed",
+        ),
+        (
+            json!({ "verb": "craft", "slot": "Amulet", "anoint": "Nothing Like It" }),
+            "`search` with kind `anoints`",
+        ),
+        (
+            json!({ "verb": "craft", "slot": "Amulet", "anoint": "Juggernaut", "index": 5 }),
+            "index is 1 to 4",
+        ),
+        (
+            json!({ "verb": "craft", "slot": "Amulet", "anoint": "Juggernaut", "index": 4 }),
+            "index 2 adds one",
+        ),
+    ] {
+        let e = err(&mut a, &g, req.clone());
+        assert!(e.contains(want), "{req}: {e}");
+    }
+}
+
 fn agent_directories(d: &'static TypedData) {
     let mut a = agent(d, corpus(BUILD));
     let g = grant();
@@ -740,6 +932,7 @@ fn verbs() {
     an_edit_is_a_committed_undo_step(d);
     apply_is_one_step_or_none(d);
     items_and_config(d);
+    craft_anoints(d);
     agent_directories(d);
     author_text_only_where_marked(d);
     undo_and_redo_across_sources(d);

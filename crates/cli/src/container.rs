@@ -12,14 +12,16 @@
 //! The route reaches the host's endpoint (`127.0.0.1:8731`) in a way per
 //! platform ([`Route`]): on Linux a Unix socket `pob agent` forwards from,
 //! mounted into the proxy alone; on macOS gvproxy's `host.containers.internal`,
-//! which lands on the Mac's loopback; on Windows, WSL's NAT mode, a port
-//! `pob agent` forwards from on the WSL adapter's address only.
+//! which lands on the Mac's loopback; on Windows in WSL's NAT mode, a port
+//! `pob agent` forwards from on the WSL adapter's address only, and in
+//! mirrored mode a relay container on the podman machine's own network,
+//! whose loopback is Windows'.
 //!
 //! This file holds what is decided without running anything (the
 //! arguments, the configs, the platform's route), so it is tested; `run`
 //! does the rest.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 /// The images' build context, shipped in `pob`: the Containerfile, the
 /// allowlists and the proxy's source
@@ -165,9 +167,15 @@ pub enum Route {
     /// Windows in WSL's NAT mode: a port `pob agent` forwards from, on the
     /// Windows side of the WSL adapter (the machine's default gateway)
     Gateway(IpAddr),
+    /// Windows in WSL's mirrored mode: a relay container on the podman
+    /// machine's network, where `127.0.0.1` is Windows' loopback too. It
+    /// listens on a Unix socket in a volume it shares with the proxy, so
+    /// no port is opened anywhere
+    Relay,
 }
 
-/// Where the proxy container finds the socket of [`Route::Unix`]
+/// Where the proxy container finds the socket of [`Route::Unix`] and
+/// [`Route::Relay`]
 pub const ROUTE_SOCKET: &str = "/run/pob/mcp.sock";
 
 impl Route {
@@ -175,7 +183,7 @@ impl Route {
     /// [`Route::Gateway`], the endpoint's for [`Route::HostAlias`]
     pub fn upstream(&self, port: u16) -> String {
         match self {
-            Route::Unix => format!("unix:{ROUTE_SOCKET}"),
+            Route::Unix | Route::Relay => format!("unix:{ROUTE_SOCKET}"),
             Route::HostAlias => format!("host.containers.internal:{port}"),
             Route::Gateway(ip) => match ip {
                 IpAddr::V6(_) => format!("[{ip}]:{port}"),
@@ -204,6 +212,17 @@ pub fn wsl_mirrored(wslconfig: &str) -> bool {
     false
 }
 
+/// Whether the podman machine runs in WSL's mirrored mode: what `wslinfo
+/// --networking-mode` says in it (the mode in force), else what
+/// `.wslconfig` asks for
+pub fn mirrored(wslinfo: Option<&str>, wslconfig: &str) -> bool {
+    match wslinfo.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("mirrored") => true,
+        Some("nat") => false,
+        _ => wsl_mirrored(wslconfig),
+    }
+}
+
 /// The default gateway in `ip route show default`'s output
 pub fn default_gateway(ip_route: &str) -> Option<IpAddr> {
     ip_route.lines().find_map(|l| {
@@ -218,6 +237,8 @@ pub fn default_gateway(ip_route: &str) -> Option<IpAddr> {
 pub struct Names {
     pub network: String,
     pub proxy: String,
+    /// [`Route::Relay`]'s container, and the volume with its socket
+    pub relay: String,
     pub agent: String,
     pub login: String,
     pub scratch: String,
@@ -228,6 +249,7 @@ impl Names {
         Names {
             network: format!("pob-agent-{run}"),
             proxy: format!("pob-proxy-{run}"),
+            relay: format!("pob-relay-{run}"),
             agent: format!("pob-agent-{run}"),
             login: format!("pob-login-{}", h.name()),
             scratch: format!("pob-scratch-{}", h.name()),
@@ -246,6 +268,39 @@ fn hardening() -> Vec<String> {
     ]
     .map(String::from)
     .to_vec()
+}
+
+/// `podman run` for the relay of [`Route::Relay`], detached, on the
+/// network of the machine Podman runs on: `pob-proxy` with one route, from
+/// the socket in its volume to the host's endpoint
+pub fn relay_args(n: &Names, image: &str, endpoint: SocketAddr) -> Vec<String> {
+    let mut v: Vec<String> = [
+        "run",
+        "-d",
+        "--rm",
+        "--name",
+        &n.relay,
+        "--network",
+        "host",
+        "-v",
+        // `U`: the volume belongs to the image's user
+        &format!("{}:/run/pob:U", n.relay),
+        "--security-opt",
+        "label=disable",
+        "--memory",
+        "256m",
+        "--pids-limit",
+        "256",
+    ]
+    .map(String::from)
+    .to_vec();
+    v.extend(hardening());
+    v.extend([
+        image.into(),
+        "--route".into(),
+        format!("unix:{ROUTE_SOCKET}={endpoint}"),
+    ]);
+    v
 }
 
 /// `podman run` for the proxy, detached, on the internal network only
@@ -288,8 +343,14 @@ pub fn proxy_args(
                 "label=disable".into(),
             ]);
         }
-        Route::HostAlias => {}
-        Route::Gateway(_) => {}
+        // The relay's socket, in the volume the two share
+        Route::Relay => v.extend([
+            "-v".into(),
+            format!("{}:/run/pob", n.relay),
+            "--security-opt".into(),
+            "label=disable".into(),
+        ]),
+        Route::HostAlias | Route::Gateway(_) => {}
     }
     v.push(image.into());
     v.extend([
@@ -424,6 +485,15 @@ mod tests {
         assert!(!wsl_mirrored("[wsl2]\nnetworkingMode=NAT\n"));
         assert!(!wsl_mirrored("# networkingMode=mirrored\n[wsl2]\n"));
         assert!(!wsl_mirrored("[experimental]\nnetworkingMode=mirrored\n"));
+
+        // The mode in force wins over the file; without `wslinfo` (an older
+        // WSL), or a mode it doesn't tell apart, the file decides
+        let on = "[wsl2]\nnetworkingMode=mirrored\n";
+        assert!(mirrored(Some("mirrored\r\n"), ""));
+        assert!(!mirrored(Some("nat\n"), on));
+        assert!(mirrored(None, on));
+        assert!(!mirrored(None, ""));
+        assert!(mirrored(Some("sh: wslinfo: not found"), on));
     }
 
     #[test]
@@ -439,6 +509,7 @@ mod tests {
             "host.containers.internal:8731"
         );
         assert_eq!(Route::Unix.upstream(0), "unix:/run/pob/mcp.sock");
+        assert_eq!(Route::Relay.upstream(0), "unix:/run/pob/mcp.sock");
     }
 
     #[test]
@@ -465,6 +536,21 @@ mod tests {
         let p = proxy_args(&n, "i", Harness::Codex, &Route::HostAlias, 8731, None, &[]);
         assert!(!p.contains(&"-v".to_string()));
 
+        // The relay: hardened like the proxy, on the machine's network, its
+        // socket in a volume the proxy mounts and the agent doesn't
+        let r = relay_args(&n, "pob-proxy:t", "127.0.0.1:8731".parse().unwrap()).join(" ");
+        assert!(r.starts_with("run -d --rm --name pob-relay-42 --network host "));
+        assert!(r.contains("-v pob-relay-42:/run/pob:U"));
+        assert!(r.contains("--read-only --cap-drop all --security-opt no-new-privileges"));
+        assert!(
+            r.ends_with("pob-proxy:t --route unix:/run/pob/mcp.sock=127.0.0.1:8731"),
+            "{r}"
+        );
+        let p = proxy_args(&n, "i", Harness::Claude, &Route::Relay, 0, None, &[]).join(" ");
+        assert!(p.contains("-v pob-relay-42:/run/pob "));
+        assert!(p.contains("--route 0.0.0.0:8731=unix:/run/pob/mcp.sock"));
+        assert!(p.contains("--network pob-agent-42 "));
+
         let a = agent_args(&n, "pob-agent:t", "10.89.0.2", true, &["claude".into()]);
         let s = a.join(" ");
         for want in [
@@ -490,6 +576,7 @@ mod tests {
                 assert!(!a[i + 1].starts_with('/'), "{}", a[i + 1]);
             }
         }
+        assert!(!s.contains("pob-relay"), "the agent doesn't see the relay");
         assert!(!s.contains("POB_TOKEN="), "the token is on no command line");
     }
 

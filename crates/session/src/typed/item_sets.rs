@@ -8,7 +8,7 @@
 //! sets (`SharedItemSetListControl`) is empty: only dragging fills it. The
 //! skill and config set popups pass their list unnamed: it is `popup.1`.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::item_popups::{Deletion, ItemPopup};
 use super::tooltip::Tooltip;

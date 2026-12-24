@@ -5,7 +5,7 @@
 //! The uniques it builds from the latest tree (`buildTreeDependentUniques`)
 //! are made by the engine from the typed tree.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::{Result, Source};
 use engine::pat::{self, gsub, gsub_fn, is_match};
@@ -144,9 +144,8 @@ impl Source {
 
     /// The uniques `Generated.lua` adds when it loads, in its order
     fn generated_uniques(&self) -> Result<Vec<String>> {
-        let path = self.src_dir.join(GENERATED);
-        let src = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut im = self.importer();
+        let src = im.read(GENERATED).map_err(|e| e.to_string())?;
         let names = [
             "megalomaniac",
             "forbiddenShako",
@@ -673,9 +672,7 @@ fn long_strings_after(src: &[u8], start: &str) -> Result<Vec<String>> {
         let body = &rest[open + 2..];
         let close = body.find("]]").ok_or("unclosed long string")?;
         let mut lit = &body[..close];
-        if let Some(l) = lit.strip_prefix("\r\n") {
-            lit = l;
-        } else if let Some(l) = lit.strip_prefix('\n') {
+        if let Some(l) = lit.strip_prefix('\n') {
             lit = l;
         }
         out.push(lit.to_string());

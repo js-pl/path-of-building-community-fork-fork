@@ -5,7 +5,7 @@
 //! search), each item's power by the sort's stat in the slots it fits
 //! (`ListBuilder` on `engine::compare::item_power`), and the sort.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::item_db::DbKind;
 use super::{Result, TypedSession, num};

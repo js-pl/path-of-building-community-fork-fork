@@ -3,7 +3,7 @@
 //! lists, sorted by name or by the power of a stat, and for a unique the
 //! corrupted roll ranges of its explicit lines.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::item_enchant::mod_sort_list;
 use super::item_popups::ItemPopup;

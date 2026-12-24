@@ -2,7 +2,7 @@
 //! and text building. Parses an item's text into its base, properties and
 //! mod lines, and builds the mods it grants in each slot it can occupy.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 // `m_max(m_min(x, hi), lo)` as upstream writes it, which `clamp` is not for NaN
 #![allow(clippy::manual_clamp)]
@@ -2655,6 +2655,30 @@ impl Item {
             if mutated {
                 ml.flags.mutated = true;
             }
+        }
+    }
+
+    /// `isAnointable(item)` of the Items tab
+    pub fn anointable(&self) -> bool {
+        self.base.as_ref().is_some_and(|b| {
+            !b.cannot_be_anointed
+                && b.sub_type.as_deref() != Some("Talisman")
+                && (self.can_be_anointed || b.typ == "Amulet")
+        })
+    }
+
+    /// How many anoints the item takes; 0 when it takes none
+    pub fn anoint_slots(&self) -> usize {
+        if !self.anointable() {
+            0
+        } else if self.can_have_four_enchants {
+            4
+        } else if self.can_have_three_enchants {
+            3
+        } else if self.can_have_two_enchants {
+            2
+        } else {
+            1
         }
     }
 

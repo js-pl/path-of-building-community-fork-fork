@@ -3,7 +3,7 @@
 //! items tab (`ItemsTab:UpdateSockets`, `ItemSlotControl:SetSelItemId`,
 //! `ItemsTab:DeleteItem`, `SetActiveItemSet`).
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{Result, TypedSession, num};
 use engine::item::Item;

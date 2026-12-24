@@ -2,7 +2,7 @@
 //! without its art, as typed data. Built from a tree version's `tree.lua`, as
 //! the importer reads it; node stats are parsed into typed mods.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 //!
 //! Upstream visits the tree's tables with `pairs`, and some results depend
 //! on the order (which of two notables with one name is kept, the order of

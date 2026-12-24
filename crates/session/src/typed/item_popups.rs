@@ -9,7 +9,7 @@
 //! `ItemsTab:AddCrucibleModifierToDisplayItem` (in `item_crucible.rs`), as `oracle/api.lua` shows them (`describePopups`) and drives them
 //! (`control` of `popup.*`, `popupButton`, `closePopup`).
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::display_stats::{MAGIC, NORMAL, RARE, RELIC, UNIQUE};
 use super::{NOT_PORTED, Result, TypedSession};
