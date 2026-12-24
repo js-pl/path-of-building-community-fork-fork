@@ -1412,6 +1412,27 @@ label.inline {
   background: var(--accent-soft);
   color: var(--accent);
 }
+.agents-tab .jobs progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin: 6px 0 4px;
+  /* The browsers' own bar shows no fill this thin */
+  appearance: none;
+  border: none;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--border);
+}
+.agents-tab .jobs progress::-webkit-progress-bar {
+  background: var(--border);
+}
+.agents-tab .jobs progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.agents-tab .jobs progress::-moz-progress-bar {
+  background: var(--accent);
+}
 .mark-unsandboxed {
   margin-left: 6px;
   font-size: 0.8em;
