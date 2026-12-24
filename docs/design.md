@@ -305,8 +305,9 @@ are never written by hand. Details, the JSON format and the determinism checks a
 - `.github/workflows/full.yml` runs, nightly and by hand, the variants CI
   samples in full: every trigger variant (`TRIGGERS_FULL=1`, four
   runners), every node and cluster notable's power (`POWER_FULL=1`) and the
-  session test's edit sequences with 15 steps a build (`SESSION_STEPS=15`,
-  five runners).
+  session test's edit sequences with 15 steps a build (`SESSION_STEPS=15`)
+  and its sampled phases on every corpus build (`SESSION_ALL=1`, five
+  runners together).
 
 ### Comparison rules
 
