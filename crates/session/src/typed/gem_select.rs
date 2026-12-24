@@ -141,6 +141,9 @@ impl<'d> TypedSession<'d> {
                             .as_ref()
                             .is_none_or(|s| s.support);
                 }
+                if e.imbued_only {
+                    return false;
+                }
                 let (all, normal, exc) = (
                     opts.show == "ALL",
                     opts.show == "NORMAL",

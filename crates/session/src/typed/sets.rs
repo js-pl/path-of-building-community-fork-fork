@@ -19,8 +19,11 @@ impl TypedSession<'_> {
         if to == 0 || index.fract() != 0.0 {
             return Err(format!("{NOT_PORTED}: spec {}", pat::num(index)));
         }
-        self.switch_spec(to)?;
-        self.rebuild()?;
+        self.deferred(|s| {
+            s.switch_spec(to)?;
+            s.rebuild()?;
+            s.sync_loadouts()
+        })?;
         // Manage Passive Trees marks the active spec
         if !self.editor.popups.is_empty() {
             self.refresh_item_popups();
@@ -28,11 +31,11 @@ impl TypedSession<'_> {
         Ok(json!([]))
     }
 
-    /// `SetActiveSpec(to)` without its calculation: the spec swapped in,
-    /// the sockets' jewels kept with the spec they were in
+    /// `SetActiveSpec(to, true)` without its calculation: the spec swapped
+    /// in, the sockets' jewels kept with the spec they were in
     pub(super) fn switch_spec(&mut self, to: usize) -> Result<()> {
-        let from = self.specs.0;
-        if to != from {
+        let from = self.spec_position();
+        if from != Some(to) {
             let next = self.other_specs[to - 1].clone().ok_or("no spec")?;
             let mut prev = std::mem::replace(&mut self.build.spec, next);
             // The sockets' jewels stay with the spec they were in
@@ -42,26 +45,43 @@ impl TypedSession<'_> {
                     prev_mut.jewels.insert(node, s.sel_item_id);
                 }
             }
-            self.other_specs[from - 1] = Some(prev);
+            match from {
+                Some(from) => self.other_specs[from - 1] = Some(prev),
+                // A deleted spec goes nowhere
+                None => {
+                    self.undo.remove(&0);
+                }
+            }
             self.other_specs[to - 1] = None;
-            self.specs.0 = to;
         }
-        self.spec_activated()
+        self.specs.0 = to;
+        self.spec_activated();
+        Ok(())
     }
 
-    /// The end of `SetActiveSpec`: the slots populated, the version
-    /// drop-down on the spec's version, the loadouts synced
-    pub(super) fn spec_activated(&mut self) -> Result<()> {
+    /// The end of `SetActiveSpec` but the loadouts' sync: the slots
+    /// populated, the version drop-down on the spec's version
+    pub(super) fn spec_activated(&mut self) {
         if !self.build.items.item_order_list.is_empty() {
             self.populate_slots();
         }
         self.select_current_version();
-        self.sync_loadouts()
     }
 
     /// `selectConfigSet`: `ConfigTab:SetActiveConfigSet(id)`
     pub fn select_config_set(&mut self, id: f64) -> Result<J> {
+        self.deferred(|s| {
+            s.activate_config_set(Some(id))?;
+            s.sync_loadouts()
+        })?;
+        Ok(json!([]))
+    }
+
+    /// `SetActiveConfigSet(id, false, true)`: the set, or without one the
+    /// active one, or the first
+    pub(super) fn activate_config_set(&mut self, id: Option<f64>) -> Result<()> {
         let config = std::sync::Arc::make_mut(&mut self.build.config);
+        let id = id.unwrap_or(config.active_config_set_id);
         let id = if id.fract() == 0.0 && config.config_sets.contains_key(&(id as i64)) {
             id
         } else {
@@ -75,9 +95,7 @@ impl TypedSession<'_> {
         self.build
             .build_config_mods(&self.data.game.config, &self.data.parser)?;
         self.config_mods_built();
-        self.sync_loadouts()?;
-        self.rebuild()?;
-        Ok(json!([]))
+        self.rebuild()
     }
 
     /// The level box: `characterLevel = m_min(m_max(tonumber(buf) or 1, 1), 100)`

@@ -181,7 +181,7 @@ impl<'d> TypedSession<'d> {
             (ItemPopup::FindTimeless(p), _) => {
                 return self.find_timeless_tooltip(p, &name, index);
             }
-            (ItemPopup::SpectreLibrary(p), "list" | "source") => {
+            (ItemPopup::SpectreLibrary(p), "list" | "source" | "spawnLocations") => {
                 return self.spectre_row_tooltip(p, &name, idx);
             }
             (ItemPopup::ManageSets(_), "sharedList") => {

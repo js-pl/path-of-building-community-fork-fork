@@ -1,6 +1,5 @@
 //! The build's own controls beyond the skill and class drop-downs: the
-//! loadouts drop-down (`buildLoadouts`, with New Loadout's name popup), the
-//! level scaling button (`levelScalingButton`), the view mode buttons
+//! loadouts drop-down (`buildLoadouts`), the level scaling button (`levelScalingButton`), the view mode buttons
 //! (`modeImport` ... `modeCompare`), and the descriptions of Back, Save,
 //! Save As and Manage Spectres....
 //!
@@ -9,7 +8,6 @@
 use super::item_popups::ItemPopup;
 use super::{NOT_PORTED, Result, TypedSession, num};
 use serde_json::{Value as J, json};
-use std::sync::Arc;
 
 /// The view mode buttons: name, label and mode
 const MODES: [(&str, &str, &str); 9] = [
@@ -23,13 +21,6 @@ const MODES: [(&str, &str, &str); 9] = [
     ("modeParty", "Party", "PARTY"),
     ("modeCompare", "Compare", "COMPARE"),
 ];
-
-/// New Loadout's name popup (`Set Name`)
-#[derive(Clone, Debug)]
-pub struct NewLoadout {
-    buf: String,
-    save_enabled: bool,
-}
 
 impl<'d> TypedSession<'d> {
     pub fn is_build_control(path: &str) -> bool {
@@ -266,110 +257,5 @@ impl<'d> TypedSession<'d> {
             }
         }
         Ok(tip.json())
-    }
-
-    /// New Loadout: `Set Name`, its edit holding "New Loadout"
-    pub(super) fn open_new_loadout(&mut self) {
-        self.editor.popups.insert(
-            0,
-            ItemPopup::NewLoadout(Box::new(NewLoadout {
-                buf: "New Loadout".into(),
-                save_enabled: false,
-            })),
-        );
-        self.refresh_item_popups();
-    }
-
-    pub(super) fn describe_new_loadout(&self, p: &NewLoadout) -> J {
-        json!({
-            "title": "Set Name",
-            "lines": [],
-            "buttons": [
-                { "name": "cancel", "label": "Cancel", "enabled": true },
-                { "name": "save", "label": "Save", "enabled": p.save_enabled },
-            ],
-            "controls": [{
-                "class": "EditControl", "enabled": true, "path": "popup.edit",
-                "shown": true, "text": p.buf,
-            }],
-        })
-    }
-
-    /// `control` of the name popup's edit: `save.enabled = buf:match("%S")`,
-    /// a string or nil, never false
-    pub(super) fn new_loadout_control(
-        &self,
-        p: &mut NewLoadout,
-        name: &str,
-        req: &J,
-    ) -> Result<()> {
-        match (name, req["text"].as_str()) {
-            ("edit", Some(t)) => {
-                p.buf = t.to_string();
-                p.save_enabled = true;
-                Ok(())
-            }
-            _ => Err(format!("{NOT_PORTED}: control popup.{name}")),
-        }
-    }
-
-    /// `#t + 1` of a table whose keys are these ids: the next id after
-    /// 1..n, when they are exactly that
-    fn next_set_id(ids: impl Iterator<Item = f64>) -> Result<f64> {
-        let mut ids: Vec<f64> = ids.collect();
-        ids.sort_by(f64::total_cmp);
-        let contiguous = ids.iter().enumerate().all(|(i, id)| *id == (i + 1) as f64);
-        if !contiguous {
-            return Err(format!(
-                "{NOT_PORTED}: a new loadout with sets that are not numbered 1 to n"
-            ));
-        }
-        Ok(ids.len() as f64 + 1.0)
-    }
-
-    /// The name popup's Save: a spec of the latest tree, and an item, skill
-    /// and config set, all named after the loadout
-    pub(super) fn new_loadout_save(&mut self, p: &NewLoadout) -> Result<()> {
-        let name = p.buf.clone();
-        let item_id = Self::next_set_id(self.build.items.item_sets.keys().map(|k| *k as f64))?;
-        let skill_id = Self::next_set_id(
-            self.build
-                .skills
-                .as_ref()
-                .ok_or("no skills tab")?
-                .skill_sets
-                .values()
-                .map(|s| s.id),
-        )?;
-        let config_id = Self::next_set_id(self.build.config.config_sets.values().map(|s| s.id))?;
-        let latest = self.data.game.latest_tree_version().to_string();
-        let mut spec = self.new_spec(self.data.tree(&latest)?)?;
-        spec.select_class(0)?;
-        spec.title = Some(name.clone());
-        if self.other_specs.is_empty() {
-            // The list held the active spec alone
-            self.other_specs.push(None);
-        }
-        self.other_specs.push(Some(Arc::new(spec)));
-        self.specs.1.push(name.clone());
-        let mut set = self.build.items.new_item_set(item_id);
-        set.title = Some(name.clone());
-        self.build.items.item_sets.insert(item_id as i64, set);
-        self.build.items.item_set_order_list.push(item_id);
-        let skills = self.build.skills.as_mut().ok_or("no skills tab")?;
-        skills.new_skill_set(skill_id);
-        if let Some(s) = skills.skill_sets.values_mut().find(|s| s.id == skill_id) {
-            s.title = Some(name.clone());
-        }
-        skills.skill_set_order_list.push(skill_id);
-        let defaults = &self.data.game.option_defaults;
-        let config = Arc::make_mut(&mut self.build.config);
-        config.new_set(config_id, Some(&name), defaults);
-        config.config_set_order_list.push(config_id);
-        self.ui.unsaved = true;
-        self.sync_loadouts_and_rebuild()?;
-        // The next frame's `RefreshSkillSelectControls`: the minion
-        // drop-down lists the new item set
-        self.refresh_controls()
     }
 }

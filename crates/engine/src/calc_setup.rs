@@ -93,6 +93,10 @@ pub struct MinionData {
     pub monster_tags: Vec<String>,
     pub skill_list: Vec<String>,
     pub mod_list: Vec<Mod>,
+    /// The areas it is found in (`spawnLocation`)
+    pub spawn_location: Vec<String>,
+    /// `extraFlags.recommendedSpectre`
+    pub recommended_spectre: bool,
 }
 
 impl MinionData {
@@ -141,6 +145,8 @@ fn minion_from_lua(v: &Value) -> Result<MinionData> {
                     .map(|t| Ok(text(t)?.to_string()))
                     .collect::<Result<_>>()?
             }
+            "spawnLocation" => m.spawn_location = strings(&x)?,
+            "extraFlags" => m.recommended_spectre = get(&x, "recommendedSpectre").truthy(),
             "modList" => {
                 m.mod_list = array(&x)
                     .iter()
@@ -1584,7 +1590,9 @@ crate::codec_struct!(MinionData {
     fields,
     monster_tags,
     skill_list,
-    mod_list
+    mod_list,
+    spawn_location,
+    recommended_spectre,
 });
 crate::codec_struct!(SetupData {
     character_constants,

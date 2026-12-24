@@ -70,6 +70,8 @@ pub struct GrantedEffect {
     pub legacy: bool,
     /// Left out of the Skills tab's gem lists (`hideFromGemList`)
     pub hide_from_gem_list: bool,
+    /// Offered as an imbued support only (`imbuedOnly`)
+    pub imbued_only: bool,
     pub ignore_minion_types: bool,
     pub from_item: bool,
     /// The source of an effect an item or a node grants (`modSource`)
@@ -398,6 +400,7 @@ impl GrantedEffect {
             has_global_effect: get(v, "hasGlobalEffect").truthy(),
             legacy: get(v, "legacy").truthy(),
             hide_from_gem_list: get(v, "hideFromGemList").truthy(),
+            imbued_only: get(v, "imbuedOnly").truthy(),
             ignore_minion_types: get(v, "ignoreMinionTypes").truthy(),
             from_item: get(v, "fromItem").truthy(),
             mod_source: opt_string(&get(v, "modSource"))?,
@@ -705,6 +708,15 @@ impl SkillData {
     pub fn gem_for_base_name(&self, name: &str) -> Option<&Arc<Gem>> {
         self.gem_for_base_name.get(name).and_then(|id| self.gem(id))
     }
+
+    /// `SkillsTabClass:FindImbuedSupport(name)`: the support of a saved name,
+    /// or of an imported one, which may end in "Support"
+    pub fn find_imbued_support(&self, name: &str) -> Option<&Arc<Gem>> {
+        let name = name.to_ascii_lowercase();
+        self.gem_for_base_name(&format!("{name} support"))
+            .or_else(|| self.gem_for_base_name(&name))
+            .filter(|g| g.granted_effect.support)
+    }
 }
 
 crate::codec_struct!(SkillLevel {
@@ -750,6 +762,7 @@ crate::codec_struct!(GrantedEffect {
     has_global_effect,
     legacy,
     hide_from_gem_list,
+    imbued_only,
     ignore_minion_types,
     from_item,
     mod_source,

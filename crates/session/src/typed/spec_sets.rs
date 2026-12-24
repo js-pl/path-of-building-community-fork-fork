@@ -100,30 +100,158 @@ impl<'d> TypedSession<'d> {
             .collect()
     }
 
+    /// The spec at index `i` (1-based) of the list
+    pub(super) fn spec_at(&self, i: usize) -> &PassiveSpec<'d> {
+        match self.other_specs.get(i.wrapping_sub(1)) {
+            Some(Some(s)) => s,
+            _ => &self.build.spec,
+        }
+    }
+
+    /// Where the list holds the build's spec: at the active index, but after
+    /// loadouts were deleted or reordered (upstream's `DeleteLoadout` and
+    /// `ReorderLoadout` keep `activeSpec` as it was), and nowhere if it was
+    /// deleted while active
+    pub(super) fn spec_position(&self) -> Option<usize> {
+        if self.other_specs.is_empty() {
+            return Some(1);
+        }
+        let at = self.other_specs.iter().position(Option::is_none);
+        at.map(|i| i + 1)
+    }
+
+    /// The active index holds the build's spec, or upstream's lists of it
+    /// would fail or change another one
+    pub(super) fn check_active_spec(&self) -> Result<()> {
+        if self.spec_position() == Some(self.specs.0) {
+            return Ok(());
+        }
+        Err(format!(
+            "{NOT_PORTED}: changing the trees while the active one is another than the build's (upstream fails)"
+        ))
+    }
+
+    /// `spec.title or "Default"`
+    pub(super) fn spec_title(&self, i: usize) -> String {
+        let title = self.specs.1.get(i.wrapping_sub(1));
+        title.cloned().unwrap_or_else(|| "Default".into())
+    }
+
+    pub(super) fn write_spec_title(&mut self, i: usize, title: &str) {
+        let spec = match self.other_specs.get_mut(i.wrapping_sub(1)) {
+            Some(Some(s)) => s,
+            _ => &mut self.build.spec,
+        };
+        Arc::make_mut(spec).title = Some(title.to_string());
+        if let Some(t) = self.specs.1.get_mut(i.wrapping_sub(1)) {
+            *t = title.to_string();
+        }
+    }
+
+    /// `t_insert(specList, spec)`
+    pub(super) fn push_spec(&mut self, spec: Arc<PassiveSpec<'d>>, title: &str) {
+        if self.other_specs.is_empty() {
+            // The list held the active spec alone
+            self.other_specs.push(None);
+        }
+        self.other_specs.push(Some(spec));
+        self.specs.1.push(title.to_string());
+    }
+
+    /// `t_remove(specList, index)`: the undo states of the specs after it
+    /// move up; the active index stays
+    pub(super) fn remove_spec(&mut self, index: usize) {
+        if self.other_specs.is_empty() {
+            self.other_specs.push(None);
+        }
+        let removed = self.other_specs.remove(index - 1);
+        self.specs.1.remove(index - 1);
+        // The build's spec keeps its undo states while it is active
+        let own = removed.is_none().then(|| self.undo.remove(&index));
+        self.undo.remove(&index);
+        let undo = std::mem::take(&mut self.undo);
+        self.undo = undo
+            .into_iter()
+            .map(|(k, v)| (if k > index { k - 1 } else { k }, v))
+            .collect();
+        if let Some(Some(states)) = own {
+            self.undo.insert(0, states);
+        }
+    }
+
+    /// The specs in a new order, `order[new - 1]` the old index of the one
+    /// now at `new`; the active index stays
+    pub(super) fn permute_specs(&mut self, order: &[usize]) {
+        if self.other_specs.is_empty() {
+            return;
+        }
+        let moved = |old: usize| order.iter().position(|&o| o == old).map(|i| i + 1);
+        let mut specs: Vec<_> = std::mem::take(&mut self.other_specs);
+        self.other_specs = order.iter().map(|&old| specs[old - 1].take()).collect();
+        let titles = std::mem::take(&mut self.specs.1);
+        self.specs.1 = order.iter().map(|&old| titles[old - 1].clone()).collect();
+        let undo = std::mem::take(&mut self.undo);
+        self.undo = undo
+            .into_iter()
+            .filter_map(|(k, v)| Some((if k == 0 { 0 } else { moved(k)? }, v)))
+            .collect();
+        for i in &mut self.loadout.synced.specs {
+            *i = moved(*i).unwrap_or(*i);
+        }
+    }
+
+    /// `TreeTab:CopyTree`'s spec, and Copy's: a new spec restored from the
+    /// undo state of the one at `i`, which reads no bloodline, so the copy
+    /// has none
+    pub(super) fn copied_spec(&self, i: usize) -> Result<PassiveSpec<'d>> {
+        let src = self.spec_at(i);
+        // `PassiveSpec::new` selects class 0, as upstream's constructor
+        let (Some(class), Some(ascend)) = (src.cur_class_id, src.cur_ascend_class_id) else {
+            return Err("invariant: a spec without a class".into());
+        };
+        let hash_list: Vec<u32> = src.alloc_nodes.iter().map(|(k, _)| k).collect();
+        let masteries: Vec<(u32, f64)> = src
+            .mastery_selections
+            .iter()
+            .map(|(k, v)| (k, *v))
+            .collect();
+        let mut spec = self.new_spec(self.data.tree(&src.tree.version)?)?;
+        spec.title = src.title.clone();
+        spec.jewels = src.jewels.clone();
+        // The undo state's `hashOverrides`, the same tattoos
+        spec.hash_overrides = src.hash_overrides.clone();
+        spec.import_from_node_list(class, ascend, None, &hash_list, &masteries)?;
+        spec.build_cluster_jewel_graphs(&self.build.items, &self.data.game.items)?;
+        Ok(spec)
+    }
+
+    /// A spec's row (`GetRowValue`), without its mark
+    pub(super) fn spec_row(&self, i: usize) -> String {
+        let s = self.spec_at(i);
+        let version = if &*s.tree.version != self.data.game.latest_tree_version() {
+            format!("[{}] ", version_display(&s.tree.version))
+        } else {
+            String::new()
+        };
+        format!(
+            "{version}{} ({}, {} points)",
+            s.title.as_deref().unwrap_or("Default"),
+            class_label(s),
+            points_used(s)
+        )
+    }
+
     /// `describePopups` of Manage Passive Trees
     pub(super) fn describe_manage_specs(&self, p: &ManageSpecs) -> J {
-        let latest = self.data.game.latest_tree_version();
-        let specs = self.spec_list();
-        let rows: Vec<J> = specs
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let version = if &*s.tree.version != latest {
-                    format!("[{}] ", version_display(&s.tree.version))
-                } else {
-                    String::new()
-                };
-                let current = if i + 1 == self.specs.0 {
+        let count = self.specs.1.len();
+        let rows: Vec<J> = (1..=count)
+            .map(|i| {
+                let current = if i == self.specs.0 {
                     "  ^9(Current)"
                 } else {
                     ""
                 };
-                json!(format!(
-                    "{version}{} ({}, {} points){current}",
-                    s.title.as_deref().unwrap_or("Default"),
-                    class_label(s),
-                    points_used(s)
-                ))
+                json!(format!("{}{current}", self.spec_row(i)))
             })
             .collect();
         let selected = p.sel.is_some();
@@ -148,7 +276,7 @@ impl<'d> TypedSession<'d> {
                 button("new", "New", true),
                 button("rename", "Rename", selected),
                 button("copy", "Copy", selected),
-                button("delete", "Delete", selected && specs.len() > 1),
+                button("delete", "Delete", selected && count > 1),
                 list,
             ],
         })
@@ -181,7 +309,7 @@ impl<'d> TypedSession<'d> {
             ItemPopup::RenameSpec(Box::new(RenameSpec {
                 title,
                 index,
-                buf: spec_title.unwrap_or_default(),
+                buf: spec_title.unwrap_or_else(|| "Default".into()),
                 save_enabled: false,
             })),
         );
@@ -244,35 +372,13 @@ impl<'d> TypedSession<'d> {
                 spec.select_class(class)?;
                 spec.select_ascend_class(ascend)?;
                 spec.select_secondary(secondary)?;
+                spec.title = Some("New Tree".into());
                 self.pending_spec = Some(Arc::new(spec));
                 self.open_rename_spec("New Tree", None);
             }
             ("1.copy", true) => {
-                // A new spec restored from the selected one's undo state:
-                // `CreateUndoState` reads no bloodline, so the copy has none
                 let i = p.sel.ok_or_else(missing)?;
-                let src = self.spec_list()[i - 1];
-                // `PassiveSpec::new` selects class 0, as upstream's constructor
-                let (Some(class), Some(ascend)) = (src.cur_class_id, src.cur_ascend_class_id)
-                else {
-                    return Err("invariant: a spec without a class".into());
-                };
-                let hash_list: Vec<u32> = src.alloc_nodes.iter().map(|(k, _)| k).collect();
-                let masteries: Vec<(u32, f64)> = src
-                    .mastery_selections
-                    .iter()
-                    .map(|(k, v)| (k, *v))
-                    .collect();
-                let (title, jewels) = (src.title.clone(), src.jewels.clone());
-                let tree = self.data.tree(&src.tree.version)?;
-                let mut spec = self.new_spec(tree)?;
-                spec.title = title;
-                spec.jewels = jewels;
-                // The undo state's `hashOverrides`, the same tattoos
-                spec.hash_overrides = src.hash_overrides.clone();
-                spec.import_from_node_list(class, ascend, None, &hash_list, &masteries)?;
-                spec.build_cluster_jewel_graphs(&self.build.items, &self.data.game.items)?;
-                self.pending_spec = Some(Arc::new(spec));
+                self.pending_spec = Some(Arc::new(self.copied_spec(i)?));
                 self.open_rename_spec("Copy Tree", None);
             }
             ("1.rename", true) => {
@@ -309,80 +415,39 @@ impl<'d> TypedSession<'d> {
         );
     }
 
-    /// The confirmation's Delete: the spec out of the list, and the one
-    /// before it active if it was
     /// Spec `sel` dragged to before row `to`; `OnOrderChange` finds the
     /// active spec again and syncs the loadouts. Whether the order changed
     fn move_spec(&mut self, sel: usize, to: f64) -> Result<bool> {
-        let mut order: Vec<usize> = (1..=self.spec_list().len()).collect();
+        let mut order: Vec<usize> = (1..=self.specs.1.len()).collect();
         if super::list_order::move_row(&mut order, sel, to)?.is_none() {
             return Ok(false);
         }
-        // `order[new - 1]` is the old position of the spec now at `new`
-        if !self.other_specs.is_empty() {
-            let specs = std::mem::take(&mut self.other_specs);
-            let mut specs: Vec<_> = specs.into_iter().map(Some).collect();
-            self.other_specs = order
-                .iter()
-                .map(|&old| specs[old - 1].take().unwrap_or(None))
-                .collect();
-            let titles = std::mem::take(&mut self.specs.1);
-            self.specs.1 = order.iter().map(|&old| titles[old - 1].clone()).collect();
-            let undo = std::mem::take(&mut self.undo);
-            self.undo = undo
-                .into_iter()
-                .filter_map(|(k, v)| {
-                    let new = order.iter().position(|&old| old == k)?;
-                    Some((new + 1, v))
-                })
-                .collect();
-            let active = self.specs.0;
-            if let Some(new) = order.iter().position(|&old| old == active) {
-                self.specs.0 = new + 1;
-            }
-        }
+        self.check_active_spec()?;
+        self.permute_specs(&order);
+        self.specs.0 = self.spec_position().ok_or("no active spec")?;
         self.ui.unsaved = true;
         self.sync_loadouts_and_rebuild()?;
         Ok(true)
     }
 
+    /// The confirmation's Delete: the spec out of the list, and the one
+    /// before it active if it was
     pub(super) fn confirm_delete_spec(&mut self, index: usize) -> Result<()> {
-        let n = self.spec_list().len();
-        if index < 1 || index > n || self.other_specs.is_empty() {
+        if index < 1 || index > self.specs.1.len() || self.other_specs.is_empty() {
             return Err(format!("{NOT_PORTED}: deleting a missing tree"));
         }
-        let active = index == self.specs.0;
-        self.other_specs.remove(index - 1);
-        self.specs.1.remove(index - 1);
-        if self.specs.0 > index {
-            self.specs.0 -= 1;
-        }
-        // The undo states of the specs after it move up
-        let mut undo: std::collections::HashMap<usize, _> = Default::default();
-        for (k, v) in self.undo.drain() {
-            match k.cmp(&index) {
-                std::cmp::Ordering::Less => {
-                    undo.insert(k, v);
-                }
-                std::cmp::Ordering::Greater => {
-                    undo.insert(k - 1, v);
-                }
-                std::cmp::Ordering::Equal => {}
-            }
-        }
-        self.undo = undo;
-        if active {
+        self.check_active_spec()?;
+        self.remove_spec(index);
+        if index == self.specs.0 {
             // `SetActiveSpec(m_max(1, index - 1))` of the list without
             // it: the deleted spec's jewels go nowhere
-            let to = index.saturating_sub(1).max(1);
-            let next = self.other_specs[to - 1].take().ok_or("no spec")?;
-            self.build.spec = next;
-            self.specs.0 = to;
-            if !self.build.items.item_order_list.is_empty() {
-                self.populate_slots();
-            }
-            self.sync_loadouts()?;
-            self.rebuild()?;
+            self.deferred(|s| {
+                s.switch_spec(index.saturating_sub(1).max(1))?;
+                s.rebuild()?;
+                s.sync_loadouts()
+            })?;
+        } else {
+            self.specs.0 = self.spec_position().ok_or("no active spec")?;
         }
         if let Some(m) = self.editor.popups.iter_mut().find_map(|p| match p {
             ItemPopup::ManageSpecs(m) => Some(m),
@@ -416,25 +481,11 @@ impl<'d> TypedSession<'d> {
     pub(super) fn rename_spec_save(&mut self, p: &RenameSpec) -> Result<()> {
         self.ui.unsaved = true;
         match p.index {
-            Some(i) => {
-                if i == self.specs.0 || self.other_specs.is_empty() {
-                    Arc::make_mut(&mut self.build.spec).title = Some(p.buf.clone());
-                } else if let Some(Some(s)) = self.other_specs.get_mut(i - 1) {
-                    Arc::make_mut(s).title = Some(p.buf.clone());
-                }
-                if let Some(t) = self.specs.1.get_mut(i - 1) {
-                    *t = p.buf.clone();
-                }
-            }
+            Some(i) => self.write_spec_title(i, &p.buf),
             None => {
                 let mut spec = self.pending_spec.take().ok_or("no tree")?;
                 Arc::make_mut(&mut spec).title = Some(p.buf.clone());
-                if self.other_specs.is_empty() {
-                    // The list held the active spec alone
-                    self.other_specs.push(None);
-                }
-                self.other_specs.push(Some(spec));
-                self.specs.1.push(p.buf.clone());
+                self.push_spec(spec, &p.buf);
                 let n = self.other_specs.len();
                 if let Some(m) = self.editor.popups.iter_mut().find_map(|p| match p {
                     ItemPopup::ManageSpecs(m) => Some(m),

@@ -306,7 +306,7 @@ impl ItemsTab {
                 "ItemSet" => {
                     let id = num(node.attr("id")).unwrap_or(f64::NAN);
                     let mut set = tab.new_item_set(id);
-                    set.title = node.attr("title").map(String::from);
+                    set.title = Some(node.attr("title").unwrap_or("Default").to_string());
                     set.use_second_weapon_set = node.attr("useSecondWeaponSet") == Some("true");
                     set.second_unset = false;
                     for child in node.elements() {
@@ -326,6 +326,7 @@ impl ItemsTab {
         }
         if tab.item_set_order_list.is_empty() {
             let mut set = tab.new_item_set(1.0);
+            set.title = Some("Default".into());
             set.use_second_weapon_set = xml.attr("useSecondWeaponSet") == Some("true");
             set.second_unset = false;
             for (name, sel) in legacy {

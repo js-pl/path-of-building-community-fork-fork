@@ -341,8 +341,7 @@ impl Skills {
         let mut imbued = HashMap::new();
         for group in self.socket_group_list() {
             if let (Some(slot), Some(support)) = (&group.slot, &group.imbued_support)
-                && let Some(gem) =
-                    data.gem_for_base_name(&format!("{} support", support.to_ascii_lowercase()))
+                && let Some(gem) = data.find_imbued_support(support)
             {
                 imbued.insert(slot.clone(), gem.granted_effect.id.clone());
             }
@@ -375,7 +374,9 @@ fn load_skill(node: &Element, ctx: &Ctx) -> Option<SocketGroup> {
         ..SocketGroup::default()
     };
     if let (Some(support), Some(_)) = (a("imbuedSupport"), a("slot")) {
-        group.imbued_support = Some(support.to_string());
+        let name = crate::item::escape_ggg(support);
+        let gem = ctx.data.find_imbued_support(&name);
+        group.imbued_support = Some(gem.map_or(name, |g| g.name.clone()));
     }
     for child in node.elements() {
         let c = |k: &str| child.attr(k);

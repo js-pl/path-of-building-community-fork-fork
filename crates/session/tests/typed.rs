@@ -2816,9 +2816,14 @@ fn drive_popups(
             for b in &buttons {
                 inputs.push(json!({"class": "PopupButton", "name": b}));
             }
-            if title == "Manage Passive Trees" {
-                // Import Tree, Export Tree and Done have no name
-                for k in 2..=4 {
+            // Import Tree, Export Tree and Done, or Done alone, have no name
+            let unnamed = match title.as_str() {
+                "Manage Passive Trees" => 2..=4,
+                "Manage Loadouts" => 2..=2,
+                _ => 1..=0,
+            };
+            {
+                for k in unnamed {
                     inputs.push(json!({"class": "ButtonControl", "path": format!("popup.{k}")}));
                 }
             }
@@ -2864,6 +2869,7 @@ fn drive_popups(
                                 | "SkillSetListControl"
                                 | "ConfigSetListControl"
                                 | "PassiveSpecListControl"
+                                | "BuildSetListControl"
                                 | "SharedItemSetListControl"
                         ) =>
                     {
@@ -5454,7 +5460,7 @@ fn items_tab_controls_match() {
 
 /// The build's own controls: their descriptions, the level box's, main
 /// socket group's and minion drop-down's tooltips, level scaling, the view
-/// modes, and each entry of the loadouts drop-down (New Loadout's popup
+/// modes, and each entry of the loadouts drop-down (Manage's New Loadout
 /// saved), on a few builds and gen-0006's Animate Guardian's Weapon
 #[test]
 fn build_controls_match() {
@@ -5557,7 +5563,7 @@ fn build_controls_match() {
                 &mut out,
             );
         }
-        // Each loadout entry but Help, New Loadout's popup saved
+        // Each loadout entry but Help, a new loadout saved in Manage's popup
         let c = answer(
             d.request(&json!({"cmd": "controls", "paths": ["build.buildLoadouts"]}).to_string()),
             "controls",
@@ -5577,7 +5583,12 @@ fn build_controls_match() {
                 json!({"cmd": "control", "path": "build.buildLoadouts", "sel": k + 1}),
                 &mut out,
             );
-            if entry.contains("New Loadout") {
+            if entry.contains("Manage") {
+                step(
+                    &mut d,
+                    json!({"cmd": "control", "path": "popup.1.new", "click": true}),
+                    &mut out,
+                );
                 step(
                     &mut d,
                     json!({"cmd": "control", "path": "popup.edit", "text": format!("Loadout {k}")}),
@@ -5586,6 +5597,11 @@ fn build_controls_match() {
                 step(
                     &mut d,
                     json!({"cmd": "popupButton", "name": "save"}),
+                    &mut out,
+                );
+                step(
+                    &mut d,
+                    json!({"cmd": "control", "path": "popup.2", "click": true}),
                     &mut out,
                 );
                 // The new loadout picked, if it is listed
@@ -5631,6 +5647,129 @@ fn build_controls_match() {
             &mut out,
         );
     }
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
+/// The Manage Loadouts popup in the typed session as in the oracle: a
+/// loadout made, copied, renamed, reordered, custom made and deleted on
+/// builds of one and of several sets, then its controls at random
+#[test]
+fn manage_loadouts_match() {
+    let data = data();
+    let mut d = Dispatcher::new(session(), data);
+    let (mut out, mut fails) = (Vec::new(), Vec::new());
+    let mut counts = Default::default();
+    let builds: Vec<(String, PathBuf)> = corpus()
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| i % 11 == 3)
+        .map(|(_, b)| b)
+        .take(6)
+        .collect();
+    let manage = |d: &mut Dispatcher| {
+        let r = json!({"cmd": "controls", "paths": ["build.buildLoadouts"]});
+        let c = answer(d.request(&r.to_string()), "controls");
+        let list = c["ok"]["build.buildLoadouts"]["list"].as_array().unwrap();
+        let at = list.iter().position(|v| v == "^7^7Manage").unwrap();
+        json!({"cmd": "control", "path": "build.buildLoadouts", "sel": at + 1})
+    };
+    for (n, (id, path)) in builds.into_iter().enumerate() {
+        let xml = std::fs::read_to_string(path).unwrap();
+        let load = json!({"cmd": "loadXml", "xml": xml}).to_string();
+        let check = |d: &mut Dispatcher, label: &str, out: &mut Vec<String>| {
+            let views = json!({"cmd": "controls", "paths": [
+                "build.buildLoadouts", "build.mainSkillMinion", "items.setSelect",
+                "items.specSelect", "skills.setSelect", "configTab.setSelect",
+            ]});
+            let (t, tr) = (
+                answer(d.request(&views.to_string()), "typed"),
+                answer(d.reference_request(&views.to_string()), "oracle"),
+            );
+            diff(&t, &tr, &format!("{id} {label} controls"), out);
+            compare_views(
+                d,
+                &["state", "treeSpecs", "treeState", "outputs"],
+                &format!("{id} {label}"),
+                out,
+            );
+        };
+        answer(d.request(&load), "load");
+        assert!(d.typed_active(), "{id} load: {:?}", d.typed_error);
+        let r = manage(&mut d);
+        let button =
+            |b: &str| json!({"cmd": "control", "path": format!("popup.1.{b}"), "click": true});
+        let row =
+            |sel: usize| json!({"cmd": "control", "path": "popup.1", "sel": sel, "click": true});
+        let name = |t: &str| json!({"cmd": "control", "path": "popup.edit", "text": t});
+        let save = json!({"cmd": "popupButton", "name": "save"});
+        let steps = vec![
+            r,
+            button("new"),
+            name("One"),
+            save.clone(),
+            row(1),
+            button("copy"),
+            name("One"),
+            name("Two"),
+            save.clone(),
+            button("custom"),
+            json!({"cmd": "control", "path": "popup.treeDropDown", "sel": 1}),
+            json!({"cmd": "control", "path": "popup.itemDropDown", "sel": 2}),
+            json!({"cmd": "control", "path": "popup.skillDropDown", "sel": 99}),
+            json!({"cmd": "control", "path": "popup.configDropDown", "sel": 1}),
+            name("Three"),
+            save.clone(),
+            json!({"cmd": "control", "path": "popup.1", "sel": 2, "moveTo": 1}),
+            row(2),
+            json!({"cmd": "control", "path": "popup.1", "key": "F2"}),
+            name("Four"),
+            save,
+            json!({"cmd": "control", "path": "popup.1", "sel": 1, "click": true, "doubleClick": true}),
+            json!({"cmd": "control", "path": "popup.1", "sel": 1, "moveTo": 3}),
+            row(1),
+            button("delete"),
+            json!({"cmd": "popupButton", "name": "confirm"}),
+            json!({"cmd": "control", "path": "popup.2", "click": true}),
+        ];
+        for r in steps {
+            answer(d.request(&r.to_string()), "typed");
+            if !d.typed_active() {
+                let e = d.typed_error.clone().unwrap_or_default();
+                assert!(e.contains("(upstream fails)"), "{id} {r}: {e}");
+                fails.push(format!("{id} {r}: {e}"));
+                break;
+            }
+            check(&mut d, &r.to_string(), &mut out);
+        }
+        // Then at random, from the build again where upstream fails
+        let mut rng = Lcg(seed(&id) + 11 + n as u64);
+        for k in 0..12 {
+            if !d.typed_active() {
+                answer(d.request(&load), "load");
+            }
+            let r = manage(&mut d);
+            let mut log = vec![r.to_string()];
+            answer(d.request(&log[0]), "manage");
+            let label = format!("{id} {k}");
+            let left = drive_popups(&mut d, &mut rng, &label, &mut log, &mut out, &mut counts);
+            if left {
+                let e = d.typed_error.clone().unwrap_or_default();
+                assert!(
+                    e.contains("(upstream fails)") || e.contains("a load with an item popup"),
+                    "{id} {}: {e}",
+                    log.join("\n")
+                );
+                fails.push(format!("{id} {}: {e}", log.last().unwrap()));
+                continue;
+            }
+            check(&mut d, &log.join(" "), &mut out);
+            compare_saves(&mut d, &label, &mut out);
+            if !out.is_empty() {
+                break;
+            }
+        }
+    }
+    eprintln!("{counts:?}\nupstream fails:\n{}", fails.join("\n"));
     assert!(out.is_empty(), "{}", out.join("\n"));
 }
 
@@ -5792,7 +5931,11 @@ fn spectre_library_match() {
             if popups.as_array().is_none_or(|p| p.is_empty()) {
                 return;
             }
-            for (path, n) in [("popup.list", 4), ("popup.source", 3)] {
+            for (path, n) in [
+                ("popup.list", 4),
+                ("popup.source", 3),
+                ("popup.spawnLocations", 3),
+            ] {
                 for index in 0..=n {
                     let r = json!({"cmd": "controlTooltip", "path": path, "index": index});
                     let (t, tr) = (
@@ -5844,6 +5987,46 @@ fn spectre_library_match() {
             c("popup.list", json!({"sel": 9})),
             json!({"cmd": "popupButton", "name": "save"}),
             c("build.mainSkillMinionLibrary", json!({"click": true})),
+            // The spectre last shown, at another gem level
+            c("popup.minionGemLevel", json!({"text": "7"})),
+            c("popup.minionGemLevel", json!({"text": "99"})),
+            c("popup.source", json!({"sel": 7})),
+            c("popup.spawnLocations", json!({"sel": 1})),
+            c("popup.sortMonsterCheckboxShowAll", json!({"state": true})),
+            c("popup.source.sortModeDropDown", json!({"sel": 2})),
+            c("popup.source.sortModeDropDown", json!({"sel": 3})),
+            c("popup.source.sortModeDropDown", json!({"sel": 4})),
+            c("popup.source.searchText", json!({"text": "fi"})),
+            c("popup.source.sortModeDropDown", json!({"sel": 5})),
+            c("popup.source.sortModeDropDown", json!({"sel": 6})),
+            c("popup.source.sortModeDropDown", json!({"sel": 7})),
+            c("popup.source.searchText", json!({"text": ""})),
+            c("popup.source.sortModeDropDown", json!({"sel": 8})),
+            c("popup.source.sortModeDropDown", json!({"sel": 9})),
+            c("popup.source.sortModeDropDown", json!({"sel": 10})),
+            c("popup.sortMonsterCheckboxDemon", json!({"state": false})),
+            c(
+                "popup.sortMonsterCheckboxFilterCorpse",
+                json!({"state": true}),
+            ),
+            c("popup.source.sortModeDropDown", json!({"sel": 11})),
+            c("popup.source", json!({"sel": 2})),
+            c("popup.source.sortModeDropDown", json!({"sel": 12})),
+            c(
+                "popup.sortMonsterCheckboxFilterCorpse",
+                json!({"state": false}),
+            ),
+            c("popup.sortMonsterCheckboxBeast", json!({"state": false})),
+            c("popup.sortMonsterCheckboxHumanoid", json!({"state": false})),
+            c("popup.sortMonsterCheckboxEldritch", json!({"state": false})),
+            c("popup.sortMonsterCheckboxUndead", json!({"state": false})),
+            c("popup.source.searchText", json!({"text": "a"})),
+            c(
+                "popup.sortMonsterCheckboxConstruct",
+                json!({"state": false}),
+            ),
+            c("popup.sortMonsterCheckboxShowAll", json!({"state": false})),
+            c("popup.sortMonsterCheckboxBeast", json!({"state": true})),
             c("popup.list", json!({"sel": 1, "key": "DELETE"})),
             c("popup.list", json!({"key": "DELETE"})),
             json!({"cmd": "popupButton", "name": "cancel"}),
