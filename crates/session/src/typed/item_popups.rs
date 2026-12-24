@@ -619,6 +619,9 @@ impl<'d> TypedSession<'d> {
         {
             sel = 2;
         }
+        if base.typ == "Viscera" {
+            sel = 1;
+        }
         if sel == 2 || sel == 3 {
             item.crafted = true;
         }

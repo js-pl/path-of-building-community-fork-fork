@@ -405,11 +405,8 @@ impl<'d> TypedSession<'d> {
             Some(_) => Some(MiscCalculator::new(&self.build, &data)?),
             None => None,
         };
-        let slot = self
-            .display_item
-            .as_ref()
-            .ok_or("no item in the editor")?
-            .primary_slot();
+        let display = self.display_item.as_ref().ok_or("no item in the editor")?;
+        let slot = self.comparison_slot(display);
         for t in &types {
             let Some(mut list) = p.lists.remove(t) else {
                 continue;

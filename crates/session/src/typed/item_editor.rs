@@ -382,7 +382,7 @@ impl<'d> TypedSession<'d> {
         };
         let calc_data = self.data.calc_data();
         let calc = engine::calculator::MiscCalculator::new(&self.build, &calc_data)?;
-        let slot = display.primary_slot();
+        let slot = self.comparison_slot(display);
         let mut power = |id: &str| -> Result<f64> {
             if let Some(&p) = cache.get(id) {
                 return Ok(p);

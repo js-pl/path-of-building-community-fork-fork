@@ -13,8 +13,9 @@ use std::sync::Arc;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-/// The slots of the tab without jewel sockets, in order (`baseSlots`)
-pub const BASE_SLOTS: [&str; 18] = [
+/// The slots of the tab without jewel sockets, in order: `baseSlots`, then
+/// [`WICKERMAN_SLOTS`]
+pub const BASE_SLOTS: [&str; 22] = [
     "Weapon 1",
     "Weapon 2",
     "Helmet",
@@ -33,7 +34,24 @@ pub const BASE_SLOTS: [&str; 18] = [
     "Flask 3",
     "Flask 4",
     "Flask 5",
+    "Head",
+    "Body",
+    "Arm",
+    "Leg",
 ];
+
+/// The Wickerman's limbs, whose slots the tab shows on 3.30's trees
+pub const WICKERMAN_SLOTS: [&str; 4] = ["Head", "Body", "Arm", "Leg"];
+
+/// Whether the tab shows a slot with a tree of the version: the grafts are
+/// 3.27's, the limbs 3.30's
+pub fn slot_on_tree(slot_name: &str, tree_version: &str) -> bool {
+    match slot_name {
+        "Graft 1" | "Graft 2" => tree_version.contains("3_27"),
+        n if WICKERMAN_SLOTS.contains(&n) => tree_version.contains("3_30"),
+        _ => true,
+    }
+}
 
 /// A slot an item can go in.
 #[derive(Clone, Debug, PartialEq)]
@@ -396,6 +414,9 @@ impl ItemsTab {
             let cluster = item.cluster_jewel_size_index;
             if charm || sub_type == Some("Charm") {
                 return charm && sub_type == Some("Charm");
+            } else if item.is_blightcore() {
+                // A Putrid Seed grows passives from Large Jewel Sockets only
+                return expansion == Some(2.0);
             } else if cluster.is_some() && expansion.is_none() {
                 return false;
             } else if expansion.is_none_or(|s| s == 2.0) {
@@ -405,6 +426,9 @@ impl ItemsTab {
         }
         if typ == slot_type {
             return true;
+        }
+        if typ == "Viscera" {
+            return item.primary_slot() == slot_name;
         }
         if typ == "Tincture" && slot_type == "Flask" {
             return true;

@@ -17,7 +17,7 @@ mod item_add_modifier;
 mod item_anoint;
 mod item_corrupt;
 mod item_crucible;
-mod item_db;
+pub mod item_db;
 mod item_db_list;
 mod item_display;
 mod item_editor;
@@ -97,8 +97,9 @@ pub struct TypedData {
     /// The timeless jewels' data, once made (a source that fails, as on
     /// a missing data file, is asked again next time)
     timeless: Mutex<Option<std::sync::Arc<engine::timeless::Timeless>>>,
-    /// The unique and rare item databases, once asked for
+    /// The unique, rare and viscera item databases, once asked for
     item_dbs: (
+        std::sync::OnceLock<item_db::ItemDb>,
         std::sync::OnceLock<item_db::ItemDb>,
         std::sync::OnceLock<item_db::ItemDb>,
     ),
@@ -344,9 +345,10 @@ pub struct TypedSession<'d> {
     tree_tab: tree_tab::TreeTab,
     /// The item editor's controls
     editor: item_editor::Editor,
-    /// The unique and rare item database lists' inputs
-    item_db_lists: [item_db_list::DbList; 2],
-    /// `itemsTab.controls.selectDB`: the list shown, 1 uniques, 2 rares
+    /// The item database lists' inputs, by [`item_db::DbKind`]
+    item_db_lists: [item_db_list::DbList; 3],
+    /// `itemsTab.controls.selectDB`: the list shown, 1 uniques, 2 rares,
+    /// 3 viscera
     select_db: usize,
 }
 
@@ -467,7 +469,11 @@ impl<'d> TypedSession<'d> {
                 }
                 // An input the database's list does not have (the rare
                 // one's sort), which upstream leaves out
-                ("items", name) if name.starts_with("uniqueDB.") || name.starts_with("rareDB.") => {
+                ("items", name)
+                    if ["uniqueDB.", "rareDB.", "visceraDB."]
+                        .iter()
+                        .any(|db| name.starts_with(db)) =>
+                {
                     continue;
                 }
                 _ => return None,

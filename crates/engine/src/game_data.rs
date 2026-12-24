@@ -37,6 +37,8 @@ pub struct GameData {
     pub uniques: Vec<(String, Vec<String>)>,
     /// `data.rares`
     pub rares: Vec<String>,
+    /// `data.viscera`
+    pub viscera: Vec<String>,
     /// `data.itemBaseTypeList` and each type's `data.itemBaseLists` (the
     /// bases' names)
     pub item_base_lists: Vec<(String, Vec<String>)>,
@@ -91,6 +93,7 @@ crate::codec_struct!(GameData {
     stat_descriptions,
     uniques,
     rares,
+    viscera,
     item_base_lists,
     enchantments,
     vestigial_mod_mappings,

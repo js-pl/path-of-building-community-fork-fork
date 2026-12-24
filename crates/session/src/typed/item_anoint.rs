@@ -46,25 +46,6 @@ pub struct AnointPopup {
     sel: Option<u32>,
 }
 
-/// `ItemsTab:getAnoint(item)`: the names of the nodes the item allocates
-pub(super) fn anoints(item: &Item) -> Vec<String> {
-    let mut out = Vec::new();
-    for list in [
-        &item.enchant_mod_lines,
-        &item.scourge_mod_lines,
-        &item.implicit_mod_lines,
-        &item.explicit_mod_lines,
-        &item.crucible_mod_lines,
-    ] {
-        for m in list {
-            if let Some((start, _)) = engine::pat::find(&m.line, "Allocates ([a-zA-Z ]+)") {
-                out.push(m.line[start + "Allocates ".len()..].to_string());
-            }
-        }
-    }
-    out
-}
-
 impl<'d> TypedSession<'d> {
     /// `ItemsTab:AnointDisplayItem(enchantSlot)`
     pub(super) fn anoint_display_item(&mut self, slot: usize) -> Result<()> {
@@ -100,7 +81,11 @@ impl<'d> TypedSession<'d> {
                 ));
             }
             let mut line = ModLine {
-                line: format!("Allocates {}", node.dn),
+                line: if item.is_blightcore() {
+                    format!("1 Added Passive Skill is {}", node.dn)
+                } else {
+                    format!("Allocates {}", node.dn)
+                },
                 ..ModLine::default()
             };
             line.flags.crafted = true;
@@ -249,7 +234,11 @@ impl<'d> TypedSession<'d> {
         let save = match self.anoint_node(p) {
             Some(node) => format!("Anoint {}", node.dn),
             None => {
-                let current = self.display_item.as_ref().map(anoints).unwrap_or_default();
+                let current = self
+                    .display_item
+                    .as_ref()
+                    .map(Item::anoints)
+                    .unwrap_or_default();
                 match current.get(p.slot.wrapping_sub(1)) {
                     Some(name) => format!("Remove {name}"),
                     None => "No Anoint".to_string(),
@@ -318,7 +307,7 @@ impl<'d> TypedSession<'d> {
                     );
                     return Ok(());
                 }
-                if anoints(display).iter().any(|a| *a == *n.dn) {
+                if display.anoints().iter().any(|a| *a == *n.dn) {
                     tip.add_line(
                         14.0,
                         &format!(

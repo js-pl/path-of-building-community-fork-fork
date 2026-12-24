@@ -38,7 +38,7 @@ const CONQUERORS: [&[&str]; 11] = [
         "Any",
         "Doryani (Corrupted Soul)",
         "Xibaqua (Divine Flesh)",
-        "Ahuana (Immortal Ambition)",
+        "Mazcotl (Immortal Ambition)",
     ],
     &[
         "Any",

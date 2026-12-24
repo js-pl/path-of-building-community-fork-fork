@@ -711,8 +711,8 @@ const JEWELS: [JewelText; 6] = [
                 "Bathed in the blood of {} sacrificed in the name of Xibaqua",
             ),
             (
-                "Ahuana (Immortal Ambition)",
-                "Bathed in the blood of {} sacrificed in the name of Ahuana",
+                "Mazcotl (Immortal Ambition)",
+                "Bathed in the blood of {} sacrificed in the name of Mazcotl",
             ),
         ],
         "Passives in radius are Conquered by the Vaal",

@@ -94,12 +94,11 @@ impl TypedSession<'_> {
             if let Some(asc) = asc {
                 c.insert("ascendancy".into(), json!(asc.as_str()));
             }
-            // `node.g`: a subgraph's nodes have none
+            // `node.g`: a cluster jewel's nodes have none, those a Putrid
+            // Seed grows are the tree's
             let g = |i: usize| {
-                spec.nodes[i]
-                    .synth
-                    .is_none()
-                    .then(|| spec.tree_node(i).group)
+                let n = spec.tree_node(i);
+                (spec.nodes[i].synth.is_none() || n.is_blightcore).then_some(n.group)
             };
             let (n1, n2) = (spec.tree_node(i1), spec.tree_node(i2));
             if g(i1) == g(i2)

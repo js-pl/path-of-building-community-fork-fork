@@ -343,6 +343,27 @@ fn trees_match_upstream() {
         if lsockets != tsockets {
             fail("sockets differ".into());
         }
+        // The proxies of Putrid Seeds, by socket
+        let mut llayouts: Vec<(u32, Vec<u32>)> = get(&lua_tree, "blightcoreLayouts")
+            .as_table()
+            .map(|t| t.entries())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(k, v)| match k {
+                Key::Int(k) => Some((k as u32, ids(&v))),
+                _ => None,
+            })
+            .collect();
+        let mut tlayouts: Vec<(u32, Vec<u32>)> =
+            typed.blightcore_layouts.clone().into_iter().collect();
+        for (_, l) in llayouts.iter_mut().chain(&mut tlayouts) {
+            l.sort();
+        }
+        llayouts.sort();
+        tlayouts.sort();
+        if llayouts != tlayouts {
+            fail(format!("blightcoreLayouts {tlayouts:?} != {llayouts:?}"));
+        }
         // Class notables and class starts
         for (_, class) in &typed.classes {
             let ci = rt::index(&get(&lua_tree, "classNameMap"), &s(&class.name)).unwrap();

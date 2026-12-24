@@ -663,6 +663,7 @@ fn power_sorts_match(d: &mut Dispatcher) {
             json!({"cmd": "control", "path": "items.uniqueDB.type", "sel": if n % 4 == 1 { 6 + n % 7 } else { 1 }}),
             json!({"cmd": "control", "path": "items.uniqueDB.league", "sel": if n % 3 == 2 { 3 + n % 5 } else { 1 }}),
             json!({"cmd": "control", "path": "items.rareDB.type", "sel": 6 + n % 9}),
+            json!({"cmd": "control", "path": "items.visceraDB.slot", "sel": 15 + n % 4}),
         ];
         for e in &edits {
             let r = answer(d.request(&e.to_string()), "item db control");
@@ -685,11 +686,15 @@ fn power_sorts_match(d: &mut Dispatcher) {
             "items.rareDB.search",
             "items.rareDB.sort",
             "items.rareDB.type",
+            "items.visceraDB",
+            "items.visceraDB.slot",
+            "items.visceraDB.type",
+            "items.visceraDB.searchMode",
             "items.selectDB",
         ];
         let req = json!({"cmd": "controls", "paths": paths}).to_string();
-        // Then with the rare templates selected
-        for (k, select) in [None, Some(2)].into_iter().enumerate() {
+        // Then with the rare templates and the viscera selected
+        for (k, select) in [None, Some(2), Some(3)].into_iter().enumerate() {
             if let Some(sel) = select {
                 let e = json!({"cmd": "control", "path": "items.selectDB", "sel": sel});
                 answer(d.request(&e.to_string()), "selectDB");
@@ -5197,6 +5202,174 @@ fn items_dropped_on_slots_and_minion_sets() {
     }
     compare_saves(&mut d, &id, &mut out);
     assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
+/// The Wickerman's items on a new build: every limb hovered in its database
+/// and a few equipped, dropped on slots and in the editor, and a Putrid Seed
+/// anointed with passives it grows from a Large Jewel Socket, not from a
+/// socket of another size
+#[test]
+fn wickerman_items_match() {
+    let data = data();
+    let mut d = Dispatcher::new(session(), data);
+    let mut out = Vec::new();
+    let views = [
+        "treeState",
+        "items",
+        "state",
+        "outputs",
+        "tree",
+        "displayItem",
+    ];
+    let step = |d: &mut Dispatcher, r: J, out: &mut Vec<String>| {
+        let a = answer(d.request(&r.to_string()), "typed");
+        assert!(d.typed_active(), "{r}: {:?}", d.typed_error);
+        assert!(a.get("error").is_none(), "{r}: {a}");
+        compare_views(d, &views, &r.to_string(), out);
+    };
+    let hover = |d: &mut Dispatcher, r: J, out: &mut Vec<String>| {
+        let typed = answer(d.request(&r.to_string()), "typed");
+        assert!(d.typed_active(), "{r}: {:?}", d.typed_error);
+        let tr = answer(d.reference_request(&r.to_string()), "oracle");
+        diff(&typed, &tr, &r.to_string(), out);
+        typed
+    };
+    step(&mut d, json!({"cmd": "newBuild"}), &mut out);
+    let db = hover(
+        &mut d,
+        json!({"cmd": "itemDb", "kind": "viscera"}),
+        &mut out,
+    );
+    let limbs = db["ok"].as_array().unwrap().len();
+    assert!(limbs > 0, "no viscera");
+    for index in 1..=limbs {
+        hover(
+            &mut d,
+            json!({"cmd": "controlTooltip", "path": "items.visceraDB", "index": index}),
+            &mut out,
+        );
+    }
+    for (k, slot) in ["Head", "Body", "Arm", "Leg"].into_iter().enumerate() {
+        step(
+            &mut d,
+            json!({"cmd": "control", "path": "items.visceraDB.slot", "sel": 15 + k}),
+            &mut out,
+        );
+        // Dropped on the slot, then another added and equipped by a click
+        for r in [
+            json!({"cmd": "control", "path": "items.visceraDB", "sel": 2, "dragTo": format!("slots.{slot}")}),
+            json!({"cmd": "control", "path": "items.visceraDB", "sel": 1, "click": true, "ctrl": true}),
+        ] {
+            step(&mut d, r, &mut out);
+        }
+    }
+    // Into the editor, as a template and as the game copies it
+    let game_copy = "Item Class: Viscera\nScorched Arm\n--------\n30% chance to Ignite (implicit)";
+    for text in [
+        db["ok"][0]["raw"].as_str().unwrap().to_string(),
+        game_copy.to_string(),
+    ] {
+        step(
+            &mut d,
+            json!({"cmd": "setDisplayItem", "text": text}),
+            &mut out,
+        );
+        step(&mut d, json!({"cmd": "saveDisplayItem"}), &mut out);
+    }
+
+    // Each socket allocated with a Putrid Seed in it
+    let tree = data.tree(data.game.latest_tree_version()).unwrap();
+    let mut large: Vec<u32> = tree.blightcore_layouts.keys().copied().collect();
+    large.sort();
+    assert!(!large.is_empty(), "no Large Jewel Socket grows passives");
+    let other = tree
+        .nodes
+        .iter()
+        .find(|n| n.expansion_jewel.is_none() && n.kind == engine::tree::NodeType::Socket)
+        .map(|n| n.id);
+    step(
+        &mut d,
+        json!({"cmd": "setDisplayItem", "text": "Rarity: UNIQUE\nPutrid Seed\nMycelium Core\nImplicits: 0"}),
+        &mut out,
+    );
+    for button in ["", "2", "3", "4"] {
+        let path = format!("items.displayItemAnoint{button}");
+        step(
+            &mut d,
+            json!({"cmd": "control", "path": path, "click": true}),
+            &mut out,
+        );
+        let sel = 3 + button.len() * 4 + button.parse::<usize>().unwrap_or(1);
+        step(
+            &mut d,
+            json!({"cmd": "control", "path": "popup.notableDB", "sel": sel}),
+            &mut out,
+        );
+        hover(
+            &mut d,
+            json!({"cmd": "controlTooltip", "path": "popup.save"}),
+            &mut out,
+        );
+        step(
+            &mut d,
+            json!({"cmd": "popupButton", "name": "save"}),
+            &mut out,
+        );
+    }
+    step(&mut d, json!({"cmd": "saveDisplayItem"}), &mut out);
+    let items = answer(d.request(r#"{"cmd":"items"}"#), "items");
+    let seed = items["ok"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| {
+            i["name"]
+                .as_str()
+                .is_some_and(|n| n.starts_with("Putrid Seed"))
+        })
+        .map(|i| i["id"].clone())
+        .expect("the Putrid Seed");
+    for id in large.iter().take(3).copied().chain(other) {
+        step(&mut d, json!({"cmd": "clickNode", "id": id}), &mut out);
+        let slot = format!("Jewel {id}");
+        step(
+            &mut d,
+            json!({"cmd": "equipItem", "slot": slot, "id": seed}),
+            &mut out,
+        );
+        hover(
+            &mut d,
+            json!({"cmd": "itemTooltip", "id": seed, "slot": slot}),
+            &mut out,
+        );
+        // What it grew: hovered, then one passive allocated
+        let grown: Vec<u32> = tree
+            .blightcore_layouts
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        for node in &grown {
+            hover(&mut d, json!({"cmd": "nodeTooltip", "id": node}), &mut out);
+        }
+        let shown = answer(d.request(r#"{"cmd":"tree"}"#), "tree");
+        let shown = shown["ok"]["nodes"].as_array().unwrap();
+        let click = (grown.iter()).find(|n| shown.iter().any(|s| s["id"] == **n));
+        if let Some(node) = click {
+            step(&mut d, json!({"cmd": "clickNode", "id": node}), &mut out);
+        }
+        step(
+            &mut d,
+            json!({"cmd": "equipItem", "slot": slot, "id": 0}),
+            &mut out,
+        );
+    }
+    compare_saves(&mut d, "wickerman", &mut out);
+    assert!(
+        out.is_empty(),
+        "{} differences\n{}",
+        out.len(),
+        out.join("\n")
+    );
 }
 
 /// The Items tab's own controls on a few builds: their descriptions, the

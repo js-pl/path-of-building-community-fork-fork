@@ -210,7 +210,8 @@ What remains for the full migration, in order:
    (`engine::compare`, see Done); the typed session sorts the anoint
    popup and the Skills tab's gem dropdown (`gemList` of a group's gem
    slot, `session::typed::gem_select`) and the Items tab's item databases
-   (`controls` of `items.uniqueDB`, `items.rareDB` and their inputs:
+   (`controls` of `items.uniqueDB`, `items.rareDB`, `items.visceraDB` and
+   their inputs:
    `ItemDBControl`'s filters, list and sort by a stat, a database flask
    or tincture toggled through `Override::toggle_item`, the leagues and
    item types `LoadLeaguesAndTypes` adds when the list is first used, and
@@ -672,8 +673,8 @@ What remains for the full migration, in order:
      drop-downs' lists, `UpdateAffixControl` without the sort by power,
      and `UpdateClusterJewelControls`/`CraftClusterJewel`, which craft a
      crafted cluster jewel again; `Item:Craft` is `engine::item_craft`),
-     `itemDb` (`main.uniqueDB` and `main.rareDB`: `data.uniques` and
-     `data.rares` with the uniques of `Generated.lua`, made in
+     `itemDb` (`main.uniqueDB`, `main.rareDB` and `main.visceraDB`:
+     `data.uniques`, `data.rares` and `data.viscera` with the uniques of `Generated.lua`, made in
      `gamedata::uniques` from the importer's literals of the file, and
      its tree-dependent ones from the typed tree; Pearl of Tsoatha's
      lines come from a port of `describeStats` for its one stat
@@ -736,7 +737,7 @@ What remains for the full migration, in order:
      loadout filter (with `buildMode:SyncLoadouts`'s loadouts), Sort, Del
      Unused, Del All and Delete with their confirmations, and a row's
      tooltip; the item databases' rows (`items.uniqueDB`,
-     `items.rareDB`): a click with Ctrl (added and equipped) or twice
+     `items.rareDB`, `items.visceraDB`): a click with Ctrl (added and equipped) or twice
      (edited), and their tooltips with a database item's source. The
      translated session's `control` clicks any list's row
      (`SelectIndex`, then `OnSelClick` with the keys held) and

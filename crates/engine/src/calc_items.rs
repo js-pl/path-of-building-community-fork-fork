@@ -126,18 +126,7 @@ fn missing_anoints(item: &Item) -> usize {
     if max == 0 {
         return 0;
     }
-    let anoints = [
-        &item.enchant_mod_lines,
-        &item.scourge_mod_lines,
-        &item.implicit_mod_lines,
-        &item.explicit_mod_lines,
-        &item.crucible_mod_lines,
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|m| pat::is_match(&m.line, "Allocates ([a-zA-Z ]+)"))
-    .count();
-    max - anoints.min(max)
+    max - item.anoints().len().min(max)
 }
 
 /// What Energy Blade needs to replace the weapons

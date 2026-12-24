@@ -1,6 +1,6 @@
-//! The texts of the unique and rare item databases (`data.uniques`,
-//! `data.rares`), with the uniques `Data/Uniques/Special/Generated.lua`
-//! builds from other data at load: its literal tables come from the
+//! The texts of the unique, rare and viscera item databases (`data.uniques`,
+//! `data.rares`, `data.viscera`), with the uniques
+//! `Data/Uniques/Special/Generated.lua` builds from other data at load: its literal tables come from the
 //! importer's evaluation of the file, the code around them is ported here.
 //! The uniques it builds from the latest tree (`buildTreeDependentUniques`)
 //! are made by the engine from the typed tree.
@@ -131,6 +131,15 @@ impl Source {
         let mut im = self.importer();
         let rares = im.load1("Data/Rares", vec![]).map_err(|e| e.to_string())?;
         strings(&rares)
+    }
+
+    /// `data.viscera`
+    pub fn viscera(&self) -> Result<Vec<String>> {
+        let mut im = self.importer();
+        let viscera = im
+            .load1("Data/Viscera", vec![])
+            .map_err(|e| e.to_string())?;
+        strings(&viscera)
     }
 
     /// The uniques `Generated.lua` adds when it loads, in its order

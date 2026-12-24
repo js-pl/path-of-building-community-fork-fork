@@ -1,6 +1,7 @@
 //! The engine API's commands, each answered by the typed engine where it
 //! is ported, else with a "not ported" error.
 
+use crate::typed::item_db::DbKind;
 use crate::typed::{NOT_PORTED, TypedData, TypedSession, UPSTREAM_ERROR};
 use serde_json::{Value as J, json};
 
@@ -435,8 +436,8 @@ impl<'d> Dispatcher<'d> {
             }
             "saveDisplayItem" => self.edit(json, |s| s.save_display_item()),
             "itemDb" => {
-                let rare = req["kind"].as_str() == Some("rare");
-                view(&mut self.typed_error, self.typed.as_ref()?.item_db(rare))
+                let kind = DbKind::from_name(req["kind"].as_str());
+                view(&mut self.typed_error, self.typed.as_ref()?.item_db(kind))
             }
             "selectItemSet" => {
                 let id = req["id"].as_f64()?;
@@ -465,9 +466,9 @@ impl<'d> Dispatcher<'d> {
             "craftItem" => self.edit(json, |s| s.craft_item()),
             "displayItem" => view(&mut self.typed_error, self.typed.as_mut()?.display_item()),
             "controlTooltip"
-                if req["path"]
-                    .as_str()
-                    .is_some_and(|p| p == "items.uniqueDB" || p == "items.rareDB") =>
+                if req["path"].as_str().is_some_and(|p| {
+                    ["items.uniqueDB", "items.rareDB", "items.visceraDB"].contains(&p)
+                }) =>
             {
                 let path = req["path"].as_str()?.to_string();
                 let index = req["index"].as_f64();

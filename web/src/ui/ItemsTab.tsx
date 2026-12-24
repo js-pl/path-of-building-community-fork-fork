@@ -2,8 +2,9 @@
 // "display item") with its own controls: variants, crafted affixes, quality,
 // influences, catalysts, cluster jewels, enchants, anoints and corruption.
 // Items come from their text, upstream's crafting base picker, or upstream's
-// unique and rare templates.
+// unique, rare and viscera templates.
 
+import { Fragment } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { reportContext } from "./context";
 import type { TabProps } from "../app";
@@ -16,6 +17,16 @@ import { isNotPorted } from "../engine/client";
 import { NotPorted, notPortedTitle } from "./NotPorted";
 
 type Template = { name: string; type: string; base?: string; raw: string };
+
+// The databases `itemDb` lists
+const databases = [
+  { kind: "unique", label: "Uniques...", name: "uniques" },
+  { kind: "rare", label: "Rare templates...", name: "rare templates" },
+  { kind: "viscera", label: "Viscera...", name: "viscera" },
+];
+
+// The Wickerman's limbs: the first of their slots gets a heading
+const firstLimb = "Head";
 
 const rarityColor: Record<string, string> = {
   NORMAL: "#c8c8c8",
@@ -67,6 +78,9 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
       setDb({ kind, list: null });
     }
   };
+  const dbName = databases.find((x) => x.kind === db?.kind)?.name;
+  // An unallocated socket keeps its jewel, but does not equip it
+  const equipped = new Set(items.slots.filter((s) => s.shown || s.nodeId === undefined).map((s) => s.item));
   const q = dbSearch.trim().toLowerCase();
   const dbList = db?.list ? db.list.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.base ?? "").toLowerCase().includes(q)).slice(0, 200) : [];
 
@@ -87,23 +101,31 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
             {items.slots
               .filter((s) => s.shown)
               .map((s) => (
-                <tr key={s.name}>
-                  <th>{s.label}</th>
-                  <td>
-                    <select
-                      value={String(s.item ?? 0)}
-                      onChange={(e) => act("equipItem", { slot: s.name, id: Number((e.target as HTMLSelectElement).value) })}
-                      onFocus={() => s.item && setSelected(s.item)}
-                    >
-                      <option value="0">None</option>
-                      {s.candidates.map((id) => (
-                        <option key={id} value={String(id)}>
-                          {byId.get(id)?.name ?? id}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                </tr>
+                <Fragment key={s.name}>
+                  {s.name === firstLimb ? (
+                    <tr>
+                      <th colSpan={2}>Wickerman:</th>
+                    </tr>
+                  ) : null}
+                  <tr>
+                    <th>{s.label}</th>
+                    <td>
+                      <select
+                        value={String(s.item ?? 0)}
+                        onChange={(e) => act("equipItem", { slot: s.name, id: Number((e.target as HTMLSelectElement).value) })}
+                        onFocus={() => s.item && setSelected(s.item)}
+                      >
+                        <option value="0">None</option>
+                        {s.candidates.map((id) => (
+                          <option key={id} value={String(id)}>
+                            {byId.get(id)?.name ?? id}
+                            {id !== s.item && equipped.has(id) ? " (equipped)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                </Fragment>
               ))}
           </tbody>
         </table>
@@ -134,17 +156,16 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
           <button onClick={() => act("craftItem")} disabled={!engine.ported("craftItem")} title={engine.ported("craftItem") ? undefined : notPortedTitle}>
             Craft item...
           </button>
-          <button onClick={() => openDb("unique")} disabled={!engine.ported("itemDb")} title={engine.ported("itemDb") ? undefined : notPortedTitle}>
-            Uniques...
-          </button>
-          <button onClick={() => openDb("rare")} disabled={!engine.ported("itemDb")} title={engine.ported("itemDb") ? undefined : notPortedTitle}>
-            Rare templates...
-          </button>
+          {databases.map(({ kind, label }) => (
+            <button key={kind} onClick={() => openDb(kind)} disabled={!engine.ported("itemDb")} title={engine.ported("itemDb") ? undefined : notPortedTitle}>
+              {label}
+            </button>
+          ))}
         </div>
-        {db && !db.list ? <NotPorted what={db.kind === "rare" ? "rare templates" : "uniques"} /> : null}
+        {db && !db.list ? <NotPorted what={dbName ?? db.kind} /> : null}
         {db?.list ? (
           <div class="item-db">
-            <input type="search" placeholder={`Search ${db.kind === "rare" ? "rare templates" : "uniques"}`} value={dbSearch} onInput={(e) => setDbSearch((e.target as HTMLInputElement).value)} />
+            <input type="search" placeholder={`Search ${dbName}`} value={dbSearch} onInput={(e) => setDbSearch((e.target as HTMLInputElement).value)} />
             <ul>
               {dbList.map((t, i) => (
                 <li

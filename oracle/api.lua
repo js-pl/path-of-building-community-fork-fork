@@ -1386,11 +1386,11 @@ function api.selectItemSet(req)
 	return { }
 end
 
--- Unique and rare templates from upstream's item database
+-- Unique, rare and viscera templates from upstream's item databases
 function api.itemDb(req)
 	local b = build()
 	local out = { }
-	local source = req.kind == "rare" and main.rareDB or main.uniqueDB
+	local source = req.kind == "rare" and main.rareDB or req.kind == "viscera" and main.visceraDB or main.uniqueDB
 	for _, item in pairs(source.list) do
 		t_insert(out, { name = item.name, type = item.type, base = item.baseName, raw = item.raw })
 	end

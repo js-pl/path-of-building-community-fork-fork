@@ -452,7 +452,7 @@ impl<'d> TypedSession<'d> {
         let corrupt = l.add(
             "displayItemCorrupt",
             collapse_right(prev),
-            [8.0, 10.0, 100.0, 20.0],
+            [8.0, 0.0, 100.0, 20.0],
         );
         l.ctls[corrupt].shown = item.corruptible;
         l.ctls[corrupt].desc = Some(button_desc("Corrupt..."));
@@ -464,6 +464,7 @@ impl<'d> TypedSession<'d> {
         let typ = item.typ.as_deref().unwrap_or("");
         l.ctls[add_implicit].shown = typ != "Tincture"
             && typ != "Graft"
+            && typ != "Viscera"
             && (item.corruptible
                 || (typ != "Flask"
                     && typ != "Jewel"
