@@ -297,10 +297,23 @@ can reach.
   gateway, and `pob agent` forwards a port on that address only (never
   all interfaces) to the endpoint on `127.0.0.1`; the proxy routes to it.
   `host.containers.internal` isn't used: on Windows it doesn't reliably
-  name the host. With mirrored mode on, `pob agent` stops and says so
-  (`--no-container` still works); supporting it is a later step. Both
-  need testing on a real Windows machine before Windows is called
-  supported.
+  name the host.
+- **Mirrored mode.** There Windows and WSL share their network interfaces,
+  so no address leads from one to the other but loopback, which WSL
+  forwards both ways (IPv4 only). A container on a bridge has a loopback of
+  its own, so `pob agent` starts a relay beside the proxy: a second
+  `pob-proxy` container on the podman machine's own network
+  (`--network host`), which passes a Unix socket on to `127.0.0.1:8731`.
+  The socket is in a volume of the run, shared by relay and proxy and not
+  mounted in the agent's container; no port is opened on any address. The
+  mode is what `wslinfo --networking-mode` says in the podman machine,
+  else what `.wslconfig` asks for.
+- **Untested on a real machine.** Neither mode has run on Windows yet, and
+  Windows isn't called supported before both have. The choice of the mode
+  and the containers' arguments are unit tested, and CI runs the relay on
+  Linux (`POB_AGENT_ROUTE=relay` in `container/smoke-agent.sh`), where
+  Podman's host network has the endpoint on its loopback as well; what is
+  left to check is WSL's part.
 - **The terminal.** `pob agent claude` works from Windows Terminal or
   PowerShell.
 - **Line endings.** The host runs git for Windows with
@@ -941,7 +954,7 @@ where the design above was silent:
     agent's code.
   - On macOS, the route is to `host.containers.internal:8731`, which the
     podman machine's gvproxy maps to the Mac's loopback.
-  - On Windows (WSL NAT), see [Windows](#windows).
+  - On Windows (WSL's NAT and mirrored modes), see [Windows](#windows).
 - **The token:** `pob agent` mints one for the run, named after the
   harness (`claude-code` or `codex`, the commits' `Source: agent <name>`)
   with the builds of `--build` and a new agent directory (or `--agent`).
@@ -967,8 +980,7 @@ where the design above was silent:
 - Not built yet: `--clean` (removing the agent directory when the run
   ends: the host cleans up only from the UI's Agents tab so far, so it
   needs `pob agents clean` on the control socket first); the Agents tab's
-  "unsandboxed" mark for `--no-container` connections; Docker; WSL's
-  mirrored mode; changing the defaults in the host's config (today they
+  "unsandboxed" mark for `--no-container` connections; Docker; changing the defaults in the host's config (today they
   are fixed, except `--allow`).
 
 The commands, on each platform:
@@ -980,7 +992,7 @@ pob agent claude --build RF            # or: pob agent codex --build RF
 podman machine init && podman machine start
 pob agent claude --build RF
 # Windows (PowerShell or Windows Terminal): Podman for Windows on WSL 2
-# (NAT, WSL's default), then once:
+# (NAT or mirrored networking), then once:
 podman machine init; podman machine start
 pob agent claude --build RF
 # anywhere: the harness here, unsandboxed
@@ -1580,8 +1592,4 @@ Each one a PR, as usual:
 
 ## Questions for the owner
 
-- **WSL's mirrored mode.** NAT is WSL's default (answered, see
-  [Windows](#windows)); `pob agent` supports NAT and stops on mirrored.
-  Worth supporting mirrored, and how much Windows testing (a real
-  machine, or a Windows runner with nested virtualisation) is wanted
-  before Windows is called supported?
+None open.
