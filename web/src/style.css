@@ -1833,6 +1833,38 @@ label.inline {
   margin-left: auto;
   align-self: center;
 }
+
+/* The trade dialog, in the Options dialog's rows */
+.trade-button {
+  width: 100%;
+  margin-bottom: var(--s2);
+}
+.trade .option-row select {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.trade-weight {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px auto;
+  gap: 8px;
+  margin: 4px 0;
+}
+.trade-price {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 8px;
+}
+.trade-link {
+  border-top: 1px solid var(--border);
+  margin-top: 14px;
+}
+.trade-link table {
+  width: 100%;
+  font-size: var(--fs-dense);
+}
+.trade-link td:last-child {
+  text-align: right;
+}
 .history-tab .versions td.muted:first-child {
   white-space: nowrap;
 }
