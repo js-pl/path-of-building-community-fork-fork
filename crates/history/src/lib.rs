@@ -564,6 +564,7 @@ impl BuildRepo {
                 "--git-dir",
                 &format!("{branch}^{{commit}}"),
                 &format!("{branch}^{{tree}}"),
+                "--",
             ],
             None,
         );
