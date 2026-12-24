@@ -6,6 +6,7 @@ use session::typed::{TypedData, TypedSession};
 // The typed engine with its reference kept in step, under the name the
 // tests were written with
 use session::{Paired as Dispatcher, Session};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -217,13 +218,16 @@ fn unordered(v: &mut J) {
                     }
                 }
                 // A weapon that uses both hand slots compared in a weapon
-                // slot while the other holds one too: each disables the
-                // other, and `calcs.initEnv` breaks the cycle starting from
+                // slot while the other holds one too, or a ring that forbids
+                // other rings in a ring slot: each disables the other, and `calcs.initEnv` breaks the cycle starting from
                 // the slot `pairs(itemDisablers)` gives first
                 if k == "lines"
                     && let J::Array(a) = x
-                    && a.iter()
-                        .any(|l| l["text"] == "^x8888FFUses both hand slots")
+                    && let Some(slots) = a.iter().find_map(|l| match l["text"].as_str()? {
+                        "^x8888FFUses both hand slots" => Some(" Weapon "),
+                        "^x8888FFCan't use other Rings" => Some(" Ring "),
+                        _ => None,
+                    })
                 {
                     let text = |l: &J| l["text"].as_str().unwrap_or("").to_string();
                     let header = |t: &str| {
@@ -235,7 +239,7 @@ fn unordered(v: &mut J) {
                     for l in a.drain(..) {
                         let t = text(&l);
                         if header(&t) || l.get("separator").is_some() {
-                            dropping = header(&t) && t.contains(" Weapon ");
+                            dropping = header(&t) && t.contains(slots);
                         }
                         if !dropping {
                             keep.push(l);
@@ -552,7 +556,7 @@ fn typed_session_matches_oracle() {
         "specs" => tree_edits_match(&mut d, spec_variants()),
         "skills" => skills_edits_match(&mut d),
         "save" => saves_match(&mut d),
-        "items" => items_edits_match(&mut d),
+        "items" => items_edits_match(data, &mut d),
         "config" => config_edits_match(&mut d),
         "tooltips" => tooltips_match(data, &mut d),
         "overlays" => overlays_match(data, &mut d),
@@ -2120,6 +2124,9 @@ fn config_edits_match(d: &mut Dispatcher) {
                     skipped.push(format!("{id}: {e}"));
                     break;
                 }
+                if std::env::var("SESSION_DUMP").is_ok() {
+                    eprintln!("{id} {label} {log:?}");
+                }
                 answer(d.reference_request(r#"{"cmd":"treeState"}"#), "replay");
                 compare_views(d, &CONFIG_VIEWS, &label, &mut out);
                 steps += 1;
@@ -2253,16 +2260,55 @@ fn mine<T>(builds: Vec<T>) -> Vec<T> {
         .collect()
 }
 
+/// The corruption popup's mods by their label, with the levels of the mods
+/// of that label
+fn corruption_levels(data: &TypedData) -> HashMap<String, Vec<f64>> {
+    let mut out: HashMap<String, Vec<f64>> = HashMap::new();
+    for m in data.game.items.item_mods.values().flat_map(|s| &s.list) {
+        let corrupts = m.id.starts_with("UniqueSpecialCorruption")
+            || matches!(
+                m.typ.as_deref(),
+                Some("Corrupted" | "ScourgeUpside" | "ScourgeDownside")
+            );
+        if corrupts && let Some(level) = m.level {
+            out.entry(m.lines.join("/")).or_default().push(level);
+        }
+    }
+    out
+}
+
+/// Whether the entry at `i` of the corruption popup's implicit list ties
+/// with another on both of its sort's keys, the name and the level: `pairs`
+/// decides which comes first, so one index picks either mod
+fn corruption_tied(levels: &HashMap<String, Vec<f64>>, c: &J, list: &[J], i: usize) -> bool {
+    if !c["path"]
+        .as_str()
+        .is_some_and(|p| p.starts_with("popup.implicit"))
+    {
+        return false;
+    }
+    let of = |l: &J| l.as_str().and_then(|l| levels.get(l));
+    let Some(mine) = list.get(i).and_then(of) else {
+        return false;
+    };
+    list.iter().enumerate().any(|(j, l)| {
+        j != i
+            && mod_list_key(l) == mod_list_key(&list[i])
+            && of(l).is_some_and(|o| o.iter().any(|x| mine.contains(x)))
+    })
+}
+
 /// Random sequences of item, set, spec, config set, level and socket
 /// group copy edits, items added, edited and saved from the editor give
 /// the oracle's items, skills, sidebar, outputs and specs after each
 /// step, and its file at the end
-fn items_edits_match(d: &mut Dispatcher) {
+fn items_edits_match(typed_data: &TypedData, d: &mut Dispatcher) {
     let (mut failures, mut steps, mut times) = (Vec::new(), 0, [Duration::ZERO; 2]);
     let mut skipped = Vec::new();
     let mut weapon_skips = 0;
     let mut popups = 0;
     let mut popup_inputs: std::collections::BTreeMap<String, usize> = Default::default();
+    let levels = corruption_levels(typed_data);
     let steps_per_build: usize = std::env::var("SESSION_STEPS")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -2567,8 +2613,15 @@ fn items_edits_match(d: &mut Dispatcher) {
                                         json!({"cmd": "control", "path": c["path"], "text": text})
                                     }
                                     _ => {
-                                        let n = c["list"].as_array().map_or(1, Vec::len);
-                                        json!({"cmd": "control", "path": c["path"], "sel": rng.below(n) + 1})
+                                        let list = c["list"].as_array().cloned().unwrap_or_default();
+                                        let i = rng.below(list.len().max(1));
+                                        if corruption_tied(&levels, &c, &list, i) {
+                                            *popup_inputs
+                                                .entry("tied implicit left out".into())
+                                                .or_default() += 1;
+                                            continue;
+                                        }
+                                        json!({"cmd": "control", "path": c["path"], "sel": i + 1})
                                     }
                                 }
                                 .to_string();
@@ -8219,5 +8272,353 @@ fn parity_scenarios_match() {
         "{} differences:\n{}",
         out.len(),
         out.join("\n")
+    );
+}
+
+/// The `ok` of a request a typed session alone answers
+fn ask(s: &mut session::Dispatcher, r: J) -> J {
+    let v = answer(s.request(&r.to_string()), "typed");
+    assert!(v.get("error").is_none(), "{r}: {v}");
+    v["ok"].clone()
+}
+
+/// The loadouts the drop-down lists, and the one chosen
+fn loadouts(s: &mut session::Dispatcher) -> (Vec<String>, Option<String>) {
+    let r = json!({"cmd": "controls", "paths": ["build.buildLoadouts"]});
+    let c = ask(s, r)["build.buildLoadouts"].clone();
+    let list: Vec<String> = serde_json::from_value(c["list"].clone()).unwrap();
+    let names = list[1..list.len() - 4].to_vec();
+    let sel = c["sel"].as_u64().unwrap() as usize;
+    let chosen = sel.checked_sub(2).and_then(|i| names.get(i)).cloned();
+    (names, chosen)
+}
+
+fn choose_loadout(s: &mut session::Dispatcher, name: &str) {
+    let i = loadouts(s).0.iter().position(|n| n == name).unwrap();
+    ask(
+        s,
+        json!({"cmd": "control", "path": "build.buildLoadouts", "sel": i + 2}),
+    );
+    assert_eq!(loadouts(s).1.as_deref(), Some(name));
+}
+
+/// What a loadout is: its tree, items worn, gems, options and stats
+fn loadout_views(s: &mut session::Dispatcher) -> Vec<J> {
+    let items = ask(s, json!({"cmd": "items"}));
+    let mut views = vec![items["slots"].clone()];
+    for cmd in ["treeState", "skills", "config", "outputs"] {
+        views.push(ask(s, json!({ "cmd": cmd })));
+    }
+    // The sets' lists and ids are the build's
+    for v in &mut views {
+        if let J::Object(o) = v {
+            o.retain(|k, _| {
+                !k.ends_with("Sets") && !(k.starts_with("active") && k.ends_with("Set"))
+            });
+        }
+    }
+    views
+}
+
+/// The build saved opens in upstream with these loadouts, each as in the
+/// typed engine
+fn opens_in_upstream(
+    d: &mut Dispatcher,
+    s: &mut session::Dispatcher,
+    names: &[&str],
+    label: &str,
+    out: &mut Vec<String>,
+) {
+    let xml = ask(s, json!({"cmd": "saveXml"}))["xml"].clone();
+    answer(
+        d.request(&json!({"cmd": "loadXml", "xml": xml}).to_string()),
+        "load",
+    );
+    assert!(d.typed_active(), "{label} load: {:?}", d.typed_error);
+    let r = json!({"cmd": "controls", "paths": ["build.buildLoadouts"]}).to_string();
+    for (i, name) in names.iter().enumerate() {
+        let tr = answer(d.reference_request(&r), "oracle");
+        let list = &tr["ok"]["build.buildLoadouts"]["list"];
+        assert_eq!(list.as_array().unwrap().len(), names.len() + 5, "{list}");
+        assert_eq!(list[i + 1], json!(name), "{label}");
+        let r = json!({"cmd": "control", "path": "build.buildLoadouts", "sel": i + 2});
+        answer(d.request(&r.to_string()), "typed");
+        compare_views(
+            d,
+            &["state", "treeSpecs", "treeState", "skills", "outputs"],
+            &format!("{label} {name}"),
+            out,
+        );
+    }
+}
+
+fn corpus_build(id: &str) -> String {
+    std::fs::read_to_string(root().join(format!("corpus/generated/{id}.xml"))).unwrap()
+}
+
+/// Two loadouts' views are the same
+fn same(now: &[J], was: &[J], what: &str, id: &str) {
+    let mut out = Vec::new();
+    diff(&json!(now), &json!(was), "", &mut out);
+    let n = out.len();
+    out.truncate(5);
+    assert!(
+        out.is_empty(),
+        "{id}: {what}: {n} differ\n{}",
+        out.join("\n")
+    );
+}
+
+/// Duplicate Loadout, ours: the copy has everything the open loadout has,
+/// the other loadouts stay listed and as they were, and upstream opens it
+#[test]
+fn loadouts_are_duplicated() {
+    let data = data();
+    let mut d = Dispatcher::new(session(), data);
+    let mut out = Vec::new();
+    let duplicate = json!({"cmd": "control", "path": "build.duplicateLoadout", "click": true});
+    let popup = |s: &mut session::Dispatcher| ask(s, json!({"cmd": "state"}))["popups"][0].clone();
+    let can_save = |p: &J| p["buttons"][1]["enabled"].clone();
+    let name = |t: &str| json!({"cmd": "control", "path": "popup.edit", "text": t});
+    let save = || json!({"cmd": "popupButton", "name": "save"});
+    // A build with jewels and one with a bloodline
+    for id in ["gen-0001", "gen-0020"] {
+        let mut s = session::Dispatcher::typed(data);
+        ask(&mut s, json!({"cmd": "loadXml", "xml": corpus_build(id)}));
+        let was = loadout_views(&mut s);
+        ask(&mut s, duplicate.clone());
+        let p = popup(&mut s);
+        assert_eq!(p["title"], "Duplicate Loadout");
+        assert_eq!(p["controls"][0]["text"], "Default copy");
+        assert_eq!(
+            p["lines"],
+            json!(["Copies the tree, gear, gems, config of 'Default'."])
+        );
+        for bad in ["Default", " ", "", "Boss {1}"] {
+            ask(&mut s, name(bad));
+            assert_eq!(can_save(&popup(&mut s)), false, "{bad}");
+        }
+        ask(&mut s, name("Mapping"));
+        assert_eq!(can_save(&popup(&mut s)), true);
+        ask(&mut s, save());
+        let now = (
+            vec!["Default".into(), "Mapping".into()],
+            Some("Mapping".into()),
+        );
+        assert_eq!(loadouts(&mut s), now);
+        same(&loadout_views(&mut s), &was, "the copy", id);
+        // A change to the copy, whose tree has undo states of its own
+        let items = ask(&mut s, json!({"cmd": "items"}));
+        let worn = (items["slots"].as_array().unwrap().iter())
+            .find(|s| s["item"].as_f64().is_some_and(|i| i > 0.0));
+        let slot = worn.unwrap_or_else(|| panic!("{items}"))["name"].clone();
+        ask(&mut s, json!({"cmd": "equipItem", "slot": slot, "id": 0}));
+        ask(&mut s, json!({"cmd": "resetTree"}));
+        ask(&mut s, json!({"cmd": "undo"}));
+        same(&loadout_views(&mut s)[1..2], &was[1..2], "undone", id);
+        choose_loadout(&mut s, "Default");
+        same(&loadout_views(&mut s), &was, "the original", id);
+        opens_in_upstream(&mut d, &mut s, &["Default", "Mapping"], id, &mut out);
+        // With one config set for both, a third one shares it too
+        for r in [
+            json!({"cmd": "control", "path": "configTab.setManage", "click": true}),
+            json!({"cmd": "control", "path": "popup.1", "sel": 2, "click": true}),
+            json!({"cmd": "control", "path": "popup.1.delete", "click": true}),
+            json!({"cmd": "popupButton", "name": "confirm"}),
+            json!({"cmd": "closePopup"}),
+            duplicate.clone(),
+        ] {
+            ask(&mut s, r);
+        }
+        let lines = popup(&mut s)["lines"].to_string();
+        assert!(
+            lines.contains("All loadouts use the only config set"),
+            "{lines}"
+        );
+        ask(&mut s, name("Bossing"));
+        ask(&mut s, save());
+        let names = ["Default", "Mapping", "Bossing"];
+        assert_eq!(loadouts(&mut s).0, names);
+        same(&loadout_views(&mut s), &was, "the second copy", id);
+        opens_in_upstream(&mut d, &mut s, &names, &format!("{id} shared"), &mut out);
+        // Loadouts by link ids, of which only the gems are one set
+        let xml = ask(&mut s, json!({"cmd": "saveXml"}))["xml"].clone();
+        let xml = (xml.as_str().unwrap())
+            .replace("title=\"Mapping\"", "title=\"Mapping {1}\"")
+            .replace("title=\"Bossing\"", "title=\"Bossing {2}\"");
+        ask(&mut s, json!({"cmd": "loadXml", "xml": xml}));
+        choose_loadout(&mut s, "Bossing {2}");
+        ask(&mut s, duplicate.clone());
+        assert_eq!(popup(&mut s)["controls"][0]["text"], "Bossing copy");
+        ask(&mut s, save());
+        let names = ["Default", "Bossing copy", "Mapping {1}", "Bossing {2}"];
+        assert_eq!(loadouts(&mut s).0, names);
+        same(&loadout_views(&mut s), &was, "the copy of a linked one", id);
+        opens_in_upstream(&mut d, &mut s, &names, &format!("{id} linked"), &mut out);
+    }
+    // One tree of its own name beside sets without: the sets take the name.
+    // An older tree is listed with its version, which its sets then have
+    let mut s = session::Dispatcher::typed(data);
+    ask(&mut s, json!({"cmd": "newBuild"}));
+    let xml = ask(&mut s, json!({"cmd": "saveXml"}))["xml"].clone();
+    let xml = xml.as_str().unwrap();
+    let at = xml.find("treeVersion=\"").unwrap() + "treeVersion=\"".len();
+    let old = format!(
+        "{}3_25\" title=\"Old{}",
+        &xml[..at],
+        &xml[xml[at..].find('"').unwrap() + at..]
+    );
+    ask(&mut s, json!({"cmd": "loadXml", "xml": old}));
+    choose_loadout(&mut s, "[3.25] Old");
+    ask(&mut s, duplicate);
+    let lines = popup(&mut s)["lines"].to_string();
+    assert!(lines.contains("will be named '[3.25] Old'"), "{lines}");
+    ask(&mut s, save());
+    let names = ["[3.25] Old", "[3.25] Old copy"];
+    assert_eq!(loadouts(&mut s).0, names);
+    opens_in_upstream(&mut d, &mut s, &names, "older tree", &mut out);
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
+/// Comparing with another loadout, ours: the views are those upstream's
+/// Compare tab shows of the build saved with that loadout open, and follow
+/// the edits of the build
+#[test]
+fn loadouts_are_compared() {
+    let data = data();
+    let oracle = session();
+    let mut out = Vec::new();
+    for id in ["gen-0001", "gen-0013"] {
+        let s = &mut session::Dispatcher::typed(data);
+        ask(s, json!({"cmd": "loadXml", "xml": corpus_build(id)}));
+        let duplicate = json!({"cmd": "control", "path": "build.duplicateLoadout", "click": true});
+        ask(s, duplicate);
+        ask(
+            s,
+            json!({"cmd": "control", "path": "popup.edit", "text": "Mapping"}),
+        );
+        ask(s, json!({"cmd": "popupButton", "name": "save"}));
+        // Of its own: another main skill's groups, an item less, options
+        ask(s, json!({"cmd": "removeSocketGroup", "index": 2}));
+        ask(
+            s,
+            json!({"cmd": "equipItem", "slot": "Body Armour", "id": 0}),
+        );
+        ask(
+            s,
+            json!({"cmd": "control", "path": "config.enemyIsBoss", "sel": 1}),
+        );
+        choose_loadout(s, "Default");
+        let was = loadout_views(s);
+        ask(s, json!({"cmd": "compareLoadout", "name": "Mapping"}));
+        let views = |s: &mut session::Dispatcher, label: &str, out: &mut Vec<String>| {
+            // The same comparison upstream makes: both files saved from the
+            // build, one with each loadout open
+            let saved =
+                |s: &mut session::Dispatcher| ask(s, json!({"cmd": "saveXml"}))["xml"].clone();
+            let mine = saved(s);
+            let own = loadouts(s).1.unwrap();
+            let mut copy = session::Dispatcher::typed(data);
+            ask(&mut copy, json!({"cmd": "loadXml", "xml": mine}));
+            choose_loadout(&mut copy, "Mapping");
+            let theirs = saved(&mut copy);
+            for r in [
+                json!({"cmd": "loadXml", "xml": mine}),
+                json!({"cmd": "compareImport", "xml": theirs, "label": "Loadout: Mapping"}),
+            ] {
+                let tr = answer(oracle.request(&r.to_string()), "oracle");
+                assert!(tr.get("error").is_none(), "{label}: {tr}");
+            }
+            for r in [
+                json!({"cmd": "compareSummary"}),
+                json!({"cmd": "compareSkills"}),
+                json!({"cmd": "compareItems"}),
+                json!({"cmd": "compareConfig"}),
+                json!({"cmd": "compareCalcs", "onlyDifferences": true}),
+                json!({"cmd": "treeState", "compare": true}),
+            ] {
+                let typed = answer(s.request(&r.to_string()), "typed");
+                assert!(typed.get("error").is_none(), "{id} {label} {r}: {typed}");
+                let tr = answer(oracle.request(&r.to_string()), "oracle");
+                diff(&typed, &tr, &format!("{id} {label} {r}"), out);
+            }
+            let c = ask(s, json!({"cmd": "compare"}));
+            assert_eq!(c["loadout"], json!({"mine": own, "theirs": "Mapping"}));
+            assert_eq!(c["builds"], json!(["Loadout: Mapping"]));
+            assert!(c["controls"].get("compare.compareItemSetSelect").is_none());
+        };
+        views(s, "compared", &mut out);
+        same(&loadout_views(s), &was, "comparing changes nothing", id);
+        // The loadout changed elsewhere, then the build's level
+        choose_loadout(s, "Mapping");
+        ask(s, json!({"cmd": "equipItem", "slot": "Helmet", "id": 0}));
+        choose_loadout(s, "Default");
+        ask(
+            s,
+            json!({"cmd": "control", "path": "build.characterLevel", "text": "70"}),
+        );
+        views(s, "edited", &mut out);
+        // Its skill selectors stay as chosen
+        let main = |s: &mut session::Dispatcher| {
+            ask(s, json!({"cmd": "compare"}))["controls"]["compare.cmpSocketGroup"]["sel"].clone()
+        };
+        let pick = |i: u32| json!({"cmd": "control", "path": "compare.cmpSocketGroup", "sel": i});
+        for i in [2, 1, 2] {
+            ask(s, pick(i));
+        }
+        assert_eq!(main(s), 2);
+        ask(
+            s,
+            json!({"cmd": "control", "path": "build.characterLevel", "text": "71"}),
+        );
+        assert_eq!(main(s), 2, "{id}");
+        // Changing it here is refused
+        for r in [
+            json!({"cmd": "control", "path": "compare.cfg_c_enemyIsBoss", "sel": 2}),
+            json!({"cmd": "control", "path": "compare.compareSpecSelect", "sel": 1}),
+            json!({"cmd": "clickNode", "id": 1, "compare": true}),
+        ] {
+            let v = answer(s.request(&r.to_string()), "typed");
+            let e = v["error"].as_str().unwrap_or_default();
+            assert!(e.contains("switch to the loadout 'Mapping'"), "{r}: {v}");
+        }
+        // Its item is worn here as the same one
+        let items = |s: &mut session::Dispatcher| {
+            let i = ask(s, json!({"cmd": "items"}));
+            i["items"].as_array().unwrap().len()
+        };
+        let n = items(s);
+        ask(s, json!({"cmd": "equipItem", "slot": "Boots", "id": 0}));
+        ask(
+            s,
+            json!({"cmd": "compareCopyItem", "slot": "Boots", "use": true}),
+        );
+        assert_eq!(items(s), n);
+        same(&loadout_views(s)[..1], &was[..1], "the boots back on", id);
+        // Compared once; gone with its name
+        ask(s, json!({"cmd": "compareLoadout", "name": "Mapping"}));
+        assert_eq!(
+            ask(s, json!({"cmd": "compare"}))["builds"],
+            json!(["Loadout: Mapping"])
+        );
+        let xml = ask(s, json!({"cmd": "saveXml"}))["xml"].clone();
+        let xml = xml.as_str().unwrap().replace("\"Mapping\"", "\"Bossing\"");
+        ask(
+            s,
+            json!({"cmd": "loadXml", "xml": xml, "keepCompare": true}),
+        );
+        assert_eq!(ask(s, json!({"cmd": "compare"}))["builds"], json!([]));
+        let r = json!({"cmd": "compareLoadout", "name": "Mapping"}).to_string();
+        let v = answer(s.request(&r), "typed");
+        assert!(
+            v["error"].as_str().unwrap().contains("no loadout Mapping"),
+            "{v}"
+        );
+    }
+    assert!(
+        out.is_empty(),
+        "{} differ\n{}",
+        out.len(),
+        out[..out.len().min(40)].join("\n")
     );
 }

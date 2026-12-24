@@ -172,7 +172,8 @@ export type DisplayItem = { item?: Item; existing?: boolean; lines?: TooltipLine
 
 // The Compare tab: `p` is the open build's side, `c` the other build's
 
-export type Compare = { name: string; builds: string[]; active?: number; controls?: Record<string, Control> };
+// `loadout`: the build compared with is another loadout of the open one
+export type Compare = { name: string; builds: string[]; active?: number; controls?: Record<string, Control>; loadout?: { mine: string; theirs: string } };
 
 // Label, both values and, where they differ, the difference; or a gap
 export type CompareSummary = { stats: (string[] | { gap: true })[] };

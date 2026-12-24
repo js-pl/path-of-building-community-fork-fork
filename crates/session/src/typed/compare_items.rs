@@ -420,8 +420,20 @@ impl TypedSession<'_> {
 
     /// `compareCopyItem`: `CopyCompareItemToPrimary(slot, entry, use)`
     pub fn compare_copy_item(&mut self, slot: &str, equip: bool) -> Result<J> {
-        let new = self.compared_item(slot)?;
-        let id = self.add_item(new, true)?;
+        let entry = self.compare_entry()?;
+        // Another loadout's item is in the build already
+        let own = entry.compared.as_ref().and_then(|_| {
+            let mut slots = entry.build.items.ordered_slots.iter();
+            let id = slots.find(|s| s.slot_name == slot)?.sel_item_id;
+            self.build.items.item(id).map(|_| id)
+        });
+        let id = match own {
+            Some(id) => id,
+            None => {
+                let new = self.compared_item(slot)?;
+                self.add_item(new, true)?
+            }
+        };
         let slots = &self.build.items.ordered_slots;
         if let Some(i) = slots.iter().position(|s| s.slot_name == slot)
             && equip

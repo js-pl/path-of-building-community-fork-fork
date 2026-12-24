@@ -295,6 +295,30 @@ async function compare(page, width) {
   await page.getByText("No build to compare with yet").waitFor();
 }
 
+// Another loadout of the build beside the open one: every view fits, its
+// differences follow the build's edits, and its item is worn here
+async function compareLoadouts(page, width) {
+  await page.getByRole("tab", { name: "Compare" }).click();
+  await page.getByLabel("Compare with loadout").selectOption("Bossing copy");
+  await page.locator(".compare-stats .theirs", { hasText: "Bossing copy" }).waitFor({ timeout: 30_000 });
+  await page.locator(".compare-stats .mine", { hasText: /^Bossing$/ }).waitFor();
+  const views = { Tree: ".tree-stage", Skills: ".pair", Items: ".pair", Calcs: ".pair", Config: ".compare-pairs", Summary: ".compare-stats" };
+  for (const [name, sel] of Object.entries(views)) {
+    await page.locator(".subtabs").getByRole("tab", { name }).click();
+    await page.locator(sel).first().waitFor({ timeout: 30_000 });
+    assert.equal(await page.getByRole("button", { name: /^Copy/ }).count(), 0, `${name}: copies of the build's own`);
+    const out = await page.evaluate(() => [...document.querySelectorAll("html, .content, .compare-view")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className));
+    assert.deepEqual(out, [], `Compare ${name} with a loadout at ${width}px: wider than its box`);
+  }
+  // The gems differ since the spectre was added here
+  const drop = page.locator(".compare-build select").first();
+  assert.equal(await drop.evaluate((e) => e.selectedOptions[0].textContent), "Loadout: Bossing copy");
+  await page.locator(".subtabs").getByRole("tab", { name: "Skills" }).click();
+  await page.locator(".pair", { hasText: "Raise Spectre" }).first().waitFor();
+  await page.getByRole("button", { name: "Remove" }).click();
+  await page.getByText("No build to compare with yet").waitFor();
+}
+
 // Opens the sidebar's controls where a phone hides them
 async function sidebar(page, touch) {
   if (touch && !(await page.locator(".sidebar.open").count())) await page.locator(".stats-toggle").click();
@@ -359,6 +383,16 @@ async function loadouts(page, touch) {
     await loadout(page, name);
     await page.waitForFunction(([t, same]) => (document.querySelector(".points").textContent === t) === same, [used, name === own]);
   }
+  // A copy of it, which says what it copies
+  await drop.selectOption({ label: "Duplicate..." });
+  const copy = page.getByRole("dialog", { name: "Duplicate Loadout" });
+  await copy.getByText("Copies the tree, gear, gems, config of 'Bossing'.").waitFor();
+  await whole(page, "Duplicate Loadout");
+  await press(copy.getByRole("button", { name: "Save" }));
+  await copy.waitFor({ state: "detached" });
+  await loadout(page, "Bossing copy");
+  await drop.selectOption({ label: "Bossing" });
+  await loadout(page, "Bossing");
 }
 
 // Manage Spectres at the minion's choice: one searched, added and chosen
@@ -417,6 +451,7 @@ try {
       await states(page);
       await loadouts(page, false);
       await spectres(page, false);
+      await compareLoadouts(page, 1440);
       await compare(page, 1440);
     })(),
     (async () => {
@@ -431,6 +466,7 @@ try {
       await tree(page, true);
       await loadouts(page, true);
       await spectres(page, true);
+      await compareLoadouts(page, 390);
       await compare(page, 390);
     })(),
   ]);

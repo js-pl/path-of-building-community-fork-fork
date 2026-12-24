@@ -158,10 +158,17 @@ impl<'d> TypedSession<'d> {
         let labels: Vec<&str> = tab.entries.iter().map(|e| e.name.as_str()).collect();
         o.insert("builds".into(), json!(labels));
         o.insert("active".into(), num((tab.active + 1) as f64));
+        // Another loadout of the build itself, whose sets are chosen by it
+        let loadout = self.compare_entry()?.compared.as_ref();
+        if let Some(l) = loadout {
+            let mine = self.open_loadout().unwrap_or_else(|| "Now".into());
+            o.insert("loadout".into(), json!({ "mine": mine, "theirs": l.name }));
+        }
         let controls: Map<String, J> = CONTROLS
             .iter()
             .filter_map(|c| Some((format!("compare.{c}"), self.compare_control_json(c)?)))
-            .filter(|(_, c)| c["shown"] == true)
+            .filter(|(k, c)| c["shown"] == true && !(loadout.is_some() && k.ends_with("SetSelect")))
+            .filter(|(k, _)| loadout.is_none() || k != "compare.compareSpecSelect")
             .collect();
         o.insert("controls".into(), J::Object(controls));
         Ok(J::Object(o))
@@ -247,10 +254,12 @@ impl<'d> TypedSession<'d> {
             }
             (_, _) if name.starts_with("cfg_c_") => {
                 let e = self.compare_entry_mut()?;
+                e.check_not_compared()?;
                 e.compare_option_control(&name["cfg_c_".len()..], req)?;
             }
             ("compareSpecSelect", Some(sel)) => {
                 let e = self.compare_entry_mut()?;
+                e.check_not_compared()?;
                 if let Some(i) = pick(sel, e.specs.1.len(), e.specs.0) {
                     e.switch_spec(i)?;
                     e.rebuild()?;
@@ -266,6 +275,7 @@ impl<'d> TypedSession<'d> {
                     _ => SetKind::Config,
                 };
                 let e = self.compare_entry_mut()?;
+                e.check_not_compared()?;
                 let (list, cur) = e.compare_set_list(kind);
                 if let Some(i) = pick(sel, list.len(), cur) {
                     let id = e.set_order(kind)[i - 1];
@@ -290,7 +300,9 @@ impl<'d> TypedSession<'d> {
                 if own.starts_with("calcs.") {
                     e.refresh_calcs_select()?;
                 }
-                return e.control(&req);
+                let r = e.control(&req)?;
+                e.keep_compared_pick(&req);
+                return Ok(r);
             }
         }
         done

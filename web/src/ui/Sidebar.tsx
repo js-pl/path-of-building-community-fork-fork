@@ -4,6 +4,7 @@ import type { Control, StatRow } from "../engine/types";
 import { ColorText, stripColors } from "./ColorText";
 import { ControlView, type SetControl } from "./Control";
 import { Answer, Select } from "./Field";
+import { LOADOUTS } from "./loadouts";
 
 const order: [string, string?][] = [
   ["build.characterLevel", "Level"],
@@ -33,12 +34,12 @@ function summaryOf(stats: StatRow[]): [string, string][] {
   });
 }
 
-const LOADOUTS = "build.buildLoadouts";
+const DUPLICATE = "build.duplicateLoadout";
 
 // Upstream's loadouts drop-down lists its heading first, and a line, Manage,
 // Sync and Help last. Its heading is chosen while the open sets are of no
-// loadout
-function LoadoutPicker({ c, set }: { c?: Control; set: SetControl }) {
+// loadout. Duplicate, of the open loadout, is ours
+function LoadoutPicker({ c, duplicate, set }: { c?: Control; duplicate?: Control; set: SetControl }) {
   if (!c?.shown) return null;
   const names = (c.list ?? []).map((l) => stripColors(l).trim());
   const line = names.length - 4;
@@ -52,12 +53,17 @@ function LoadoutPicker({ c, set }: { c?: Control; set: SetControl }) {
     <div class="loadout-picker">
       <label class="control">
         <span class="control-label">Loadout</span>
-        <Select value={String(c.sel ?? 1)} onPick={(v) => set(LOADOUTS, { sel: Number(v) })}>
+        <Select value={String(c.sel ?? 1)} onPick={(v) => (v === DUPLICATE ? set(DUPLICATE, { click: true }) : set(LOADOUTS, { sel: Number(v) }))}>
           <option value="1" disabled>
             None
           </option>
           {entries.slice(1, line)}
-          <optgroup label="More">{entries.slice(line + 1)}</optgroup>
+          <optgroup label="More">
+            <option value={DUPLICATE} disabled={!duplicate?.enabled}>
+              Duplicate...
+            </option>
+            {entries.slice(line + 1)}
+          </optgroup>
         </Select>
       </label>
       <button title="Make, copy, rename, delete and order loadouts" onClick={() => set(LOADOUTS, { sel: line + 2 })}>
@@ -90,7 +96,7 @@ export function Sidebar({ state, setControl }: TabProps) {
           <Answer.Provider value={state}>
             {order.map(([path, label]) =>
               path === LOADOUTS ? (
-                <LoadoutPicker key={path} c={state.controls[path]} set={setControl} />
+                <LoadoutPicker key={path} c={state.controls[path]} duplicate={state.controls[DUPLICATE]} set={setControl} />
               ) : (
                 <ControlView key={path} path={path} c={state.controls[path]} set={setControl} label={label} />
               ),

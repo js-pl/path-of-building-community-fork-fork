@@ -56,6 +56,12 @@ impl TypedSession<'_> {
         }
     }
 
+    /// `spec:ResetUndo()` of the spec at `i` of the list
+    pub(super) fn start_undo(&mut self, i: usize) {
+        let s = Self::state_of(self.spec_at(i));
+        self.undo.insert(i, vec![s]);
+    }
+
     /// The active spec's key in `undo`: its index, or 0 for one that was
     /// deleted from the list and is still active
     fn undo_key(&self) -> usize {
