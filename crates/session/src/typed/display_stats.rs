@@ -201,6 +201,7 @@ pub const NORMAL: &str = "^xC8C8C8";
 pub const MAGIC: &str = "^x8888FF";
 pub const RARE: &str = "^xFFFF77";
 pub const UNIQUE: &str = "^xAF6025";
+pub const VISCERA: &str = "^x8FA0C2";
 pub const RELIC: &str = "^x60C060";
 pub const CURRENCY: &str = "^xAA9E82";
 pub const CUSTOM: &str = "^x5CF0BB";
@@ -233,6 +234,7 @@ pub const COLOR_CODES: &[(&str, &str)] = &[
     ("RARE", RARE),
     ("UNIQUE", UNIQUE),
     ("RELIC", RELIC),
+    ("VISCERA", VISCERA),
     ("CURRENCY", CURRENCY),
     ("CUSTOM", CUSTOM),
     ("WARNING", WARNING),

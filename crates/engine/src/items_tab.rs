@@ -43,6 +43,16 @@ pub const BASE_SLOTS: [&str; 22] = [
 /// The Wickerman's limbs, whose slots the tab shows on 3.30's trees
 pub const WICKERMAN_SLOTS: [&str; 4] = ["Head", "Body", "Arm", "Leg"];
 
+/// Whether the tab shows a slot with a tree of the version: the grafts are
+/// 3.27's, the limbs 3.30's
+pub fn slot_on_tree(slot_name: &str, tree_version: &str) -> bool {
+    match slot_name {
+        "Graft 1" | "Graft 2" => tree_version.contains("3_27"),
+        n if WICKERMAN_SLOTS.contains(&n) => tree_version.contains("3_30"),
+        _ => true,
+    }
+}
+
 /// A slot an item can go in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Slot {

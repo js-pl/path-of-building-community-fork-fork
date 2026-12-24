@@ -6,6 +6,7 @@
 //! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
 
 use super::item_popups::ItemPopup;
+use super::item_tooltip::TipSlot;
 use super::tooltip::{Outputs, Tooltip};
 use super::{NOT_PORTED, Result, TypedSession};
 use engine::calc_override::Override;
@@ -30,7 +31,7 @@ impl<'d> TypedSession<'d> {
         replace_implicits: bool,
     ) -> Result<()> {
         let display = self.display_item.as_ref().ok_or("no item in the editor")?;
-        let slot = display.primary_slot();
+        let slot = self.comparison_slot(display);
         let mut item = Item::new(&self.data.item_context(), &display.build_raw(), None, false)?;
         let target = if replace_implicits {
             item.implicit_mod_lines.clear();
@@ -90,6 +91,13 @@ impl<'d> TypedSession<'d> {
         self.add_mod_comparison_tooltip(tip, m, replace)
     }
 
+    /// An item a popup made, compared in the display item's slot
+    fn add_edited_item_tooltip(&self, tip: &mut Tooltip, item: Item, db_mode: bool) -> Result<()> {
+        let display = self.display_item.as_ref().ok_or("no item in the editor")?;
+        let slot = TipSlot::Named(&self.comparison_slot(display));
+        self.add_item_tooltip_in(tip, &unowned(item), slot, db_mode)
+    }
+
     /// `controlTooltip` of an input or button of the front item popup
     pub fn item_popup_tooltip(&mut self, path: &str, index: Option<f64>) -> Result<J> {
         let name = path.strip_prefix("popup.").unwrap_or(path).to_string();
@@ -102,7 +110,7 @@ impl<'d> TypedSession<'d> {
         match (&popup, name.as_str()) {
             (ItemPopup::Enchant(p), "enchantment") => {
                 if let Some(item) = self.enchant_entry_item(p, idx)? {
-                    self.add_item_tooltip_mode(&mut tip, &unowned(item), None, true)?;
+                    self.add_edited_item_tooltip(&mut tip, item, true)?;
                 }
             }
             (ItemPopup::Corrupt(p), n) if n.starts_with("implicit") => {
@@ -112,7 +120,7 @@ impl<'d> TypedSession<'d> {
             }
             (ItemPopup::Corrupt(p), "save") => {
                 let item = self.corrupt_save_item(p)?;
-                self.add_item_tooltip_mode(&mut tip, &unowned(item), None, false)?;
+                self.add_edited_item_tooltip(&mut tip, item, false)?;
             }
             (ItemPopup::AddImplicit(p), "modGroupSelect") => {
                 if let Some((m, title, vestigial)) = self.implicit_group_entry(p, idx) {
@@ -153,7 +161,7 @@ impl<'d> TypedSession<'d> {
             }
             (ItemPopup::AddModifier(p), "save") => {
                 let item = self.add_modifier_save_item(p)?;
-                self.add_item_tooltip_mode(&mut tip, &unowned(item), None, false)?;
+                self.add_edited_item_tooltip(&mut tip, item, false)?;
             }
             (ItemPopup::Crucible(p), n) if n.starts_with("modSelectNode") => {
                 if let Some(m) = self.crucible_entry(p, n, idx) {
@@ -162,7 +170,7 @@ impl<'d> TypedSession<'d> {
             }
             (ItemPopup::Crucible(p), "save") => {
                 let item = self.crucible_save_item(p)?;
-                self.add_item_tooltip_mode(&mut tip, &unowned(item), None, false)?;
+                self.add_edited_item_tooltip(&mut tip, item, false)?;
             }
             (ItemPopup::Anoint(p), "save" | "notableDB") => {
                 self.anoint_tooltip(&mut tip, p, &name, idx)?;

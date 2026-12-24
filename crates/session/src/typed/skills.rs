@@ -7,6 +7,7 @@
 //! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
 
 use super::{Result, TypedSession, num};
+use engine::items_tab::slot_on_tree;
 use engine::skills::{GemInstance, Skills, SocketGroup, process_socket_group};
 use serde_json::{Map, Value as J, json};
 
@@ -198,9 +199,8 @@ impl TypedSession<'_> {
                 match s.weapon_set {
                     Some(1) => active && !second,
                     Some(_) => active && second,
-                    None if name == "Graft 1" || name == "Graft 2" => version.contains("3_27"),
                     None if name == "Ring 3" => ring3,
-                    None => active,
+                    None => active && slot_on_tree(name, version),
                 }
             })
             .map(|s| s.slot_name.clone())

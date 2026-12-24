@@ -13,7 +13,7 @@ use engine::calculator::MiscCalculator;
 use engine::compare;
 use engine::item::{Item, ModLine};
 use engine::parallel::Threads;
-use engine::pat::{gsub, is_match, lower, match_or_pattern};
+use engine::pat::{capture, gsub, is_match, lower, match_or_pattern};
 use engine::power::{PowerStat, mod_key, power_stats};
 use engine::tree::Node;
 use serde_json::{Value as J, json};
@@ -46,9 +46,11 @@ pub struct AnointPopup {
     sel: Option<u32>,
 }
 
-/// `ItemsTab:getAnoint(item)`: the names of the nodes the item allocates
+/// `ItemsTab:getAnoint(item)`: the names of the nodes the item allocates,
+/// or grows, lowercase, for a Putrid Seed
 pub(super) fn anoints(item: &Item) -> Vec<String> {
     let mut out = Vec::new();
+    let blightcore = item.is_blightcore();
     for list in [
         &item.enchant_mod_lines,
         &item.scourge_mod_lines,
@@ -59,6 +61,10 @@ pub(super) fn anoints(item: &Item) -> Vec<String> {
         for m in list {
             if let Some((start, _)) = engine::pat::find(&m.line, "Allocates ([a-zA-Z ]+)") {
                 out.push(m.line[start + "Allocates ".len()..].to_string());
+            } else if blightcore
+                && let Some(name) = capture(&lower(&m.line), "^1 added passive skill is (.+)$")
+            {
+                out.push(name);
             }
         }
     }
@@ -100,7 +106,11 @@ impl<'d> TypedSession<'d> {
                 ));
             }
             let mut line = ModLine {
-                line: format!("Allocates {}", node.dn),
+                line: if item.is_blightcore() {
+                    format!("1 Added Passive Skill is {}", node.dn)
+                } else {
+                    format!("Allocates {}", node.dn)
+                },
                 ..ModLine::default()
             };
             line.flags.crafted = true;

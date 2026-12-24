@@ -237,7 +237,7 @@ impl<'d> TypedSession<'d> {
         if let Some(stat) = stat {
             let name = stat.stat.clone().unwrap_or_default();
             let display = self.display_item.as_ref().ok_or("no item in the editor")?;
-            let slot = display.primary_slot();
+            let slot = self.comparison_slot(display);
             let full_dps = name == "FullDPS";
             let data = self.data.calc_data();
             let calc = MiscCalculator::new(&self.build, &data)?;

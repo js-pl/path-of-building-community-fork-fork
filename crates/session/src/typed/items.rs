@@ -7,6 +7,7 @@
 
 use super::{Result, TypedSession, num};
 use engine::item::Item;
+use engine::items_tab::{Slot, slot_on_tree};
 use serde_json::{Map, Value as J, json};
 use std::sync::Arc;
 
@@ -84,10 +85,43 @@ impl<'d> TypedSession<'d> {
             && match s.weapon_set {
                 Some(1) => !second,
                 Some(2) => second,
-                _ if name == "Graft 1" || name == "Graft 2" => spec.tree.version.contains("3_27"),
                 _ if name == "Ring 3" => ring3,
-                _ => true,
+                _ => slot_on_tree(name, &spec.tree.version),
             }
+    }
+
+    /// `GetComparisonSlotNameForItem(item, true)`: the slot to compare an
+    /// edited item in. The slot of the item and weapon set in use that
+    /// holds it, for a jewel the first empty socket, else its primary slot.
+    pub(super) fn comparison_slot(&self, item: &Item) -> String {
+        let tab = &self.build.items;
+        let ring3 = self
+            .main
+            .sidebar
+            .as_ref()
+            .is_some_and(|s| s.additional_ring_slot);
+        let first = |fits: &dyn Fn(&Slot) -> bool| {
+            tab.ordered_slots
+                .iter()
+                .enumerate()
+                .find(|(i, s)| fits(s) && self.slot_shown(*i, ring3))
+                .map(|(_, s)| s.slot_name.clone())
+        };
+        if let Some(name) = first(&|s| item.id == Some(s.sel_item_id)) {
+            return name;
+        }
+        if item.typ.as_deref() == Some("Jewel")
+            && let Some(name) =
+                first(&|s| s.sel_item_id == 0.0 && self.valid_for_slot(item, &s.slot_name))
+        {
+            return name;
+        }
+        let name = item.primary_slot();
+        if tab.active_item_set().use_second_weapon_set && (name == "Weapon 1" || name == "Weapon 2")
+        {
+            return format!("{name} Swap");
+        }
+        name
     }
 
     /// Whether an item goes in a slot (`IsItemValidForSlot`)

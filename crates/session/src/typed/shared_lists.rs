@@ -8,6 +8,7 @@
 //!
 //! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
 
+use super::item_db::DbKind;
 use super::item_popups::{Deletion, ItemPopup};
 use super::tooltip::Tooltip;
 use super::{NOT_PORTED, Result, TypedSession, num};
@@ -68,14 +69,18 @@ fn drag_target_ok(src: &str, dst: &str) -> bool {
     if dst.starts_with("slots.") {
         return matches!(
             src,
-            "items.itemList" | "items.uniqueDB" | "items.rareDB" | "items.sharedItemList"
+            "items.itemList"
+                | "items.uniqueDB"
+                | "items.rareDB"
+                | "items.visceraDB"
+                | "items.sharedItemList"
         );
     }
     matches!(
         (src, dst),
         ("items.itemList", "items.sharedItemList")
             | (
-                "items.uniqueDB" | "items.rareDB",
+                "items.uniqueDB" | "items.rareDB" | "items.visceraDB",
                 "items.itemList" | "items.sharedItemList"
             )
             | ("items.sharedItemList", "items.itemList")
@@ -373,8 +378,12 @@ impl<'d> TypedSession<'d> {
                 self.shared()?.items[sel as usize - 1].clone()
             }
             _ => {
-                let rare = src == "items.rareDB";
-                match self.item_db_row_item(rare, sel)? {
+                let kind = match src {
+                    "items.rareDB" => DbKind::Rare,
+                    "items.visceraDB" => DbKind::Viscera,
+                    _ => DbKind::Unique,
+                };
+                match self.item_db_row_item(kind, sel)? {
                     Some(i) => i,
                     None => return Ok(json!([])),
                 }
