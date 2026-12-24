@@ -740,7 +740,7 @@ step and commit, taken by `apply` and `eval`.
   that a build's history began to fail, with git's message, or works again
   (`null`); `hello` and `open` have it as `historyError`. Host requests (`{"id", "host", "args"}`):
   `builds`, `open`, `steps`, `history`, `restore`, `import`, `agents`, `keep`,
-  `clean`, `connections`, `disconnect`, `revoke`, `newHistory`.
+  `clean`, `connections`, `disconnect`, `revoke`, `newHistory`, `putBack`.
 - **The History tab** (on the host only): every change since the host
   opened the build, newest first, with who made it (`you`, the agent's
   connection), an undo button naming the step it takes back and a redo
@@ -762,8 +762,12 @@ step and commit, taken by `apply` and `eval`.
   and sizes (history included): Open shows one in the UI, Keep moves its
   repository, with its history, among the user's builds (the next free
   name when it's taken; the agent no longer reaches it), Clean up moves a
-  directory, or all of them, with what is left in it, to the builds'
-  `trash/` (a reserved name like `agents`), which only the user empties.
+  directory, or all but those of connected agents, with what is left in
+  it, to the builds' `trash/` (a reserved name like `agents`), which only
+  the user empties. Each directory is moved on its own, so one that can't
+  be doesn't stop the others, and the answer has what became of each
+  (`cleaned`, `failed`, `in_use`). The trash is listed below with its
+  size; Put back (`putBack`) makes a directory an agent directory again.
   A client showing a build that moved follows it (or shows the first
   build). What the tab asks again on a timer (`connections`, `agents`,
   `jobs`) doesn't make its page the one the user used last. In between,

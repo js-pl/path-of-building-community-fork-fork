@@ -798,6 +798,16 @@ impl BuildRepo {
         Ok(text(out)?.trim().to_string())
     }
 
+    /// Starts git's own clean-up, which packs the objects once there are
+    /// many, in a process that may go on after this returns
+    /// (`gc --auto`, so the user's `gc.auto` decides)
+    pub fn start_gc(&self) -> Result<std::process::Child> {
+        self.git.start(
+            &self.dir,
+            &["-c", "gc.autoDetach=false", "gc", "--auto", "--quiet"],
+        )
+    }
+
     /// Pushes the history to `remote` (a URL, a path, or a remote's name)
     /// as a backup. Never forced: a remote with other history refuses it.
     pub fn push(&self, remote: &str) -> Result<()> {

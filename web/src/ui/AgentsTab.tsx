@@ -39,6 +39,8 @@ type Job = {
 };
 // Finished searches shown below the running ones
 const FINISHED = 5;
+// A directory cleaned up, in the builds directory's trash
+type Trashed = { dir: string; builds: string[]; size: number };
 type Dir = { dir: string; size: number; builds: { name: string; build: string; size: number }[] };
 
 function size(n: number): string {
@@ -47,10 +49,25 @@ function size(n: number): string {
   return `${(n / (1 << 20)).toFixed(1)} MB`;
 }
 
+// What became of the directories cleaned up
+type Cleaned = { cleaned: { dir: string; warning?: string | null }[]; failed: { dir: string; error: string }[]; in_use: string[] };
+function cleanedText(r: Cleaned): string {
+  const names = (l: { dir: string }[]) => l.map((c) => c.dir).join(", ");
+  return [
+    r.cleaned.length ? `${names(r.cleaned)} moved to the trash.` : "",
+    ...r.cleaned.filter((c) => c.warning).map((c) => `${c.dir}: its last changes are in its files but not in its history (${c.warning}).`),
+    ...r.failed.map((f) => `${f.dir} not moved: ${f.error}.`),
+    r.in_use.length ? `${r.in_use.join(", ")} left alone, as the agent is connected.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ") || "Nothing to clean up.";
+}
+
 export function AgentsTab({ act, rev }: TabProps) {
   const host = engine.hosted!;
   const [connections, setConnections] = useState<Connection[]>([]);
   const [dirs, setDirs] = useState<Dir[]>([]);
+  const [trash, setTrash] = useState<Trashed[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   // The directory asked about before it is cleaned up; "" for all
@@ -82,7 +99,10 @@ export function AgentsTab({ act, rev }: TabProps) {
   }, []);
   useEffect(() => {
     host.host<{ connections: Connection[] }>("connections").then((r) => setConnections(r.connections), () => undefined);
-    host.host<{ dirs: Dir[] }>("agents").then((r) => setDirs(r.dirs), () => undefined);
+    host.host<{ dirs: Dir[]; trash: Trashed[] }>("agents").then((r) => {
+      setDirs(r.dirs);
+      setTrash(r.trash);
+    }, () => undefined);
   }, [rev, tick]);
 
   const run = async (what: string, args: Record<string, unknown>, done: (r: any) => string) => {
@@ -211,7 +231,7 @@ export function AgentsTab({ act, rev }: TabProps) {
                           <button onClick={() => run("open", { build: b.build }, () => `Showing ${b.build}.`)}>Open</button>
                         </td>
                         <td>
-                          <button onClick={() => run("keep", { build: b.build }, (r) => `Kept as ${r.build}.`)}>Keep</button>
+                          <button onClick={() => run("keep", { build: b.build }, (r) => `Kept as ${r.build}.` + (r.warning ? ` Its last changes are in its file but not in its history (${r.warning}).` : ""))}>Keep</button>
                         </td>
                       </tr>
                     ))}
@@ -229,14 +249,38 @@ export function AgentsTab({ act, rev }: TabProps) {
           <p class="muted">No agent directories.</p>
         )}
       </section>
+      {trash.length ? (
+        <section>
+          <h3>Trash</h3>
+          <p class="muted">
+            {size(trash.reduce((n, t) => n + t.size, 0))} in the builds directory's <code>trash</code>. PoB never empties it: delete it there yourself.
+          </p>
+          <table class="versions trash">
+            <tbody>
+              {trash.map((t) => (
+                <tr key={t.dir}>
+                  <td class="label">
+                    {t.dir}
+                    <span class="muted"> · {t.builds.length ? t.builds.join(", ") : "no builds"}</span>
+                  </td>
+                  <td class="muted">{size(t.size)}</td>
+                  <td>
+                    <button onClick={() => run("putBack", { name: t.dir }, (r) => `${r.dir} is an agent directory again.`)}>Put back</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
       {cleaning !== null ? (
         <ConfirmDialog
           title="Clean up"
-          text={`Move ${cleaning || "every agent directory"} to the trash? Only you empty the trash, so nothing is lost.`}
+          text={`Move ${cleaning || "every agent directory but those of connected agents"} to the trash? Only you empty the trash, so nothing is lost.`}
           choices={[
             {
               label: "Move to the trash",
-              run: () => void run("clean", cleaning ? { dir: cleaning } : {}, () => `${cleaning || "Every agent directory"} moved to the trash.`),
+              run: () => void run("clean", cleaning ? { dir: cleaning } : {}, cleanedText),
             },
           ]}
           onClose={() => setCleaning(null)}

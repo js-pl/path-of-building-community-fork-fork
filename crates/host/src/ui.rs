@@ -263,32 +263,44 @@ impl<'d> Host<'d> {
             J::Null => {
                 let open = self.registry.as_ref().map(|r| r.dirs()).unwrap_or_default();
                 let (in_use, idle) = all.into_iter().partition(|d| open.contains(d));
-                let in_use: Vec<String> = in_use;
-                Ok(json!({ "cleaned": self.clean(idle)?, "in_use": in_use }))
+                Ok(self.clean(idle, in_use))
             }
             // One that isn't there, as when its agent made no build, is
             // nothing to clean
             J::String(d) => {
                 let dirs = all.into_iter().filter(|a| a == d).collect();
-                Ok(json!({ "cleaned": self.clean(dirs)?, "in_use": [] }))
+                Ok(self.clean(dirs, Vec::new()))
             }
             _ => Err("clean takes an agent directory, or null for all".into()),
         }
     }
 
-    /// Moves agent directories to `trash/`: each with where it went
-    fn clean(&mut self, dirs: Vec<String>) -> R<Vec<J>> {
-        let mut moved = Vec::new();
+    /// Moves agent directories to `trash/`, each on its own: `cleaned` with
+    /// where each went (and a `warning` when its last changes couldn't be
+    /// committed), `failed` with why one didn't move, and `in_use` as given
+    fn clean(&mut self, dirs: Vec<String>, in_use: Vec<String>) -> J {
+        let (mut cleaned, mut failed) = (Vec::new(), Vec::new());
         for d in dirs {
-            for name in self.agent.store().list(&Owner::Agent(d.clone()))? {
-                self.agent.close(&BuildId::agent(d.clone(), name));
+            match self.clean_one(&d) {
+                Ok((to, warning)) => cleaned.push(json!({
+                    "dir": d,
+                    "trash": to.display().to_string(),
+                    "warning": warning,
+                })),
+                Err(e) => failed.push(json!({ "dir": d, "error": e })),
             }
-            let to = self.agent.store_mut().clean(&d)?;
-            let owner = Owner::Agent(d.clone());
-            self.moved(|b| b.owner == owner, None)?;
-            moved.push(json!({ "dir": d, "trash": to.display().to_string() }));
         }
-        Ok(moved)
+        json!({ "cleaned": cleaned, "failed": failed, "in_use": in_use })
+    }
+
+    fn clean_one(&mut self, d: &str) -> R<(std::path::PathBuf, Option<String>)> {
+        for name in self.agent.store().list(&Owner::Agent(d.to_string()))? {
+            self.agent.close(&BuildId::agent(d, name));
+        }
+        let done = self.agent.store_mut().clean(d)?;
+        let owner = Owner::Agent(d.to_string());
+        self.moved(|b| b.owner == owner, None)?;
+        Ok(done)
     }
 
     /// What the UI shows: the build, tab and selection of the client used
@@ -511,16 +523,15 @@ impl<'d> Host<'d> {
                 }
                 let name = req["name"].as_str().unwrap_or(&from.name).to_string();
                 self.agent.close(&from);
-                let to = self.agent.store_mut().keep(&from, &name)?;
+                let (to, warning) = self.agent.store_mut().keep(&from, &name)?;
                 self.moved(|b| *b == from, Some(&to))?;
-                json!({ "build": ui_name(&to) })
+                json!({ "build": ui_name(&to), "warning": warning })
             }
-            "clean" => {
-                let dirs = match req["dir"].as_str() {
-                    Some(d) => vec![d.to_string()],
-                    None => self.agent.store().agent_dirs()?,
-                };
-                json!({ "cleaned": self.clean(dirs)? })
+            // All but those of connected agents, unless one is named
+            "clean" => self.admin(&json!({ "clean": req["dir"] }))?,
+            "putBack" => {
+                let name = req["name"].as_str().ok_or("putBack names a directory")?;
+                json!({ "dir": self.agent.store_mut().put_back(name)? })
             }
             "jobs" => {
                 let named = |(id, mut job): (BuildId, J)| {
@@ -610,7 +621,8 @@ impl<'d> Host<'d> {
         }))
     }
 
-    /// The agent directories with their builds and sizes
+    /// The agent directories with their builds and sizes, and what is in the
+    /// trash
     fn agent_dirs(&mut self) -> R<J> {
         let store = self.agent.store();
         let mut dirs = Vec::new();
@@ -625,7 +637,14 @@ impl<'d> Host<'d> {
             }
             dirs.push(json!({ "dir": d, "builds": builds, "size": total }));
         }
-        Ok(json!({ "dirs": dirs }))
+        let trash: Vec<J> = self
+            .agent
+            .store()
+            .trash()?
+            .into_iter()
+            .map(|(dir, builds, size)| json!({ "dir": dir, "builds": builds, "size": size }))
+            .collect();
+        Ok(json!({ "dirs": dirs, "trash": trash }))
     }
 
     /// Clients that showed a build that moved show it where it went, or

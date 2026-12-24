@@ -67,6 +67,8 @@ pub struct FsStore {
     /// Builds whose history began to fail, or works again, since
     /// [`FsStore::take_health`]
     health: BTreeSet<BuildId>,
+    /// Git's clean-ups of builds closed, which may still run
+    gc: HashMap<BuildId, std::process::Child>,
     quiet: Option<Duration>,
 }
 
@@ -117,6 +119,7 @@ impl FsStore {
             overtaken: HashMap::new(),
             failing: BTreeMap::new(),
             health: BTreeSet::new(),
+            gc: HashMap::new(),
             quiet: None,
         }
     }
@@ -528,6 +531,7 @@ impl Store for FsStore {
         if let Err(e) = self.release(id) {
             eprintln!("pob host: {}: the history: {e}", id.name);
         }
+        self.start_gc(id);
     }
 }
 
@@ -646,14 +650,44 @@ impl FsStore {
     }
 
     /// Commits a build's waiting edits now and forgets its recorder (its
-    /// directory is moved, say)
+    /// directory is moved, say). When that fails nothing is lost: the edits
+    /// are in the build's file, and a version only we still have is copied
+    /// beside it.
     pub fn release(&mut self, id: &BuildId) -> Result<()> {
         self.files.remove(id);
         self.overtaken.remove(id);
         self.failing.remove(id);
-        match self.recorders.remove(id) {
-            Some(r) => r.close().map(|_| ()).map_err(|e| e.to_string()),
-            None => Ok(()),
+        // Git's clean-up has files open, which stops a move on Windows
+        if let Some(mut gc) = self.gc.remove(id) {
+            let _ = gc.wait();
+        }
+        let Some(mut r) = self.recorders.remove(id) else {
+            return Ok(());
+        };
+        let made = r.flush().map(|_| ()).map_err(|e| e.to_string());
+        if made.is_err() {
+            let held: Vec<Vec<u8>> = r.held().map(<[u8]>::to_vec).collect();
+            r.forget();
+            let now = read_file(&self.dir(id)?.join(BUILD_FILE))?;
+            for h in held.iter().filter(|h| now.as_ref() != Some(*h)) {
+                self.set_aside(id, h)?;
+            }
+        }
+        made
+    }
+
+    /// Has git clean up a build's repository, now that it is closed
+    fn start_gc(&mut self, id: &BuildId) {
+        self.gc
+            .retain(|_, c| !matches!(c.try_wait(), Ok(Some(_)) | Err(_)));
+        if let (Some(git), Ok(dir)) = (&self.git, self.dir(id)) {
+            let repo = BuildRepo::at(git.clone(), dir);
+            if repo.exists()
+                && !self.gc.contains_key(id)
+                && let Ok(c) = repo.start_gc()
+            {
+                self.gc.insert(id.clone(), c);
+            }
         }
     }
 
@@ -688,19 +722,7 @@ impl FsStore {
 
     /// The agent directories, by name, sorted
     pub fn agent_dirs(&self) -> Result<Vec<String>> {
-        let dir = self.root.join(AGENTS_DIR);
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(format!("{}: {e}", dir.display())),
-        };
-        let mut names: Vec<String> = entries
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().is_dir())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        Ok(names)
+        directories(&self.root.join(AGENTS_DIR))
     }
 
     /// The bytes a build's directory holds, its history with it
@@ -709,8 +731,9 @@ impl FsStore {
     }
 
     /// Keeps an agent's build: moves its repository, with its history,
-    /// among the user's builds as `name`, or the next free `name (2)`
-    pub fn keep(&mut self, from: &BuildId, name: &str) -> Result<BuildId> {
+    /// among the user's builds as `name`, or the next free `name (2)`. Its
+    /// new name, and why its last changes couldn't be committed, if so.
+    pub fn keep(&mut self, from: &BuildId, name: &str) -> Result<(BuildId, Option<String>)> {
         if from.owner == Owner::User {
             return Err(format!("{} is a build of yours already", from.name));
         }
@@ -719,15 +742,16 @@ impl FsStore {
             return Err(format!("no build {}", from.name));
         }
         let to = self.free_name(name);
-        self.release(from)?;
+        let warning = self.release(from).err();
         let dest = self.dir(&to)?;
-        std::fs::rename(&src, &dest).map_err(|e| format!("{}: {e}", src.display()))?;
-        Ok(to)
+        history::rename(&src, &dest).map_err(|e| format!("{}: {e}", src.display()))?;
+        Ok((to, warning))
     }
 
     /// Cleans up an agent directory: moves it, with what is left in it,
-    /// into `trash/`, which only the user empties; where it went
-    pub fn clean(&mut self, dir: &str) -> Result<PathBuf> {
+    /// into `trash/`, which only the user empties. Where it went, and why
+    /// last changes in it couldn't be committed, if so.
+    pub fn clean(&mut self, dir: &str) -> Result<(PathBuf, Option<String>)> {
         let owner = Owner::Agent(dir.to_string());
         let probe = BuildId {
             owner: owner.clone(),
@@ -737,31 +761,67 @@ impl FsStore {
         if !src.is_dir() {
             return Err(format!("no agent directory {dir}"));
         }
-        let gone: Vec<BuildId> = self
-            .recorders
-            .keys()
+        let gone: BTreeSet<BuildId> = (self.recorders.keys())
+            .chain(self.gc.keys())
             .filter(|id| id.owner == owner)
             .cloned()
             .collect();
+        let mut warnings = Vec::new();
         for id in gone {
-            self.release(&id)?;
+            if let Err(e) = self.release(&id) {
+                warnings.push(format!("{}: {e}", id.name));
+            }
         }
         let trash = self.root.join(TRASH_DIR);
         std::fs::create_dir_all(&trash).map_err(|e| format!("{}: {e}", trash.display()))?;
-        let mut dest = trash.join(dir);
-        let mut k = 2;
-        while dest.exists() {
-            dest = trash.join(format!("{dir} ({k})"));
-            k += 1;
+        let dest = free_dir(&trash, dir);
+        history::rename(&src, &dest).map_err(|e| format!("{}: {e}", src.display()))?;
+        Ok((dest, (!warnings.is_empty()).then(|| warnings.join("; "))))
+    }
+
+    /// The directories in the trash, by name, sorted, each with its builds
+    /// and the bytes it holds
+    pub fn trash(&self) -> Result<Vec<(String, Vec<String>, u64)>> {
+        let trash = self.root.join(TRASH_DIR);
+        directories(&trash)?
+            .into_iter()
+            .map(|name| {
+                let dir = trash.join(&name);
+                let builds = directories(&dir)?
+                    .into_iter()
+                    .filter(|b| dir.join(b).join(BUILD_FILE).is_file())
+                    .collect();
+                Ok((name, builds, dir_size(&dir)))
+            })
+            .collect()
+    }
+
+    /// Puts a directory of the trash back among the agent directories,
+    /// under the name it had if that is free; its name there
+    pub fn put_back(&mut self, name: &str) -> Result<String> {
+        let trash = self.root.join(TRASH_DIR);
+        if !directories(&trash)?.iter().any(|d| d == name) {
+            return Err(format!("no {name} in the trash"));
         }
-        std::fs::rename(&src, &dest).map_err(|e| format!("{}: {e}", src.display()))?;
-        Ok(dest)
+        let agents = self.root.join(AGENTS_DIR);
+        std::fs::create_dir_all(&agents).map_err(|e| format!("{}: {e}", agents.display()))?;
+        // `name (2)` is the second of that name in the trash
+        let had = name
+            .strip_suffix(')')
+            .and_then(|n| n.rsplit_once(" ("))
+            .filter(|(_, k)| k.parse::<u32>().is_ok())
+            .map_or(name, |(had, _)| had);
+        let dest = free_dir(&agents, had);
+        let src = trash.join(name);
+        history::rename(&src, &dest).map_err(|e| format!("{}: {e}", src.display()))?;
+        Ok(dest.file_name().unwrap().to_string_lossy().into_owned())
     }
 
     /// Commits whatever the recorders hold; the host stops
     pub fn close(&mut self) {
-        for (_, r) in self.recorders.drain() {
-            let _ = r.close();
+        let open: Vec<BuildId> = self.recorders.keys().cloned().collect();
+        for id in open {
+            self.closed(&id);
         }
     }
 
@@ -774,6 +834,34 @@ impl FsStore {
 /// Whether a build's file ends as one does; one being written doesn't
 fn looks_whole(bytes: &[u8]) -> bool {
     bytes.trim_ascii_end().ends_with(b"</PathOfBuilding>")
+}
+
+/// The directories in `dir`, by name, sorted; none when it isn't there
+fn directories(dir: &Path) -> Result<Vec<String>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// `name` in `parent`, or the first of `name (2)`, ... that isn't there
+fn free_dir(parent: &Path, name: &str) -> PathBuf {
+    let first = parent.join(name);
+    if !first.exists() {
+        return first;
+    }
+    (2..)
+        .map(|k| parent.join(format!("{name} ({k})")))
+        .find(|d| !d.exists())
+        .expect("a free name")
 }
 
 /// The bytes under a directory

@@ -159,6 +159,14 @@ impl Recorder {
             .any(|p| matches!(p.what, What::Found(_)) && p.build == build)
     }
 
+    /// The versions found ([`Recorder::found`]) that wait to be committed
+    pub fn held(&self) -> impl Iterator<Item = &[u8]> {
+        self.pending
+            .iter()
+            .filter(|p| matches!(p.what, What::Found(_)))
+            .map(|p| p.build.as_slice())
+    }
+
     /// When [`Recorder::tick`] commits what waits, if anything does
     pub fn due(&self) -> Option<Instant> {
         self.pending
@@ -209,6 +217,11 @@ impl Recorder {
             Some(repo) => repo.commit(xml, message),
             None => Ok(None),
         }
+    }
+
+    /// Drops what waits; the caller keeps it elsewhere
+    pub fn forget(&mut self) {
+        self.pending.clear();
     }
 
     /// Commits whatever waits; the build was closed
