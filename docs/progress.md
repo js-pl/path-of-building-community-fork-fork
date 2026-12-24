@@ -1408,6 +1408,10 @@ the tests align these:
   order without a search is the last sorts' (ties), and the row a search
   selects is the first before it is sorted. A gem level that is no number
   fails once a spectre was selected
+- a gem slot's name typed short of a gem's name changes the slot's gem
+  without a calculation; the outputs' `ReqStrItem.sourceGem` is that gem,
+  so upstream's last outputs name the new one: typed, the one calculated
+  (`skills_gem_select_match`)
 - `pairs` over string keys (and over `tree.nodes`, whose string key `root`
   mixes in) follows LuaJIT's string hash, seeded per process: upstream
   itself gives these in another order from run to run. The typed engine
