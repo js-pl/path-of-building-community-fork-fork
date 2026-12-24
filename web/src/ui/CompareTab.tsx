@@ -1,4 +1,5 @@
-// Compare tab: another build beside this one, as upstream's: both builds'
+// Compare tab: another build, or another loadout of this one, beside this
+// one, as upstream's: both builds'
 // stats with a report of what each difference is worth, trees, skills,
 // items, calculations and options. Its controls are the engine's, under
 // `compare.`; the other build is calculated only when one of them changes it.
@@ -25,6 +26,7 @@ import { ColorText, stripColors } from "./ColorText";
 import { ControlView } from "./Control";
 import { Answer } from "./Field";
 import { pressable } from "./keys";
+import { loadoutsOf } from "./loadouts";
 import { Empty, Loading, useLoad } from "./load";
 import { TooltipView, useTips } from "./Tooltip";
 import { TreeTab } from "./TreeTab";
@@ -47,7 +49,8 @@ function useKept<K extends keyof typeof kept>(key: K): [(typeof kept)[K], (v: (t
 }
 
 type Names = { mine: string; theirs: string };
-type ViewProps = TabProps & { names: Names };
+// `loadout`: `theirs` is another loadout of this build
+type ViewProps = TabProps & { names: Names; loadout: boolean };
 
 const sets: [string, string][] = [
   ["compareSpecSelect", "Tree set"],
@@ -65,6 +68,24 @@ const skill: [string, string][] = [
   ["cmpMinionSkill", "Minion skill"],
 ];
 
+// Puts another loadout of the build beside it
+function LoadoutChoice({ state, act }: TabProps) {
+  const others = loadoutsOf(state).filter((l) => !l.open);
+  if (!others.length) return null;
+  return (
+    <select aria-label="Compare with loadout" value="" onChange={(e) => void act("compareLoadout", { name: e.currentTarget.value })}>
+      <option value="" disabled>
+        Compare with loadout...
+      </option>
+      {others.map((l) => (
+        <option key={l.name} value={l.name}>
+          {l.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function CompareTab(props: TabProps) {
   const { rev, setControl, openTab } = props;
   const loaded = useLoad(() => engine.call<Compare>("compare"), [rev]);
@@ -74,28 +95,30 @@ export function CompareTab(props: TabProps) {
   if (!compare.builds.length)
     return (
       <div class="compare-tab">
-        <Empty>No build to compare with yet. Import one by its code, XML or file and choose “Import as comparison”.</Empty>
+        <Empty>No build to compare with yet. Pick another loadout of this build, or import a build by its code, XML or file and choose “Import as comparison”.</Empty>
         <div class="toolbar">
+          <LoadoutChoice {...props} />
           <button onClick={() => openTab("Import/Export")}>Import a build</button>
         </div>
       </div>
     );
   const controls = compare.controls ?? {};
   const at = (compare.active ?? 1) - 1;
-  const names = { mine: compare.name, theirs: compare.builds[at] };
+  const names = compare.loadout ?? { mine: compare.name, theirs: compare.builds[at] };
   const control = (name: string, label: string) => {
     const c = controls[`compare.${name}`];
     return c ? <ControlView key={name} path={`compare.${name}`} c={c} set={setControl} label={label} /> : null;
   };
   // A set is only a choice where there is more than one
   const choices = sets.filter(([name]) => (controls[`compare.${name}`]?.list?.length ?? 0) > 1);
-  const v = { ...props, names };
+  const v = { ...props, names, loadout: !!compare.loadout };
   return (
     <div class={"compare-tab" + (view === "Tree" ? " fills" : "")}>
       <Answer.Provider value={compare}>
         <div class="toolbar compare-build">
           {control("compareBuildSelect", "Compare with")}
           <button onClick={() => setControl("compare.removeBtn", { click: true })}>Remove</button>
+          <LoadoutChoice {...props} />
           {choices.map(([name, label]) => control(name, label))}
         </div>
         <div class="toolbar compare-build">{skill.map(([name, label]) => control(name, label))}</div>
@@ -299,19 +322,24 @@ function PowerReport({ rev }: ViewProps) {
 const lines = async (cmd: string, args: Record<string, unknown>) => (await engine.call<{ lines: TooltipLine[] }>(cmd, args)).lines;
 
 function Trees(props: ViewProps) {
-  const { names, setControl } = props;
+  const { names, loadout, setControl } = props;
   const [overlay, setOverlay] = useKept("overlay");
   return (
     <>
       <div class="toolbar">
         <Switch label="Overlay comparison" value={overlay} set={setOverlay} />
         <span class="spacer" />
-        <button title={`Adds the tree of ${names.theirs} to this build's trees`} onClick={() => setControl("compare.copySpecBtn", { click: true })}>
-          Copy tree
-        </button>
-        <button title={`Adds the tree of ${names.theirs} to this build's trees and changes to it`} onClick={() => setControl("compare.copySpecUseBtn", { click: true })}>
-          Copy and use
-        </button>
+        {/* Another loadout's tree is one of this build's already */}
+        {loadout ? null : (
+          <>
+            <button title={`Adds the tree of ${names.theirs} to this build's trees`} onClick={() => setControl("compare.copySpecBtn", { click: true })}>
+              Copy tree
+            </button>
+            <button title={`Adds the tree of ${names.theirs} to this build's trees and changes to it`} onClick={() => setControl("compare.copySpecUseBtn", { click: true })}>
+              Copy and use
+            </button>
+          </>
+        )}
       </div>
       {overlay ? (
         <div class="compare-trees" key="overlay">
@@ -375,7 +403,7 @@ const Heads = ({ names }: { names: Names }) => (
   </div>
 );
 
-function Items({ rev, names, act }: ViewProps) {
+function Items({ rev, names, loadout, act }: ViewProps) {
   const loaded = useLoad(() => engine.call<CompareItems>("compareItems"), [rev]);
   const [expanded, setExpanded] = useKept("expanded");
   const tips = useTips(loaded.data);
@@ -401,16 +429,18 @@ function Items({ rev, names, act }: ViewProps) {
       ) : null}
       {it && compare ? (
         <div class="buttons">
-          <button class="small" title="Copies this item to this build" onClick={() => act("compareCopyItem", { slot })}>
-            Copy
-          </button>
+          {loadout ? null : (
+            <button class="small" title="Copies this item to this build" onClick={() => act("compareCopyItem", { slot })}>
+              Copy
+            </button>
+          )}
           <button
             class="small"
-            title="Copies this item to this build and equips it"
+            title={loadout ? `Equips this item in ${names.mine}` : "Copies this item to this build and equips it"}
             {...tips.on(`${slot} equip`, () => lines("compareEquipTooltip", { slot }))}
             onClick={() => act("compareCopyItem", { slot, use: true })}
           >
-            Copy and use
+            {loadout ? "Equip here" : "Copy and use"}
           </button>
         </div>
       ) : null}
@@ -564,14 +594,14 @@ function Calcs({ rev, names, setControl }: ViewProps) {
 }
 
 // An option's value as the control it is
-const asControl = (o: CompareOption): Control => ({
+const asControl = (o: CompareOption, fixed: boolean): Control => ({
   class: o.list ? "DropDownControl" : o.state !== undefined ? "CheckBoxControl" : "EditControl",
   shown: true,
-  enabled: true,
+  enabled: !fixed,
   ...o,
 });
 
-function Config({ rev, names, setControl }: ViewProps) {
+function Config({ rev, names, loadout, setControl }: ViewProps) {
   const [search, setSearch] = useState("");
   const [showAll, setShowAll] = useKept("showAll");
   const loaded = useLoad(() => engine.call<CompareConfig>("compareConfig", { search, showAll }), [rev, search, showAll]);
@@ -583,9 +613,11 @@ function Config({ rev, names, setControl }: ViewProps) {
         <input type="search" data-search aria-label="Search options" placeholder="Search options" value={search} onInput={(e) => setSearch(e.currentTarget.value)} />
         <Switch label="Show all options" value={showAll} set={setShowAll} />
         <span class="spacer" />
-        <button title={`Sets this build's options to those of ${names.theirs}`} onClick={() => setControl("compare.copyConfigBtn", { click: true })}>
-          Copy Config from Compare Build
-        </button>
+        {loadout ? null : (
+          <button title={`Sets this build's options to those of ${names.theirs}`} onClick={() => setControl("compare.copyConfigBtn", { click: true })}>
+            Copy Config from Compare Build
+          </button>
+        )}
       </div>
       {sections.length ? null : <Empty>{search.trim() ? `No option matches “${search.trim()}”.` : "No differences found."}</Empty>}
       <div class="compare-pairs">
@@ -603,7 +635,7 @@ function Config({ rev, names, setControl }: ViewProps) {
                 <ColorText text={r.label} />
                 <div class="pair">
                   {(["p", "c"] as const).map((side) => (
-                    <Option key={side} path={`compare.cfg_${side}_${r.var}`} o={r[side]} set={setControl} about={`${stripColors(r.label)} ${side === "p" ? names.mine : names.theirs}`} />
+                    <Option key={side} path={`compare.cfg_${side}_${r.var}`} o={r[side]} fixed={loadout && side === "c"} set={setControl} about={`${stripColors(r.label)} ${side === "p" ? names.mine : names.theirs}`} />
                   ))}
                 </div>
               </div>
@@ -615,8 +647,9 @@ function Config({ rev, names, setControl }: ViewProps) {
   );
 }
 
-const Option = ({ path, o, set, about }: { path: string; o: CompareOption; set: TabProps["setControl"]; about: string }): ComponentChildren => (
+// `fixed`: of another loadout, which is changed by switching to it
+const Option = ({ path, o, fixed, set, about }: { path: string; o: CompareOption; fixed: boolean; set: TabProps["setControl"]; about: string }): ComponentChildren => (
   <div role="group" aria-label={about}>
-    <ControlView path={path} c={asControl(o)} set={set} label="" />
+    <ControlView path={path} c={asControl(o, fixed)} set={set} label="" />
   </div>
 );
