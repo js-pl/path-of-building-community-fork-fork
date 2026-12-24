@@ -67,6 +67,9 @@ const savedViews = new Map<string, View>();
 
 const MAX_SCALE = 1.6;
 
+// The box around a node on screen
+const around = ({ x, y, r }: { x: number; y: number; r: number }) => ({ left: x - r, right: x + r, top: y - r, bottom: y + r });
+
 export function TreeTab({ act, rev }: TabProps) {
   const [art, setArt] = useState<Art | null>(null);
   // Counts the art's sheets as they load
@@ -130,24 +133,25 @@ export function TreeTab({ act, rev }: TabProps) {
     };
   }, [version]);
 
-  // Node power runs on the background worker after every change
+  // Node power runs on the engine's pool after every change, which cancels
+  // the search before it
   useEffect(() => {
     if (!powerIndex) {
       setPower(null);
+      setPowerBusy(false);
       return;
     }
-    let stale = false;
+    const search = new AbortController();
+    const stale = () => search.signal.aborted;
     setPowerBusy(true);
     engine
-      .background_<NodePower>("nodePower", { index: powerIndex })
+      .nodePower({ index: powerIndex }, search.signal)
       .then(
-        (p) => !stale && setPower(p),
-        () => !stale && setPower(null),
+        (p) => !stale() && setPower(p),
+        () => !stale() && setPower(null),
       )
-      .finally(() => !stale && setPowerBusy(false));
-    return () => {
-      stale = true;
-    };
+      .finally(() => !stale() && setPowerBusy(false));
+    return () => search.abort();
   }, [powerIndex, rev]);
 
   const byId = useMemo(() => {
@@ -570,7 +574,7 @@ export function TreeTab({ act, rev }: TabProps) {
           </div>
         ) : null}
       </div>
-      {showTip && !sheet ? <FloatingTooltip lines={tip!.lines} x={hover!.x} y={hover!.y} gap={hover!.r} /> : null}
+      {showTip && !sheet ? <FloatingTooltip lines={tip!.lines} at={around(hover!)} /> : null}
       {mastery ? (
         <Dialog title={mastery.name || "Choose a mastery effect"} onClose={() => setMastery(null)}>
           <p class="muted">Choose a mastery effect</p>
