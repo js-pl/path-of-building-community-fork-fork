@@ -4,8 +4,6 @@
 //! host can't be made to reach anything else; redirects stay on the sites
 //! too. It runs on the asking connection's thread, never the engine's.
 
-use std::io::Read;
-use std::sync::Arc;
 use std::time::Duration;
 
 /// Where the raw code of a build is: before and after its id (upstream's
@@ -97,45 +95,21 @@ pub fn build_code(
 
 /// Asks a site, without following redirects
 pub fn fetch(url: &str) -> Result<Answer, String> {
-    use ureq::tls::{RootCerts, TlsConfig};
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(0)
-        .max_redirects_will_error(false)
-        .http_status_as_error(false)
-        .timeout_global(Some(TIMEOUT))
-        .user_agent("Path of Building")
-        .tls_config(
-            TlsConfig::builder()
-                .root_certs(RootCerts::PlatformVerifier)
-                .unversioned_rustls_crypto_provider(Arc::new(
-                    rustls::crypto::ring::default_provider(),
-                ))
-                .build(),
-        )
-        .build()
-        .into();
-    let mut r = agent.get(url).call().map_err(|e| e.to_string())?;
-    let status = r.status().as_u16();
-    if (300..400).contains(&status) {
-        let to = r.headers().get("location").and_then(|l| l.to_str().ok());
-        return Ok(to.map_or(Answer::Status(status), |l| Answer::Redirect(l.into())));
+    use online::http::{Client, Options};
+    let client = Client::new(&Options {
+        user_agent: "Path of Building".into(),
+        timeout: TIMEOUT,
+        max_bytes: MAX_BYTES,
+        plain: false,
+    });
+    let a = client.get(url, &[])?;
+    match (a.status, a.header("location")) {
+        (200, _) => String::from_utf8(a.body)
+            .map(Answer::Body)
+            .map_err(|_| "the site's answer is not text".into()),
+        (300..400, Some(to)) => Ok(Answer::Redirect(to.into())),
+        (status, _) => Ok(Answer::Status(status)),
     }
-    if status != 200 {
-        return Ok(Answer::Status(status));
-    }
-    let mut body = Vec::new();
-    r.body_mut()
-        .as_reader()
-        .take(MAX_BYTES + 1)
-        .read_to_end(&mut body)
-        .map_err(|e| e.to_string())?;
-    if body.len() as u64 > MAX_BYTES {
-        return Err("the site's answer is too large for a build".into());
-    }
-    String::from_utf8(body)
-        .map(Answer::Body)
-        .map_err(|_| "the site's answer is not text".into())
 }
 
 #[cfg(test)]

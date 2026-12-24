@@ -86,9 +86,9 @@ upstream = "440bbac6f362c08eaa53d3488f64f2a9e95ee645"
 "Classes/Tooltip.lua" = { status = "partial", port = "web/src/ui/Tooltip.tsx crates/session/src/typed/tooltip.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/TooltipHost.lua" = { status = "todo" }
 "Classes/TradeHelpers.lua" = { status = "partial", port = "crates/engine/src/mod_weights.rs crates/session/src/typed/compare_items.rs", note = "getTradeCategory, and in the Compare tab getSlotDiffLabel, buildModMap, modLineTemplate, modLineValue", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
-"Classes/TradeQuery.lua" = { status = "todo" }
+"Classes/TradeQuery.lua" = { status = "partial", port = "crates/online/src/prices.rs", note = "the prices from GGG's currency exchange only (PullCXData), weighted by volume rather than by the lowest ratio; not the trade site or poe.ninja", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/TradeQueryGenerator.lua" = { status = "partial", port = "crates/engine/src/mod_weights.rs", note = "the mod weights: WeightedRatioOutputs, GenerateModWeights, GeneratePassiveNodeWeights, StartQuery's test item and ExecuteQuery's groups; not ported: Pearl of Tsoatha's weights, InitMods' regeneration of QueryMods.lua from the trade site, the query (FinishQuery, RequestQuery) and its popup", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
-"Classes/TradeQueryRateLimiter.lua" = { status = "todo" }
+"Classes/TradeQueryRateLimiter.lua" = { status = "partial", port = "crates/online/src/limits.rs", note = "the rules for GGG's rate limit headers, for one request at a time; the trade site's policies are not used", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Classes/TradeQueryRequests.lua" = { status = "todo" }
 "Classes/TradeStatWeightMultiplierListControl.lua" = { status = "todo" }
 "Classes/TreeTab.lua" = { status = "partial", port = "web/src/ui/TreeTab.tsx web/src/ui/treeArt.ts crates/session/src/typed/tree.rs crates/session/src/typed/save.rs crates/session/src/typed/sets.rs crates/session/src/typed/spec_sets.rs crates/session/src/typed/tree_import.rs crates/session/src/typed/tree_tab.rs crates/session/src/typed/timeless_search.rs crates/session/src/typed/timeless_seeds.rs crates/session/src/typed/control_info.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
@@ -122,7 +122,7 @@ upstream = "440bbac6f362c08eaa53d3488f64f2a9e95ee645"
 "Data/ClusterJewels.lua" = { status = "data", port = "crates/importer", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Data/Costs.lua" = { status = "data", port = "crates/importer", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Data/Crucible.lua" = { status = "data", port = "crates/importer", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
-"Data/CurrencyNames.lua" = { status = "todo" }
+"Data/CurrencyNames.lua" = { status = "data", port = "crates/online/build.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Data/DelveDropOnly.lua" = { status = "data", port = "crates/gamedata/src/lib.rs", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Data/EnchantmentBelt.lua" = { status = "data", port = "crates/importer", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }
 "Data/EnchantmentBody.lua" = { status = "data", port = "crates/importer", sync = "440bbac6f362c08eaa53d3488f64f2a9e95ee645" }

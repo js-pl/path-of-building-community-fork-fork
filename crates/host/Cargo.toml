@@ -10,14 +10,14 @@ publish.workspace = true
 [dependencies]
 agent = { path = "../agent" }
 history = { path = "../history" }
+# Every request to another machine
+online = { path = "../online" }
 settings = { path = "../settings" }
 session = { path = "../session", default-features = false }
 serde_json.workspace = true
 # TLS for MCP over HTTP off loopback, with ring for tokens' randomness and hashes
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ring = "0.17"
-# Downloads of build codes; trusts the certificates the system does
-ureq = { version = "~3.5", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 
 [dev-dependencies]
 session = { path = "../session", default-features = false, features = ["source"] }
