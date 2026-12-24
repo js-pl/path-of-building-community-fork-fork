@@ -28,7 +28,7 @@ const CHANGES: &[(&str, &[&str])] = &[
     ("add_group", &["gems", "slot", "full_dps"]),
     ("set_group", &["group", "enabled", "full_dps", "slot"]),
     ("set_main_skill", &["group", "skill"]),
-    ("add_item", &["text", "slot"]),
+    ("add_item", &["text", "unique", "variant", "slot"]),
     ("equip", &["slot", "item"]),
     ("craft", crate::craft::FIELDS),
     ("set_config", &["option", "value"]),
@@ -607,13 +607,31 @@ impl Names {
                 ))
             }
             "add_item" => {
-                let text = need_str(c, "text")?;
+                let (unique, text) = match (opt_str(c, "unique")?, opt_str(c, "text")?) {
+                    (Some(u), None) => {
+                        let data = s.data();
+                        let (name, text) = crate::uniques::unique(data, u, c.get("variant"))?;
+                        (Some(name), text)
+                    }
+                    (None, Some(t)) if c.get("variant").is_none_or(J::is_null) => {
+                        (None, t.to_string())
+                    }
+                    (None, Some(_)) => return Err("variant goes with unique".into()),
+                    _ => return Err("add_item takes text or unique, one of them".into()),
+                };
                 if text.len() > ITEM_CAP {
                     return Err(format!("an item's text is at most {ITEM_CAP} bytes"));
                 }
                 let slot = opt_str(c, "slot")?;
                 if let Some(slot) = slot {
                     check_slot(s, slot)?;
+                    if let Some(name) = &unique {
+                        let data = s.data();
+                        let item = s.read_item(&text)?;
+                        if !item.is_some_and(|i| crate::uniques::fits(data, s, &i, slot)) {
+                            return Err(format!("{name} doesn't go in {slot}"));
+                        }
+                    }
                 }
                 let mut e = json!({ "cmd": "addItem", "text": text });
                 if let Some(slot) = slot {
@@ -621,14 +639,16 @@ impl Names {
                 }
                 let r = cmd(s, e)?;
                 let base = item_base(s, r["id"].as_f64())?;
+                let what = clean(unique.as_deref().unwrap_or(&base), NAME_CAP, false);
                 let label = match slot {
-                    Some(slot) => format!("add {base} in {slot}"),
-                    None => format!("add {base}"),
+                    Some(slot) => format!("add {what} in {slot}"),
+                    None => format!("add {what}"),
                 };
-                Ok((
-                    label,
-                    json!({ "item": r["id"], "base": base, "slot": slot }),
-                ))
+                let mut did = json!({ "item": r["id"], "base": base, "slot": slot });
+                if unique.is_some() {
+                    did["unique"] = json!(what);
+                }
+                Ok((label, did))
             }
             "equip" => {
                 let slot = need_str(c, "slot")?;

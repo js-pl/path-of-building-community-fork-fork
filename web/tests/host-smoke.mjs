@@ -87,12 +87,12 @@ try {
   await page.getByRole("button", { name: /^Undo/ }).click();
   await changesShown(4);
 
-  page.once("dialog", (d) => d.accept());
   const restoreButtons = page.getByRole("button", { name: "Restore" });
   await restoreButtons.first().waitFor();
   // The newest commit, the redone step, which the undo (still waiting to
   // be committed) took back: a new change, so nothing is left to redo
   await restoreButtons.first().click();
+  await page.getByRole("dialog", { name: "Restore" }).getByRole("button", { name: "Restore" }).click();
   await changesShown(5);
   const last = ctl("changes_since", "version=4").changes[0];
   assert.ok(last.label.startsWith("restore "), JSON.stringify(last));

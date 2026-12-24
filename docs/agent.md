@@ -470,7 +470,7 @@ Each edit resolves names, is idempotent, and returns a `StatDiff`:
 `allocate(nodes)` and `deallocate(nodes)` (with the path and the points
 spent), `set_mastery`, `set_ascendancy`, `set_gem`, `add_group`,
 `set_main_skill`, `add_item(text)` (as copied in game or from the trade
-site), `equip`, `craft` (bench mods, anoints, eldritch implicits, enchants,
+site; or `unique`, a name from the unique list), `equip`, `craft` (bench mods, anoints, eldritch implicits, enchants,
 corruptions), `set_config`, `select_set`, `undo`. `apply(changes)` makes
 several edits one undo step. Each verb maps onto the session's commands
 (`nodePath`, `clickNode`, `setGem`, `addItem`, `craftItem`, `control`, ...),
@@ -543,6 +543,11 @@ above was silent:
   would quote an item's name say "an item" instead.
 - **Limits.** Requests up to 8 MB, items' text 20 kB, 200 changes per
   `apply`; unknown fields are errors, so a typo isn't ignored.
+- **Uniques by name.** `add_item` takes `unique` instead of `text`: a name
+  `search` with kind `uniques` gives (or its title, when one base has it),
+  and `variant`, by number or name. The item is the engine's template, its
+  rolls in the middle, added as a pasted text is; its name is the game's,
+  so labels quote it. An item that doesn't go in `slot` is refused.
 - Not ported yet: `export` as JSON, setting the class, custom modifiers
   through `set_config`.
 
@@ -567,7 +572,8 @@ step and commit, taken by `apply` and `eval`.
   `search` with kind `anoints` finds them with their stats and oils.
   `null` removes the anoint. An amulet, or an item that says it can be
   anointed. On one that takes several (Stranglegasp) the anoint is added
-  beside those it has; `index` changes one of them. A notable already anointed on the item changes nothing.
+  beside those it has; `index` changes one of them. A notable already
+  anointed on the item changes nothing.
   The label names the anoint replaced (`(was Herbalism)`), or
   "an enchantment" for a line that is no anoint, which could be the
   author's text.
@@ -1268,15 +1274,15 @@ changes as `apply` takes them.
 
 ```
 {"verb": "best", "build"?, "generator": "tree" | "tree_remove" | "masteries" | "supports"
-   | "gem_levels" | "items_remove" | "anoints", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
- "depth"?: 3, "candidates"?: 40, "group"?, "gem"?}
+   | "gem_levels" | "items_remove" | "anoints" | "uniques", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
+ "depth"?: 3, "candidates"?: 40, "group"?, "gem"?, "slot"?}
 → {"objective", "constraints", "stats", "base", "base_breaks", "rows": [{"apply": [...],
    "changes": "label", "values", "change", "gain", "points"?, "estimate"?, "breaks"?}],
    "search": {"moves_possible", "evaluated", "feasible", "better", "how", "effort",
    "failed"}, "claim", "exact", "not_yet"}
 
 {"verb": "improve", "build"?, "generators"?: ["masteries"], "objective"?,
- "constraints"?, "stats"?, "steps"?: 3, "depth"?, "candidates"?, "group"?, "gem"?}
+ "constraints"?, "stats"?, "steps"?: 3, "depth"?, "candidates"?, "group"?, "gem"?, "slot"?}
 → {"steps": [{"step", "apply", "changes", "values", "change", "gain",
    "moves_evaluated", "generated"}], "final": {...}, "apply": {"verb": "apply",
    "changes": [...], "expect": <version>}, "search": {"generators",
@@ -1308,7 +1314,8 @@ changes as `apply` takes them.
   the weakest items, or one that costs more than it gives), `anoints`
   (each notable not allocated or anointed yet on each equipped item that
   takes an anoint: in place of each anoint it has, and beside them while
-  there is room). The tree's two rank by node power (`engine::power`, the
+  there is room), `uniques` (each unique in each slot it fits, below).
+  `slot` limits the generators of items to one slot. The tree's two rank by node power (`engine::power`, the
   misc calculator) and keep the best `candidates`. The generators of item
   changes, when they make more than `candidates`, rank by the misc
   calculator with the changed item in its slot, scored by the objective
@@ -1316,8 +1323,19 @@ changes as `apply` takes them.
   in turn); that estimate is close to the exact gain. The others keep all,
   up to `candidates` for `supports`. Every move kept is evaluated exactly.
   Measured on 4 threads, `gen-0003`: all 459 anoints evaluated exactly in
-  3.5 s, or ranked with the best 40 evaluated in 1 s. Not yet: uniques,
+  3.5 s, or ranked with the best 40 evaluated in 1 s; the uniques of one
+  slot in about 1.5 s, of all 19 slots (5198 moves) in 13 s, which is why
+  `uniques` is no default of `front` and `dominating`. Not yet: other
   crafts and rares.
+- **`uniques`** makes the templates the unique list shows by default (not
+  those that no longer drop) whose level and attribute requirements the
+  character meets now; the `requirements` constraint checks the build as
+  it is after. Rolls are in the middle, and an amulet takes over the
+  anoint worn, as a pasted one does. Each variant that isn't of an older
+  patch is a move of its own; an item with several choices (Watcher's Eye)
+  varies the first and keeps the template's others, and one that picks its
+  variants in groups keeps them all. Left out: the unique worn in the slot,
+  and the Forbidden jewels, which do nothing but as a pair.
 - **The configuration is never a move** (decided by the owner). It sets
   up the conditions the numbers assume (the enemy, buffs, charges,
   bandit, pantheon), and any build can be made to look overpowered by
@@ -1644,11 +1662,10 @@ Each one a PR, as usual:
 7. `ui_context` and several open builds. Done
    ([below](#built-several-open-builds)).
 8. `eval`, `assumptions`, objectives, constraints, the generators, `best`
-   and `improve`. Done (#204, #208), except the unique, craft and rare
-   generators.
+   and `improve`. Done (#204, #208), except the craft and rare generators.
 9. `dominating` and `front` with the combination and respec search; jobs
-   with progress and cancelling. Done (#212, #222), except the unique,
-   craft and rare generators.
+   with progress and cancelling. Done (#212, #222), except the craft
+   and rare generators.
 10. The port of the mod weights with its oracle test; `evaluate_item`.
     Done (#189, #195).
 11. Later: trade and prices, cloud sessions, an agent in the browser, a

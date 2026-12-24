@@ -40,6 +40,7 @@ pub(crate) const FIELDS: &[&str] = &[
     "candidates",
     "group",
     "gem",
+    "slot",
     "combine",
     "beam",
     "limit",
@@ -428,7 +429,8 @@ fn touched(m: &Move) -> Option<Touched> {
                 .unwrap_or("gem");
             whole(format!("gem {} {} {field}", c["group"], c["gem"]))
         }
-        "equip" => whole(format!("slot {}", c["slot"])),
+        // An item in the slot, as `equip`
+        "equip" | "add_item" => whole(format!("slot {}", c["slot"])),
         "craft" => Touched {
             thing: format!("slot {}", c["slot"]),
             part: Some(format!("anoint {}", c["index"])),
