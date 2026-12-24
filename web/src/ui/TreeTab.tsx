@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { TabProps } from "../app";
 import { engine } from "../app";
 import type { NodePower, Tree, TreeNode, TreeState, TooltipLine } from "../engine/types";
+import { ControlTip } from "./ControlTip";
 import { FloatingTooltip, TooltipView } from "./Tooltip";
 import { searchNodes } from "../engine/treeSearch";
 import { reportContext } from "./context";
@@ -451,17 +452,19 @@ export function TreeTab({ act, rev }: TabProps) {
     <div class="tree-tab">
       <div class="tree-toolbar">
         {specs && specs.list.length > 1 ? (
-          <select
-            title="Passive tree"
-            value={String(specs.active)}
-            onChange={(e) => act("selectTreeSpec", { index: Number((e.target as HTMLSelectElement).value) })}
-          >
-            {specs.list.map((t, i) => (
-              <option key={i} value={String(i + 1)}>
-                {t}
-              </option>
-            ))}
-          </select>
+          <ControlTip path="tree.specSelect" index={specs.active} rev={rev}>
+            <select
+              aria-label="Passive tree"
+              value={String(specs.active)}
+              onChange={(e) => act("selectTreeSpec", { index: Number((e.target as HTMLSelectElement).value) })}
+            >
+              {specs.list.map((t, i) => (
+                <option key={i} value={String(i + 1)}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </ControlTip>
         ) : null}
         <div class="search-box">
           <input

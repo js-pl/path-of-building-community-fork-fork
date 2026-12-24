@@ -20,6 +20,11 @@ test("a link of this app", async () => {
   assert.deepEqual(r?.valid && r.args, { code });
 });
 
+test("a link to a build on another site", async () => {
+  const link = { label: "pobb.in", raw: "https://pobb.in/pob/abc" };
+  assert.deepEqual(await readImport("https://pobb.in/abc"), { valid: true, detail: "URL is valid (pobb.in)", args: { link } });
+});
+
 test("anything else is invalid; nothing is neither", async () => {
   assert.equal(await readImport("  \n"), null);
   const other = deflateSync("hello").toString("base64");

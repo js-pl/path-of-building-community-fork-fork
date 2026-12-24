@@ -147,6 +147,9 @@ impl TypedSession<'_> {
                     "includeInFullDPS".into(),
                     J::Bool(g.include_in_full_dps == Some(true)),
                 );
+                if let Some(s) = &g.imbued_support {
+                    o.insert("imbuedSupport".into(), json!(s));
+                }
                 o.insert(
                     "gems".into(),
                     J::Array(g.gem_list.iter().map(gem_json).collect()),

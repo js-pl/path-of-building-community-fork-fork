@@ -1084,6 +1084,7 @@ function api.skills()
 			slot = group.slot,
 			enabled = group.enabled and true or false,
 			includeInFullDPS = group.includeInFullDPS and true or false,
+			imbuedSupport = group.imbuedSupport,
 			source = group.source,
 			gems = arrayOf(group.gemList, describeGem),
 		}
