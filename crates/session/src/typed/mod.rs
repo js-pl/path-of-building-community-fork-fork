@@ -94,9 +94,13 @@ pub struct TypedData {
     /// The jewel sockets of the latest tree
     socket_ids: Vec<u32>,
     trees: Mutex<HashMap<String, &'static PassiveTree>>,
+    latest_tree: &'static PassiveTree,
     source: Box<TreeSource>,
     /// Makes the timeless jewels' data, once a build needs it
     timeless_source: Option<Box<TimelessSource>>,
+    /// Whether data files can be missing until the caller adds them, and
+    /// an edit that needs one fails and is asked again
+    pub(crate) lazy_files: bool,
     /// The timeless jewels' data, once made (a source that fails, as on
     /// a missing data file, is asked again next time)
     timeless: Mutex<Option<std::sync::Arc<engine::timeless::Timeless>>>,
@@ -114,25 +118,28 @@ pub type TimelessSource = dyn Fn(&ModParser) -> Result<engine::timeless::Timeles
 
 impl TypedData {
     pub fn new(game: GameData, parser: ModParser, source: Box<TreeSource>) -> Result<TypedData> {
-        let data = TypedData {
-            game,
-            parser,
-            socket_ids: Vec::new(),
-            trees: Mutex::default(),
-            source,
-            timeless_source: None,
-            timeless: Default::default(),
-            item_dbs: Default::default(),
-            unique_titles: Default::default(),
-        };
-        let latest = data.tree(data.game.latest_tree_version())?;
-        let socket_ids = latest
+        let version = game.latest_tree_version();
+        let latest_tree: &'static PassiveTree = Box::leak(Box::new(source(version, &parser)?));
+        let trees = HashMap::from([(version.to_string(), latest_tree)]);
+        let socket_ids = latest_tree
             .nodes
             .iter()
             .filter(|n| n.kind == NodeType::Socket)
             .map(|n| n.id)
             .collect();
-        Ok(TypedData { socket_ids, ..data })
+        Ok(TypedData {
+            game,
+            parser,
+            socket_ids,
+            trees: Mutex::new(trees),
+            latest_tree,
+            source,
+            timeless_source: None,
+            lazy_files: false,
+            timeless: Default::default(),
+            item_dbs: Default::default(),
+            unique_titles: Default::default(),
+        })
     }
 
     /// Reads the data from its binary form in a data bundle
@@ -166,6 +173,7 @@ impl TypedData {
         data.timeless_source = Some(Box::new(move |_: &ModParser| {
             crate::bundle::decode_timeless(&timeless)
         }));
+        data.lazy_files = true;
         Ok(data)
     }
 
@@ -198,16 +206,19 @@ impl TypedData {
         Ok(tree)
     }
 
-    /// The timeless jewels' data, if the session has a source of it
-    fn timeless(&self) -> Option<std::sync::Arc<engine::timeless::Timeless>> {
+    /// The timeless jewels' data
+    fn timeless(&self) -> Result<std::sync::Arc<engine::timeless::Timeless>> {
         let mut timeless = self.timeless.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(t) = &*timeless {
-            return Some(t.clone());
+            return Ok(t.clone());
         }
-        let f = self.timeless_source.as_ref()?;
-        let t = std::sync::Arc::new(f(&self.parser).ok()?);
+        let f = self
+            .timeless_source
+            .as_ref()
+            .ok_or("no timeless jewel data")?;
+        let t = std::sync::Arc::new(f(&self.parser)?);
         *timeless = Some(t.clone());
-        Some(t)
+        Ok(t)
     }
 
     pub fn calc_data(&self) -> CalcData<'_> {
@@ -217,6 +228,7 @@ impl TypedData {
             skills: &self.game.skills,
             parser: &self.parser,
             jewel_radius: &self.game.jewel_radius,
+            latest_tree: self.latest_tree,
         }
     }
 
@@ -247,11 +259,7 @@ impl TypedData {
             socket_ids: &self.socket_ids,
             one_hand: &one_hand,
             minions: &minions,
-            timeless: if engine::build::has_timeless_jewel(root) {
-                self.timeless()
-            } else {
-                None
-            },
+            timeless: std::sync::Arc::new(move || self.timeless()),
             setup: &self.game.setup,
         };
         Build::load(root, &ctx, tree, &self.parser)
@@ -435,6 +443,7 @@ impl<'d> TypedSession<'d> {
         s.config_mods_built();
         s.clamp_main_socket_group();
         s.load_specs()?;
+        s.mark_jewel_limits();
         s.reset_undo();
         for id in &s.build.items.item_order_list {
             s.item_keys.insert(*id as u32, ());

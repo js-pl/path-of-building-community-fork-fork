@@ -731,7 +731,13 @@ impl<'d> Dispatcher<'d> {
         let replay = serde_json::from_str::<J>(json)
             .ok()
             .and_then(|req| self.typed.as_ref()?.reference_replay(&req));
+        // An edit that fails for a data file still to be added is asked
+        // again, on the build as it was
+        let before = self.data.lazy_files.then(|| self.typed.clone()).flatten();
         let r = f(self.typed.as_mut()?);
+        if before.is_some() && matches!(&r, Err(e) if e.contains("missing data file")) {
+            self.typed = before;
+        }
         match r {
             // Upstream fails the same way, before changing the build
             Err(e) if e.starts_with(UPSTREAM_ERROR) => Some(upstream_error(&e)),

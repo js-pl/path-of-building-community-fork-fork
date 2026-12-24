@@ -6,9 +6,6 @@
 //! (`ExtraJewelFunc`), upstream runs `initEnv` again with them, and
 //! [`setup`] sets the items and the tree up again.
 //!
-//! Not ported yet: passives granted from the latest tree when the build's
-//! tree has no such node.
-//!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::calc_items::{ItemsInput, ItemsSetup, setup_items};
@@ -16,7 +13,9 @@ use crate::calc_setup::{NodeMods, build_mod_list_for_node_list};
 use crate::mods::list::{Precision, on_store};
 use crate::mods::tag::TagKind;
 use crate::mods::{Mod, ModType, ModValue, Mods, Store, Sym};
-use lua::ljtab::LjMap;
+use crate::spec::{PassiveSpec, SpecNode};
+use crate::tree::PassiveTree;
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -24,8 +23,6 @@ pub type Result<T> = std::result::Result<T, String>;
 /// The allocated nodes and their mods
 #[derive(Clone, Debug)]
 pub struct TreeSetup {
-    /// `env.allocNodes`: each node's index in the spec, by id
-    pub alloc: LjMap<usize>,
     /// `env.grantedPassives`
     pub granted_passives: BTreeSet<u32>,
     /// The allocated nodes' mods, added to `env.modDB`
@@ -72,6 +69,19 @@ fn merge_items(db: &mut Store, items: &ItemsSetup) {
     }
 }
 
+/// A tree's node as one of the spec's, after them: its index. A node
+/// already allocated under the id is another.
+fn push_tree_node<'t>(
+    spec: &mut Cow<PassiveSpec<'t>>,
+    tree: &PassiveTree,
+    id: u32,
+) -> Option<usize> {
+    let node = SpecNode::synthetic(tree.node(id)?.clone(), vec![]);
+    let spec = spec.to_mut();
+    spec.nodes.push(node);
+    Some(spec.nodes.len() - 1)
+}
+
 /// The passives the player's mods grant, and the tree's mods with them
 pub fn setup_tree(
     input: &ItemsInput,
@@ -79,8 +89,10 @@ pub fn setup_tree(
     items: &mut ItemsSetup,
     precision: &dyn Precision,
 ) -> Result<TreeSetup> {
-    let spec = input.spec;
+    let mut spec = Cow::Borrowed(input.spec);
     let tree = spec.tree;
+    let latest = input.latest_tree;
+    // `env.allocNodes`: each node's index in the spec, by id
     let mut alloc = input.alloc.clone();
     let removed = |id: u32| input.ovr.remove_granted.contains(&id);
     let mut granted_passives = BTreeSet::new();
@@ -90,18 +102,29 @@ pub fn setup_tree(
         let ModValue::Str(name) = passive else {
             continue;
         };
-        let id = tree
+        let own = tree
             .notable_map
             .get(&*name)
             .or_else(|| tree.ascendancy_map.get(&*name));
-        if let Some(&id) = id
-            && let Some(&i) = spec.index.get(&id)
-            && !removed(id)
-        {
-            alloc.insert(id, i);
-            granted_passives.insert(id);
-            items.extra_radius_nodes.remove(id);
+        let (from, id) = match (own, latest.ascendancy_map.get(&*name)) {
+            (Some(&id), _) => (tree, id),
+            (None, Some(&id)) => (latest, id),
+            (None, None) => continue,
+        };
+        if removed(id) {
+            continue;
         }
+        // The spec's node, which a jewel may have conquered, else the tree's
+        let i = match spec.index.get(&id).filter(|_| own.is_some()) {
+            Some(&i) => i,
+            None => match push_tree_node(&mut spec, from, id) {
+                Some(i) => i,
+                None => continue,
+            },
+        };
+        alloc.insert(id, i);
+        granted_passives.insert(id);
+        items.extra_radius_nodes.remove(id);
     }
     // An ascendancy node both Forbidden Flame and Flesh name, for the
     // class they are both for
@@ -126,10 +149,15 @@ pub fn setup_tree(
         match matched.get_mut(&name) {
             Some((s, done)) if *s != side && !*done => {
                 *done = true;
-                if let Some(&id) = tree.ascendancy_map.get(&*name)
-                    && let Some(&i) = spec.index.get(&id)
+                let node = match tree.ascendancy_map.get(&*name) {
+                    Some(&id) => Some((tree, id)),
+                    None => latest.ascendancy_map.get(&*name).map(|&id| (latest, id)),
+                };
+                // The tree's node, also where the spec's is another
+                if let Some((from, id)) = node
                     && !removed(id)
                     && both_for_class
+                    && let Some(i) = push_tree_node(&mut spec, from, id)
                 {
                     alloc.insert(id, i);
                     granted_passives.insert(id);
@@ -147,7 +175,7 @@ pub fn setup_tree(
         .filter_map(|(id, _)| spec.index.get(&id).copied())
         .collect();
     let (mods, node_mods) = build_mod_list_for_node_list(
-        spec,
+        &spec,
         &nodes,
         &alloc,
         &mut items.radius_jewels,
@@ -156,7 +184,6 @@ pub fn setup_tree(
         precision,
     )?;
     Ok(TreeSetup {
-        alloc,
         granted_passives,
         mods,
         node_mods,

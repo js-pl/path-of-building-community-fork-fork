@@ -432,6 +432,9 @@ pub struct Item {
     pub flask_data: Option<Fields>,
     pub tincture_data: Option<Fields>,
     pub jewel_data: Option<Fields>,
+    /// `jewelData.limitDisabled`: the last calculation left the jewel out,
+    /// over its limit
+    pub limit_disabled: bool,
 }
 
 /// Which mod line list a line goes to
@@ -2747,6 +2750,7 @@ impl Item {
             self.buff_mod_list = vec![];
         } else if self.typ.as_deref() == Some("Jewel") {
             self.jewel_data = Some(Fields::new());
+            self.limit_disabled = false;
         }
         let id = self.id.map_or("-1".to_string(), num);
         self.mod_source = format!("Item:{id}:{}", self.name);
@@ -3560,6 +3564,7 @@ impl Item {
             }
         }
         self.jewel_data = Some(jd);
+        self.limit_disabled = false;
         Ok(())
     }
 }

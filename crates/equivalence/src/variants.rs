@@ -444,6 +444,175 @@ pub fn mod_variants() -> Vec<(String, String)> {
     out
 }
 
+/// Curses and marks over their limits (`Custom Modifiers` curses, each a
+/// group of its own), and passives only the latest tree has: notables of
+/// today's ascendancies, allocated by "Allocates" and by Forbidden Flame
+/// and Flesh in a build of an older tree; ids `granted-<what>-<build>`
+pub fn granted_variants(data: &mut TypedData) -> Vec<(String, String)> {
+    const CURSES: [&str; 8] = [
+        "Despair",
+        "Temporal Chains",
+        "Flammability",
+        "Assassin's Mark",
+        "Enfeeble",
+        "Sniper's Mark",
+        "Vulnerability",
+        "Frostbite",
+    ];
+    const LIMITS: [&str; 4] = [
+        "You can apply an additional Curse",
+        "You can apply 2 additional Curses",
+        "You can apply one fewer Curse",
+        "",
+    ];
+    let builds = corpus_builds();
+    let mut out = Vec::new();
+    let generated = builds.iter().filter(|(id, _)| id.starts_with("gen-"));
+    for (n, (id, xml)) in generated.step_by(7).enumerate() {
+        // The curses from another one on, with another limit
+        let mut lines: Vec<String> = (0..5)
+            .map(|k| CURSES[(n + k) % CURSES.len()])
+            .map(|c| format!("Curse Enemies with {c} on Hit"))
+            .collect();
+        lines.push(LIMITS[n % LIMITS.len()].into());
+        let v = with_config_input(xml, "customMods", "string", &lines.join("\n"));
+        out.extend(v.map(|v| (format!("granted-curses{n}-{id}"), v)));
+    }
+    let latest = data.trees.latest().to_string();
+    let source = gamedata::Source::load(&upstream_src()).unwrap_or_else(|e| panic!("{e}"));
+    let latest = source.tree(&latest, &data.parser, true);
+    let latest = latest.unwrap_or_else(|e| panic!("{e}"));
+    for (id, xml) in builds.iter().filter(|(id, _)| !id.starts_with("gen-")) {
+        let Ok(root) = engine::xml::parse(xml) else {
+            continue;
+        };
+        data.load_tree(&root);
+        let Ok(build) = data.load_build(&root) else {
+            continue;
+        };
+        let spec = &build.spec;
+        let tree = spec.tree;
+        let mut names: Vec<&str> = latest
+            .ascendancy_map
+            .iter()
+            .filter(|(name, _)| !tree.ascendancy_map.contains_key(*name))
+            .filter_map(|(_, id)| latest.node(*id))
+            .filter(|n| n.kind == engine::tree::NodeType::Notable)
+            .map(|n| &*n.dn)
+            .collect();
+        names.sort_unstable();
+        let class = spec.cur_class_id;
+        let class = class.and_then(|c| tree.classes.iter().find(|(i, _)| *i == c));
+        let sockets: Vec<u32> = tree
+            .sockets
+            .iter()
+            .copied()
+            .filter(|&s| spec.alloc_nodes.contains(s))
+            .filter(|&s| tree.node(s).is_some_and(|t| t.expansion_jewel.is_none()))
+            .collect();
+        // Some saved builds write a socket's `nodeId` first
+        let order = "<Socket nodeId=\"(%d+)\" itemId=\"(%d+)\"/>";
+        let ordered = engine::pat::gsub_fn(xml, order, |c| {
+            Some(format!("<Socket itemId=\"{}\" nodeId=\"{}\"/>", c[1], c[0]))
+        });
+        for (k, name) in names.iter().enumerate().skip(id.len() % 9).step_by(9) {
+            let v = with_config_input(xml, "customMods", "string", &format!("Allocates {name}"));
+            out.extend(v.map(|v| (format!("granted-passive{k}-{id}"), v)));
+            if let (Some((_, class)), [flesh, flame, ..]) = (class, &sockets[..]) {
+                let jewel = |side: &str, other: &str| {
+                    format!(
+                        "Forbidden {side}\nCobalt Jewel\nRequires Class {}\nImplicits: 0\nAllocates {name} if you have the matching modifier on Forbidden {other}",
+                        class.name
+                    )
+                };
+                let v = with_jewel(&ordered, &jewel("Flesh", "Flame"), None, *flesh, &[]);
+                let v = v.and_then(|v| with_jewel(&v, &jewel("Flame", "Flesh"), None, *flame, &[]));
+                out.extend(v.map(|v| (format!("granted-forbidden{k}-{id}"), v)));
+            }
+        }
+    }
+    out
+}
+
+/// Every line of the mod parser's tables of radius jewel functions
+/// (`jewelOtherFuncs`, `jewelSelfFuncs`, `jewelSelfUnallocFuncs`,
+/// `jewelThresholdFuncs`), five to a jewel in the allocated socket with
+/// the most allocated nodes in its radius, each jewel in two builds; ids
+/// `func-<k>-<template>`
+pub fn jewel_function_variants(data: &mut TypedData) -> Vec<(String, String)> {
+    let parser = std::fs::read_to_string(upstream_src().join("Modules/ModParser.lua")).unwrap();
+    let mut lines: Vec<String> = Vec::new();
+    for table in ["Other", "Self", "SelfUnalloc", "Threshold"] {
+        let open = format!("local jewel{table}Funcs = {{\n");
+        let start = parser.find(&open).unwrap() + open.len();
+        let body = &parser[start..start + parser[start..].find("\n}\n").unwrap()];
+        for l in body.lines() {
+            if let Some(l) = l.strip_prefix("\t[\"")
+                && let Some(end) = l.find("\"]")
+            {
+                lines.push(matching(&l[..end]));
+            }
+        }
+    }
+    let mut sockets: Vec<(String, String, u32, usize)> = Vec::new();
+    for (id, xml) in corpus_builds() {
+        if !id.starts_with("gen-") {
+            continue;
+        }
+        let root = engine::xml::parse(&xml).unwrap();
+        data.load_tree(&root);
+        let Ok(build) = data.load_build(&root) else {
+            continue;
+        };
+        let spec = &build.spec;
+        let in_radius = |s: u32| {
+            let radii = spec.tree.node(s)?.nodes_in_radius.as_ref()?;
+            let ids = radii.get(2)?.iter();
+            Some(ids.filter(|&&i| spec.alloc_nodes.contains(i)).count())
+        };
+        let regular = |s: &u32| {
+            let node = spec.tree.node(*s);
+            spec.alloc_nodes.contains(*s) && node.is_some_and(|t| t.expansion_jewel.is_none())
+        };
+        let all = spec.tree.sockets.iter().copied().filter(regular);
+        let best = all.filter_map(|s| Some((in_radius(s)?, s))).max();
+        if let Some((count, s)) = best {
+            sockets.push((id, xml, s, count));
+        }
+    }
+    sockets.sort_by_key(|(.., count)| std::cmp::Reverse(*count));
+    sockets.truncate(8);
+    let mut out = Vec::new();
+    for (k, lines) in lines.chunks(5).enumerate() {
+        let text = format!(
+            "Radius Functions\nCobalt Jewel\nRadius: Large\nImplicits: 0\n{}",
+            lines.join("\n")
+        );
+        for i in 0..2 {
+            let (id, xml, socket, _) = &sockets[(k + i * 3) % sockets.len()];
+            let v = with_jewel(xml, &text, None, *socket, &[]);
+            out.extend(v.map(|v| (format!("func-{k}-{id}"), v)));
+        }
+    }
+    out
+}
+
+/// A line that a mod parser pattern matches: 25 for its captures of
+/// numbers, its optional characters kept
+fn matching(pattern: &str) -> String {
+    let p = pattern.replace("(%d+)", "25").replace("([%d%.]+)", "2.5");
+    let mut out = String::new();
+    let mut chars = p.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '%' => out.extend(chars.next()),
+            '?' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Upstream's tattoos (`Data/TattooPassives.lua`): name and target type
 fn tattoos() -> Vec<(String, String)> {
     let text = std::fs::read_to_string(upstream_src().join("Data/TattooPassives.lua")).unwrap();

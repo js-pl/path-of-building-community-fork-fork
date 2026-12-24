@@ -10,7 +10,7 @@
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::item_popups::ItemPopup;
-use super::{NOT_PORTED, Result, TypedSession};
+use super::{NOT_PORTED, Result, TypedSession, UPSTREAM_ERROR};
 use serde_json::{Value as J, json};
 use std::sync::Arc;
 
@@ -232,9 +232,8 @@ impl TypedSession<'_> {
             .map(|(id, _)| *id)
             .collect();
         if ids.iter().any(|id| !spec.index.contains_key(id)) {
-            return Err(format!(
-                "{NOT_PORTED}: a tattoo on a node the tree does not have"
-            ));
+            // `RemoveTattooFromNode(nil)`
+            return Err(format!("{UPSTREAM_ERROR}attempt to index a nil value"));
         }
         for id in &ids {
             // `ReplaceNode(node, tree.nodes[id])` brings the tree node's
@@ -336,7 +335,7 @@ impl TypedSession<'_> {
             .collect();
         let (title, jewels, overrides) = (
             src.title.clone(),
-            src.jewels.clone(),
+            src.jewels.copied(),
             src.hash_overrides.clone(),
         );
         let tree = self.data.tree(&version)?;

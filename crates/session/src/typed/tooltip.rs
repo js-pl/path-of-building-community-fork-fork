@@ -283,6 +283,18 @@ impl TypedSession<'_> {
         Ok(count)
     }
 
+    /// The name of the passive a group comes from: the spec's, or one that
+    /// only the build's or the latest tree has, allocated by a modifier
+    pub(super) fn source_node_name(&self, id: u32) -> Option<String> {
+        let spec = &self.build.spec;
+        if let Some(&i) = spec.index.get(&id) {
+            return Some(spec.tree_node(i).dn.to_string());
+        }
+        let node = spec.tree.node(id);
+        let node = node.or_else(|| self.data.latest_tree.node(id))?;
+        Some(node.dn.to_string())
+    }
+
     /// `socketGroupTooltip`: `SkillsTab:AddSocketGroupTooltip`
     pub fn socket_group_tooltip(&self, index: f64) -> Result<J> {
         let groups = self.groups();
@@ -294,11 +306,7 @@ impl TypedSession<'_> {
         let sb = self.sidebar()?;
         let mut tip = Tooltip::default();
         let items = &self.build.items;
-        let node_name = |id: u32| -> Result<String> {
-            let spec = &self.build.spec;
-            let i = spec.index.get(&id).ok_or("no source node")?;
-            Ok(spec.tree_node(*i).dn.to_string())
-        };
+        let node_name = |id: u32| self.source_node_name(id).ok_or("no source node");
         let item_source = |id: f64| -> Result<(String, String)> {
             let item = items.item(id).ok_or("no source item")?;
             Ok((item.rarity.clone(), item.name.clone()))
