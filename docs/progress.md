@@ -205,7 +205,12 @@ What remains for the full migration, in order:
    `rayon` pool (`power::node_power_with`: a recording pass lists them,
    the pool calculates them, the sequential pass combines them, so
    results do not depend on the thread count; `tests/fast_path.rs`
-   compares 1 and 4 threads with the sequential path).
+   compares 1 and 4 threads with the sequential path). The browser splits
+   the same list over its workers (`web/src/engine/pool.ts`,
+   `session::typed::node_power`; `node_power_parts` compares split and
+   unsplit). In Chromium on 4 cores, 3 workers instead of 1, gen-0004:
+   offence and defence 5.5 s to 3.6 s with the workers' start, Combined
+   DPS 14.6 s to 5.9 s, another stat chosen during a search 17.1 s to 6.1 s.
    Item, gem and anoint comparisons are on the calculator
    (`engine::compare`, see Done); the typed session sorts the anoint
    popup and the Skills tab's gem dropdown (`gemList` of a group's gem

@@ -1,14 +1,16 @@
 // Engine client: promise-based requests to the engine, over one of two
 // transports behind the same `call(cmd, args)`:
 //
-// - browser-only: a pool of wasm workers, a main worker holding the build
-//   being edited and a background worker for slow calculations (node
-//   power), which works on a copy of the build so edits never wait for it;
+// - browser-only: wasm workers, a main worker holding the build being
+//   edited and a pool for slow calculations (node power, pool.ts), which
+//   work on copies of the build so edits never wait for them;
 // - served by `pob host` (the page has `<meta name="pob-host">`): a
 //   WebSocket to the host, whose native session of the build is the only
 //   copy. The host tells every client of each change to the build (the
 //   UI's or an agent's) with a change event (docs/agent.md, "Live sync").
 
+import { PowerPool, type PoolWorker, poolSize } from "./pool.ts";
+import type { NodePower } from "./types";
 import type { Init, WorkerRequest, WorkerResponse } from "./worker";
 
 export class EngineError extends Error {}
@@ -55,12 +57,14 @@ async function load(): Promise<Init> {
   return { base, module, bundle: data };
 }
 
-class EngineWorker implements Transport {
+class EngineWorker implements PoolWorker {
   private worker: Worker;
   private next = 1;
   private pending = new Map<number, (r: WorkerResponse["res"]) => void>();
   // The engine sent to the worker
   private started: Promise<void>;
+  // Set when the worker is gone
+  private stopped: string | null = null;
 
   constructor() {
     this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
@@ -69,13 +73,23 @@ class EngineWorker implements Transport {
       this.pending.delete(e.data.id);
       cb?.(e.data.res);
     };
+    // Its script did not load, or failed outside a request
+    this.worker.onerror = (e) => this.stop(e.message || "the engine's worker failed");
     loaded ??= load();
     this.started = loaded.then((init) => this.worker.postMessage({ init } satisfies WorkerRequest));
     // Not loaded, every call says so
     this.started.catch(() => {});
   }
 
+  stop(why = "the engine's worker was stopped") {
+    this.worker.terminate();
+    this.stopped = why;
+    for (const cb of this.pending.values()) cb({ error: why });
+    this.pending.clear();
+  }
+
   call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+    if (this.stopped) return Promise.reject(new EngineError(this.stopped));
     const id = this.next++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, (res) => {
@@ -206,8 +220,7 @@ export class Engine {
   readonly main: Transport;
   // The host's connection, when the page is served by the host
   readonly hosted: HostTransport | null;
-  private background: Transport;
-  private backgroundXml: string | null = null;
+  private pool: PowerPool | null = null;
   // Commands the engine answered with "not ported: <cmd>"
   private unported = new Set<string>();
 
@@ -216,11 +229,10 @@ export class Engine {
     if (transport instanceof HostTransport) {
       this.hosted = transport;
       this.main = transport;
-      this.background = transport;
     } else {
       this.hosted = null;
       this.main = new EngineWorker();
-      this.background = new EngineWorker();
+      this.pool = new PowerPool(() => new EngineWorker(), poolSize(navigator));
     }
   }
 
@@ -236,15 +248,12 @@ export class Engine {
     return !this.unported.has(cmd);
   }
 
-  // Runs a command on the background worker, on the build as it is now;
-  // on the host, on the host's session (native, it needs no copy)
-  async background_<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
-    if (this.hosted) return this.hosted.call<T>(cmd, args);
+  // Node power of the build as it is now, on the pool's copies of it; on
+  // the host, on its session (native, on threads, it needs no copy). An
+  // aborted search rejects with the signal's reason
+  async nodePower(args: { index: number; cluster?: number[] }, signal?: AbortSignal): Promise<NodePower> {
+    if (!this.pool) return this.main.call("nodePower", args);
     const { xml } = await this.main.call<{ xml: string }>("saveXml");
-    if (xml !== this.backgroundXml) {
-      await this.background.call("loadXml", { xml });
-      this.backgroundXml = xml;
-    }
-    return this.background.call<T>(cmd, args);
+    return this.pool.run(xml, args, signal);
   }
 }
