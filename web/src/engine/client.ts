@@ -115,7 +115,9 @@ export type Change = { build: string; version: number; label: string; source: st
 export type HostEvent =
   | ({ event: "change" } & Change)
   | { event: "hello"; build?: string; version?: number; history?: boolean; error?: string }
-  | { event: "open"; build: string; version: number };
+  | { event: "open"; build: string; version: number }
+  // The connection is gone, from this end
+  | { event: "closed" };
 
 // The WebSocket to the host. Answers carry the request's id; events come
 // in the order the host made the changes, after the answer to the
@@ -143,6 +145,7 @@ export class HostTransport implements Transport {
       this.closed = "the connection to the host closed";
       for (const cb of this.pending.values()) cb({ error: this.closed });
       this.pending.clear();
+      for (const l of this.listeners) l({ event: "closed" });
     };
     this.ws.onmessage = (e: MessageEvent<string>) => this.receive(JSON.parse(e.data));
   }

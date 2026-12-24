@@ -14,6 +14,7 @@ import type { NodePower, Tree, TreeNode, TreeState, TooltipLine } from "../engin
 import { FloatingTooltip, TooltipView } from "./Tooltip";
 import { searchNodes } from "../engine/treeSearch";
 import { reportContext } from "./context";
+import { Loading, useLoad } from "./load";
 import { ColorText } from "./ColorText";
 import { Dialog } from "./Dialog";
 import { type Art, asset, backgroundPattern, drawSprite, loadArt } from "./treeArt";
@@ -67,8 +68,6 @@ const savedViews = new Map<string, View>();
 const MAX_SCALE = 1.6;
 
 export function TreeTab({ act, rev }: TabProps) {
-  const [tree, setTree] = useState<Tree | null>(null);
-  const [ts, setTs] = useState<TreeState | null>(null);
   const [art, setArt] = useState<Art | null>(null);
   // Counts the art's sheets as they load
   const [artTick, setArtTick] = useState(0);
@@ -87,7 +86,6 @@ export function TreeTab({ act, rev }: TabProps) {
   const [power, setPower] = useState<NodePower | null>(null);
   const [powerBusy, setPowerBusy] = useState(false);
   const [mastery, setMastery] = useState<Mastery | null>(null);
-  const [specs, setSpecs] = useState<{ active: number; list: string[] } | null>(null);
   const [cursor, setCursor] = useState<"grab" | "grabbing" | "pointer">("grab");
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<View | null>(null);
@@ -100,27 +98,20 @@ export function TreeTab({ act, rev }: TabProps) {
   const touch = useRef(false);
   const tips = useRef(new Map<number, { lines: TooltipLine[] | null; path: number[] }>());
 
-  useEffect(() => {
-    let stale = false;
-    (async () => {
-      const [t, s, sp] = await Promise.all([
-        engine.call<Tree>("tree"),
-        engine.call<TreeState>("treeState"),
-        engine.call<{ active: number; list: string[] }>("treeSpecs"),
-      ]);
-      if (stale) return;
-      tips.current.clear();
-      setTree(t);
-      setTs(s);
-      setSpecs(sp);
-    })();
-    return () => {
-      stale = true;
-    };
+  const loaded = useLoad(async () => {
+    const [tree, ts, specs] = await Promise.all([
+      engine.call<Tree>("tree"),
+      engine.call<TreeState>("treeState"),
+      engine.call<{ active: number; list: string[] }>("treeSpecs"),
+    ]);
+    return { tree, ts, specs };
   }, [rev]);
+  const { tree = null, ts = null, specs = null } = loaded.data ?? {};
+  // The tooltips are of the build before
+  useEffect(() => tips.current.clear(), [loaded.data]);
 
   useEffect(() => {
-    engine.call<{ stat?: string; label: string }[]>("powerStats").then(setPowerStats);
+    engine.call<{ stat?: string; label: string }[]>("powerStats").then(setPowerStats, () => undefined);
   }, []);
 
   // The art of the tree's version; frames redraw as its sheets arrive
@@ -152,8 +143,10 @@ export function TreeTab({ act, rev }: TabProps) {
     setPowerBusy(true);
     engine
       .nodePower({ index: powerIndex }, search.signal)
-      .then((p) => !stale() && setPower(p))
-      .catch((e) => !stale() && console.error(e))
+      .then(
+        (p) => !stale() && setPower(p),
+        () => !stale() && setPower(null),
+      )
       .finally(() => !stale() && setPowerBusy(false));
     return () => search.abort();
   }, [powerIndex, rev]);
@@ -548,7 +541,12 @@ export function TreeTab({ act, rev }: TabProps) {
           }}
           onWheel={onWheel}
         />
-        <div class={"stage-status" + (powerBusy || !tree ? " shown" : "")}>
+        {loaded.error ? (
+          <div class="stage-failed">
+            <Loading what="the tree" from={loaded} />
+          </div>
+        ) : null}
+        <div class={"stage-status" + (powerBusy || (!tree && !loaded.error) ? " shown" : "")}>
           <span class="spinner" /> {tree ? "Calculating node power" : "Loading tree"}
         </div>
         {hover && sheet ? (
