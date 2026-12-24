@@ -74,7 +74,11 @@ impl LegionNode {
 
 /// Reads a timeless jewel's decompressed look-up table by its name without
 /// spaces (`LethalPride`)
-pub type Loader = dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync;
+pub type Loader = dyn Fn(&str) -> Result<Vec<u8>> + Send + Sync;
+
+/// Gives the timeless jewels' data once a jewel first conquers a node; one
+/// that fails is asked again the next time
+pub type Source<'t> = Arc<dyn Fn() -> Result<Arc<Timeless>> + Send + Sync + 't>;
 
 /// The timeless jewels' data
 pub struct Timeless {
@@ -161,6 +165,12 @@ fn legion_node(v: &Value, parser: &ModParser) -> Result<LegionNode> {
 }
 
 impl Timeless {
+    /// The name of the legion passive with this id
+    pub fn node_name(&self, id: &str) -> Option<String> {
+        let node = self.nodes.iter().find(|n| *n.node.id == *id)?;
+        Some(node.node.dn.to_string())
+    }
+
     /// The data of `LegionPassives` and `NodeIndexMapping`, with the
     /// legion passives' stats processed
     /// `abyss_names` is `data.abyssNotableNames`, which names the Abyss
@@ -276,9 +286,7 @@ impl Timeless {
         if let Some(lut) = luts.get(&ty) {
             return Ok(lut.clone());
         }
-        let lut = (self.loader)(&TYPES[ty - 1].replace(' ', ""))
-            .map(Arc::new)
-            .ok_or_else(|| format!("not ported: no timeless jewel data for {}", TYPES[ty - 1]))?;
+        let lut = Arc::new((self.loader)(&TYPES[ty - 1].replace(' ', ""))?);
         luts.insert(ty, lut.clone());
         Ok(lut)
     }
@@ -813,10 +821,7 @@ impl crate::spec::PassiveSpec<'_> {
     /// conquers
     pub(crate) fn conquer(&mut self, i: usize, c: &Conquest) -> Result<()> {
         use crate::tree::NodeType;
-        let timeless = self
-            .timeless
-            .clone()
-            .ok_or("not ported: no timeless jewel data")?;
+        let timeless = self.timeless_data()?;
         let ty = c.jewel_type().unwrap_or(5);
         let id = self.nodes[i].id;
         let legion = |k: u32| -> Result<&LegionNode> {

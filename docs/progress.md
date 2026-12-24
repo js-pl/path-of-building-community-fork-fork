@@ -21,7 +21,7 @@ the work up:
    `tree`, `game_data`), the mod parser and the data tables.
 3. `cargo test --release -p session --test typed` runs the session test
    against upstream's own session (`oracle/session.lua`), as CI does;
-   `SESSION_PHASES=calcs,tree` limits it to some of its 16 phases.
+   `SESSION_PHASES=calcs,tree` limits it to some of its phases.
 4. Upstream to sync with: the `sync` skill (`.claude/skills/sync/SKILL.md`).
 
 ## State
@@ -156,8 +156,8 @@ State at the handoff:
   Zorath's eye jewels): the legion passives and `NodeIndexMapping`
   (`engine::timeless::Timeless`, made by `gamedata::Source::timeless`),
   the look-up tables decompressed from the submodule's `.zip` files when
-  a build first needs them (a loader the caller gives; without the table
-  a conquered node is `not ported`, and the loader is asked again next
+  a build first needs them (a loader the caller gives; a table it lacks
+  is a `missing data file` error, and the loader is asked again next
   time), the rest in `engine::codec`'s binary form (`Timeless::encode`,
   shipped in the bundle), and the conquered nodes of
   `BuildAllDependsAndPaths` (replacements, additions, rolled values,
@@ -421,6 +421,18 @@ What remains for the full migration, in order:
    translated 71 s with its replays). Saving first makes the Calcs
    tab's calculation, as a frame does, for its write-backs to the gems.
 
+   The Compare tab (`session::typed::compare` and its siblings): the
+   builds imported to compare with (`compareImport`), each a session of
+   its own without a Party tab, calculated when it is imported or changed
+   itself and never by an edit of the open build; their set and skill
+   selectors, the summary of the stats, skills, items with their tooltips
+   and copies, the options of both builds and their changes, the calcs
+   with their tooltips and buffs. The `compare` phase imports two corpus
+   builds into each other one, changes either and compares every view.
+   Two quirks of upstream's shared tables are aligned in the test: a
+   keystone's mods with the source an earlier build gave them, and the
+   order of mods with the same value.
+
    Tooltips, notes and the party view are typed
    (`session::typed::tooltip`, `node_tooltip`, `item_tooltip`, `notes`,
    `party`): `socketGroupTooltip` (`SkillsTab:AddSocketGroupTooltip`;
@@ -506,7 +518,7 @@ What remains for the full migration, in order:
    `clearInputText` leaves `actor.modDB`). `party_controls_match`
    changes them at random on party builds (about 260 edits) and compares
    the tab, sidebar, outputs, a control's tooltip and the saved file.
-   Downloading a linked build is not ported. The Tree tab's
+   The Tree tab's
    controls that open no popup are typed (`typed/tree_tab.rs`): the
    search (saved as `TreeView`'s `searchStr`; one other than the saved
    leaves the build unsaved, as `Build:OnFrame` counts
@@ -1174,61 +1186,67 @@ copying Lua tables).
 What the engine and the session answer `not ported: ...` for, by area
 (the error texts in `crates/engine` and `crates/session/src/typed`):
 
-- **Calculations:** a gap in the curse slots; mirages and other skills'
-  calculations without a recalculator; party buffs without their effect
-  type and exported buffs under another name; triggers outside the ported
-  set (`the trigger ...`); formatting a table, a function, a mod or a tag
-  list as a cell value.
-- **Tree and jewels:** timeless jewels without their data (an unknown
-  type, conqueror or devotion variant, a socket not listed or without
-  nodes in radius); a tattoo on a node the tree lacks; a crucible mod off
-  the tree; tree links of versions without a link.
-- **Items:** an enchantment or anoint slot past the item's enchantments,
-  anointing without an item, an item dragged without a base, a deleted
-  item in the list, crafting with the class change popup open.
-- **Skills:** gems without a level or quality in some tooltips and
-  copies, a main skill copied from a mirage, imbued supports in some
-  states.
-- **Session controls:** controls and popup inputs not ported
-  (`control <path>`, `control popup.<name> of <popup>`), drops outside a
-  list, a few edits on groups or trees no longer in their lists, party
-  imports that are not plain PathOfBuilding builds, loadouts whose sets
-  are not numbered 1 to n.
-- **Left to the translation until it was deleted** (the shipped engine has
-  answered them `not ported` since sub-step 7; the session test leaves
-  them to the oracle through `session::Paired`): `controls` of other tabs,
-  downloading a linked build, the trade URL, Trade for these items and
-  Buy similar (network access), Militant Faith's item while a devotion
-  variant is Any, choosing a gem or an imbued support by name
-  (`GemSelectControl`), the gem slots' quality and enabled boxes'
-  tooltips, the slot after a group's last gem.
+- **Calculations:** nothing known. What is left are guards against data
+  upstream does not have today: a skill function (`calc_skill_funcs`) or a
+  radius jewel function (`jewel`) without a port, which the
+  `skill_functions` and `jewel_functions` variants reach all of, and a
+  cell's modifier type or a table as a breakdown value.
+- **Tree and jewels:** timeless jewels of an unknown type, conqueror or
+  devotion variant, a socket not listed or without nodes in radius.
+  Upstream's data has none of these.
+- **Trade** (network access): the trade URL, Trade for these items and
+  Buy similar, with the `controls` and tooltips of their buttons.
+- **Downloading a linked build** in the session: a party link's Go starts
+  a download that never answers, as upstream's headless one. The web app
+  downloads the code itself where the site lets it: only rentry.co sends
+  `access-control-allow-origin`; pobb.in, pastebin.com, poe.ninja and
+  poedb.tw do not, so a page cannot read them and links to the raw code to
+  paste. Downloading from those needs a server between (for example a
+  route of `pob host` that fetches the sites of `BuildSiteTools.lua` only).
 - **The web app:** the import tab's "Import as comparison" is shown but
   disabled until there is a Compare tab.
 - **Where upstream fails too** (`(upstream fails)`): rebuilding cluster
   subgraphs that shared an id; an enemy level without a monster accuracy.
+  Also copying a loadout to a name with a new link id, deleting one beside
+  one of an older tree, and editing the trees after selecting one that is
+  not there.
+  With upstream's own error text: a party buff whose `GlobalEffect` has no
+  effect type (`list[nil] = ...`), exporting a modifier whose value is a
+  modifier with tags (its number and string keys do not sort), Remove All
+  Tattoos with a tattoo on a node the tree lacks.
+- **Different by nature:** a function in an exported modifier is written
+  with its address, which changes by process in upstream (typed: 0).
+
+What the session answers otherwise than upstream on purpose, beyond the
+buttons that leave the build (see the sidebar's above). What upstream
+answers with an error the session answers with the same one, as far as the
+edit got (`UPSTREAM_ERROR`):
+
+- `controls` leaves out labels and controls that are not there or hidden,
+  and gives no tooltip for them; the drop-downs upstream fills when it draws
+  are empty in both.
+- A gem saved without a level or quality loads; upstream's load fails.
+- A gem slot's name can be chosen after its count or quality; upstream
+  fails.
+- Sorting the anoints by a stat without an item sorts by name; upstream's
+  coroutine dies.
+- Loading a build closes the item popups; upstream's stay open and act on
+  the build it dropped.
+- Selecting a tree that is not there keeps the active one; upstream is left
+  without one.
 
 ### In `initEnv`
 
-- `initial_node_mods_match_upstream` skips the builds with cluster jewel
-  subgraphs, as it loads no items
-- `override.spec` (another spec's jewels) and `override.extraJewelFuncs`
-  given by the caller
-- Item warnings, superseded supports, gem requirements, `nameSpec` of item
-  skills, `limitDisabled` (a second
-  timeless jewel over the limit still conquers nodes typed; upstream
-  marks it on the shared item during a calculation and leaves it out of
-  the next `BuildAllDependsAndPaths`)
-- Passives granted only by the latest tree
-
-### In `perform`
-
-Each returns an error starting with `not ported`, which the tests count as
-a skip:
-
-- A gap in the curse slots
-- What `buildOutput` collects for the Configuration tab
-  (`env.conditionsUsed`, `env.modsUsed`, ...; `env.multipliersUsed` is
-  ported)
+- `override.extraJewelFuncs` given by the caller: upstream has no caller
+  that gives it
+- `limitDisabled` (a jewel over its limit gives the tree nothing from the
+  next `BuildAllDependsAndPaths` on) follows the sidebar's calculation.
+  Upstream marks the shared item in every calculation, so there it can
+  also follow the overrides of the last tooltip or power calculation
+- Two timeless jewels that reach the same node (possible until the limit
+  marks one): the last in `pairs(spec.jewels)` conquers it, an order that
+  upstream's `PopulateSlots` makes follow LuaJIT's seed, so upstream's
+  answer changes by process; the engine gives one of its two
 
 ## Coverage
 

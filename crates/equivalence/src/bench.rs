@@ -185,8 +185,7 @@ fn typed(data: &TypedData, xml: &str, opts: &Options, row: &mut Row) -> Result<(
         },
         |(b, env)| {
             let recalc = Recalculator::new(&b, &calc_data, CalcMode::Main);
-            let mut input = PerformInput::new(&b, &calc_data, true)?;
-            input.recalc = Some(&recalc);
+            let input = PerformInput::new(&b, &calc_data, &recalc, true)?;
             let mut p = perform(env?, input)?;
             p.finish()
         },

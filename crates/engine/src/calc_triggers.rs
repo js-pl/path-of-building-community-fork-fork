@@ -249,11 +249,9 @@ impl<'a> Perform<'a> {
         }
         let mut config = None;
         for k in &keys {
-            if crate::calc_offence::TRIGGER_CONFIGS.contains(&k.as_str()) {
-                config = self.trigger_config(k)?;
-                if config.is_some() {
-                    break;
-                }
+            config = self.trigger_config(k)?;
+            if config.is_some() {
+                break;
             }
         }
         match config {
@@ -1054,7 +1052,8 @@ impl<'a> Perform<'a> {
                 trigger_skill_cond: Some(melee_or_attack),
                 ..TriggerConfig::default()
             },
-            k => return Err(format!("not ported: the trigger {k}")),
+            // No key of `configTable`
+            _ => return Ok(None),
         }))
     }
 
@@ -1471,10 +1470,9 @@ impl<'a> Perform<'a> {
                 }
             }
         }
-        let cached = match (&source_uuid, self.input.recalc) {
-            (Some(u), Some(r)) => r.cached(u),
-            _ => None,
-        };
+        let cached = source_uuid
+            .as_ref()
+            .and_then(|u| self.input.recalc.cached(u));
         if let (Some(s), Some(c)) = (source, &cached) {
             if self.c.flag(self.lists[s].list, None, &["HasSeals"])?
                 && self.has_type(s, "CanRapidFire")

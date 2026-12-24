@@ -5,6 +5,8 @@ import { engine } from "../app";
 import type { Config } from "../engine/types";
 import { ColorText, stripColors } from "./ColorText";
 import { ControlView } from "./Control";
+import { controlTip } from "./ControlTip";
+import { reportContext } from "./context";
 import { Answer, Select } from "./Field";
 import { Empty, Loading, useLoad } from "./load";
 
@@ -40,9 +42,16 @@ export function ConfigTab({ rev, act, setControl }: TabProps) {
                 <h3>
                   <ColorText text={sec.label} />
                 </h3>
-                {vars.map((v) => (
-                  <ControlView key={v.var} path={`config.${v.var}`} c={v} set={setControl} />
-                ))}
+                {vars.map((v) => {
+                  // The option used last is the selection; a click doesn't
+                  // focus every control in every browser, a change tells too
+                  const select = () => reportContext({ selection: { option: v.var } });
+                  return (
+                    <div key={v.var} class="config-option" onFocusIn={select} onChange={select}>
+                      <ControlView path={`config.${v.var}`} c={v} set={setControl} tip={controlTip(`config.${v.var}`, v.sel)} rev={rev} />
+                    </div>
+                  );
+                })}
               </section>
             );
           })}

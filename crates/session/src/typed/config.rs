@@ -35,7 +35,7 @@ fn val_json(v: &Val) -> J {
 }
 
 /// `tostring(v)`
-fn val_text(v: &Val) -> String {
+pub(super) fn val_text(v: &Val) -> String {
     match v {
         Val::Number(n) => lua::value::format_number(*n),
         v => v.text(),
@@ -43,7 +43,7 @@ fn val_text(v: &Val) -> String {
 }
 
 /// Lua's `a == b` on option values
-fn val_eq(a: &Val, b: &Val) -> bool {
+pub(super) fn val_eq(a: &Val, b: &Val) -> bool {
     match (a, b) {
         (Val::Bool(x), Val::Bool(y)) => x == y,
         (Val::Number(x), Val::Number(y)) => x == y,
@@ -223,7 +223,7 @@ impl TypedSession<'_> {
 
     /// Whether the option's rules pass on the sidebar's calculation (the
     /// control's `shownFuncs`)
-    fn config_rules_pass(&self, v: &ConfigVar) -> Result<bool> {
+    pub(super) fn config_rules_pass(&self, v: &ConfigVar) -> Result<bool> {
         let used = &self.sidebar()?.used;
         let main = &self.sidebar()?.main_skill;
         let input = &self.build.config.active().input;
@@ -362,6 +362,11 @@ impl TypedSession<'_> {
     /// `controls` of a custom modifier group (`configTab.<index>`) or one
     /// of its controls: `Some(None)` for one upstream does not have (which
     /// `controls` leaves out), `None` for a hidden group's
+    /// Add Mod Group and the custom modifier groups' controls, by index
+    pub(super) fn is_custom_block(name: &str) -> bool {
+        name == "customModsAddBlock" || name.starts_with(|c: char| c.is_ascii_digit())
+    }
+
     pub(super) fn custom_block_json(&self, name: &str) -> Option<Option<J>> {
         let index = name.split('.').next().unwrap_or(name);
         match index.parse::<usize>() {
@@ -546,7 +551,7 @@ impl TypedSession<'_> {
     }
 
     /// The option control's `tooltipText()`
-    fn config_tooltip(&self, v: &ConfigVar) -> Result<Option<String>> {
+    pub(super) fn config_tooltip(&self, v: &ConfigVar) -> Result<Option<String>> {
         if v.tooltip_fn {
             let out = &self.main.player;
             let get = |k: &str| {
@@ -573,6 +578,111 @@ impl TypedSession<'_> {
             }));
         }
         Ok(v.tooltip.clone())
+    }
+
+    /// `controlTooltip` of an option: its tooltip, and what toggling it or
+    /// selecting the drop-down's entry `index` changes
+    pub fn config_option_tooltip(&self, var: &str, index: Option<f64>) -> Result<J> {
+        use super::tooltip::{Outputs, Tooltip};
+        let v = self
+            .config_var(var)
+            .ok_or_else(|| format!("no control config.{var}"))?;
+        let mut tip = Tooltip::default();
+        let entry = index
+            .filter(|i| *i >= 1.0 && i.fract() == 0.0)
+            .and_then(|i| v.list.get(i as usize - 1));
+        // Its own `tooltipFunc`, else the tooltip's text
+        let kind = v.kind.as_deref().unwrap_or_default();
+        if !v.entry_tooltips.is_empty() {
+            let i = v
+                .list
+                .iter()
+                .position(|e| entry.is_some_and(|x| std::ptr::eq(x, e)));
+            let lines = i.and_then(|i| v.entry_tooltips.get(i)).ok_or_else(|| {
+                format!(
+                    "{}attempt to index local 'value' (a nil value)",
+                    super::UPSTREAM_ERROR
+                )
+            })?;
+            for (size, text) in lines {
+                match text {
+                    Some(t) => tip.add_line(*size, t),
+                    None => tip.add_separator(*size),
+                }
+            }
+        } else if v.hide_if_invalid {
+            // Never wrapped: no tooltip function
+            return Ok(tip.json());
+        } else if let Some(t) = self.config_tooltip(v)?.filter(|t| !t.is_empty()) {
+            tip.add_line(14.0, &t);
+        }
+        if v.hide_if_invalid {
+            return Ok(tip.json());
+        }
+        let show_all = self.config_ui.show_all && !show_all_excluded(v);
+        if !(self.config_rules_pass(v)? || show_all) && self.config_changed(var) {
+            tip.add_line(
+                14.0,
+                &format!(
+                    "{}This config option is conditional with missing source and is invalid.",
+                    super::tooltip::cc("NEGATIVE")
+                ),
+            );
+            return Ok(tip.json());
+        }
+        let cur = self.build.config.active().input.get(var).cloned();
+        let (to, what) = match kind {
+            "check" => {
+                let on = !matches!(cur, None | Some(Val::Bool(false)));
+                (Some(Val::Bool(!on)), "Toggling")
+            }
+            "list" => (entry.and_then(|e| e.1.clone()), "Selecting"),
+            _ => return Ok(tip.json()),
+        };
+        let same = match (&cur, &to) {
+            (Some(a), Some(b)) => val_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if same {
+            return Ok(tip.json());
+        }
+        tip.add_separator(10.0);
+        let mut other = self.build.clone();
+        let input = &mut std::sync::Arc::make_mut(&mut other.config)
+            .active_mut()
+            .input;
+        match to {
+            Some(to) => {
+                input.insert(var.into(), to);
+            }
+            None => {
+                input.remove(var);
+            }
+        }
+        other.build_config_mods(&self.data.game.config, &self.data.parser)?;
+        let data = self.data.calc_data();
+        let calc = engine::calculator::MiscCalculator::new(&self.build, &data)?;
+        let none = engine::calc_override::Override::default();
+        let new = calc.calculate_on(&other, &none, true)?;
+        let base = calc.base();
+        self.add_stat_compares(
+            &mut tip,
+            &Outputs {
+                player: &base.player,
+                minion: base.minion.as_ref(),
+            },
+            &Outputs {
+                player: &new.player,
+                minion: new.minion.as_ref(),
+            },
+            &format!("^7{what} this option will give you:"),
+            None,
+        )?;
+        // Nothing but the separator
+        if tip.json()["lines"].as_array().is_some_and(|l| l.len() == 1) {
+            tip = Tooltip::default();
+        }
+        Ok(tip.json())
     }
 
     /// `describeControl` of an option's control
@@ -837,8 +947,12 @@ impl TypedSession<'_> {
     /// The popups a build loaded after this one keeps open: upstream's
     /// popups belong to `main`, and the class change popup's Continue
     /// acts on whatever build is open
+    /// The item popups act on the build they came from and close with it;
+    /// upstream's stay open and change the build it dropped
     pub fn keep_popups(&mut self, prev: &TypedSession) {
-        self.ui.popups = prev.ui.popups.clone();
+        let open = prev.ui.popups.as_array().map_or(&[][..], Vec::as_slice);
+        let class = open.len().saturating_sub(prev.class_popups.len());
+        self.ui.popups = J::from(&open[class..]);
         self.class_popups = prev.class_popups.clone();
         self.last_minion = prev.last_minion.clone();
     }
@@ -916,7 +1030,7 @@ fn strip_escapes(s: &str) -> String {
 
 /// `configVisibility.isShowAllExcluded`: options Show All Configurations
 /// leaves hidden
-fn show_all_excluded(v: &ConfigVar) -> bool {
+pub(super) fn show_all_excluded(v: &ConfigVar) -> bool {
     if v.legacy
         || v.rules.iter().any(|(r, _)| {
             matches!(

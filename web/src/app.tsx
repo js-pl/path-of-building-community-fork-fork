@@ -21,6 +21,9 @@ import type { SetControl } from "./ui/Control";
 
 export const engine = new Engine();
 
+// The sidebar's controls the state leaves out
+const SIDEBAR_MORE = ["build.buildLoadouts", "build.mainSkillMinionLibrary"];
+
 // What every tab gets: the engine, an edit function that refreshes the
 // build state afterwards, and a revision that changes after every edit
 export type TabProps = {
@@ -89,8 +92,8 @@ export function App() {
   }, [error, notice, gone, !!state]);
 
   const refresh = useCallback(async () => {
-    const s = await engine.call<State>("state");
-    setState(s);
+    const [s, more] = await Promise.all([engine.call<State>("state"), engine.call<State["controls"]>("controls", { paths: SIDEBAR_MORE }).catch(() => ({}))]);
+    setState({ ...s, controls: { ...s.controls, ...more } });
     setRev((r) => r + 1);
   }, []);
 
@@ -279,7 +282,7 @@ export function App() {
         {tab === "History" ? <HistoryTab {...props} /> : null}
         {tab === "Agents" ? <AgentsTab {...props} /> : null}
       </main>
-      {state.popups.length ? <PopupView popup={state.popups[0]} act={act} /> : null}
+      {state.popups.length ? <PopupView key={`${state.popups.length} ${state.popups[0].title}`} popup={state.popups[0]} act={act} /> : null}
       {options ? <OptionsDialog onClose={() => setOptions(false)} /> : null}
     </div>
   );

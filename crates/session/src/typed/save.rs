@@ -741,7 +741,7 @@ impl TypedSession<'_> {
                             .a("skillId", gem.skill_id.clone())
                             .a("gemId", gem.gem.as_ref().map(|d| d.game_id.clone()))
                             .a("variantId", gem.gem.as_ref().map(|d| d.variant_id.clone()))
-                            .a("level", tostr(gem.level))
+                            .a("level", gem.level_text())
                             .a("quality", tostr(gem.quality))
                             .a("enabled", b(gem.enabled))
                             .a(
@@ -750,7 +750,10 @@ impl TypedSession<'_> {
                             )
                             .a(
                                 "enableGlobal2",
-                                global(gem.enable_global2, gem.count.is_none()),
+                                global(
+                                    gem.enable_global2,
+                                    gem.count.is_none() || gem.global2_unset,
+                                ),
                             )
                             .a("count", tostr(gem.count))
                             .a("skillPart", opt(gem.skill_part))
@@ -886,12 +889,14 @@ fn save_spec(spec: &engine::spec::PassiveSpec) -> X {
     ));
     x.push(url);
     let mut sockets = X::new("Sockets");
-    for (node, item) in &spec.jewels {
-        if *item > 0.0 {
+    let mut jewels: Vec<(u32, f64)> = spec.jewels.iter().map(|(k, v)| (k, *v)).collect();
+    jewels.sort_unstable_by_key(|(node, _)| *node);
+    for (node, item) in jewels {
+        if item > 0.0 {
             sockets.push(
                 X::new("Socket")
                     .a("nodeId", node.to_string())
-                    .a("itemId", n(*item)),
+                    .a("itemId", n(item)),
             );
         }
     }

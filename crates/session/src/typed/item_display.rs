@@ -214,7 +214,7 @@ impl<'d> TypedSession<'d> {
     }
 
     /// The editor's controls `layoutControls` lists for the display item
-    fn editor_controls(&self, item: &Item) -> Result<J> {
+    pub(super) fn editor_controls(&self, item: &Item) -> Result<J> {
         let mut l = Layout { ctls: Vec::new() };
         let tl = |o: usize| Some((Point::TopLeft, o, Point::TopLeft, false));
         let below = |o: usize| Some((Point::TopLeft, o, Point::BottomLeft, false));

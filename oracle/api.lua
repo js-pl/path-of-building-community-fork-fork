@@ -61,6 +61,7 @@ local function controlHosts()
 		configTab = b.configTab.controls,
 		party = b.partyTab.controls,
 		calcs = { },
+		compare = b.compareTab.controls,
 		popup = main.popups[1] and main.popups[1].controls or { },
 	}
 	for _, section in ipairs(b.calcsTab.sectionList) do
@@ -71,8 +72,14 @@ local function controlHosts()
 	return hosts
 end
 
+-- Brings the Compare tab up to date, as its draw does (defined below)
+local compareView
+
 local function findControl(path)
 	local host, name = path:match("^(%a+)%.(.+)$")
+	if host == "compare" then
+		compareView(name:match("Calcs") and "CALCS" or name:match("^cfg_") and "CONFIG" or nil)
+	end
 	local list = host and controlHosts()[host]
 	-- A control without a name by its index: "popup.1"
 	local function at(t, key)
@@ -1084,6 +1091,7 @@ function api.skills()
 			slot = group.slot,
 			enabled = group.enabled and true or false,
 			includeInFullDPS = group.includeInFullDPS and true or false,
+			imbuedSupport = group.imbuedSupport,
 			source = group.source,
 			gems = arrayOf(group.gemList, describeGem),
 		}
@@ -1676,6 +1684,439 @@ function api.setNotes(req)
 	local tab = build().notesTab
 	tab.controls.edit:SetText(req.text)
 	tab.modFlag = true
+	return { }
+end
+
+-- Compare tab: the builds imported to compare the open one with, and the
+-- tab's views as it draws them
+
+-- A viewport every view fits in
+local compareViewport = { x = 0, y = 0, width = 4000, height = 1e7 }
+
+-- What `CompareTab:Draw` does before it draws a view: the active build
+-- recalculated if it changed, its selectors filled
+function compareView(mode)
+	local tab = build().compareTab
+	tab.compareViewMode = mode or "SUMMARY"
+	local entry = tab:GetActiveCompare()
+	if not entry then
+		error("no comparison build", 0)
+	end
+	if entry.buildFlag then
+		entry:Rebuild()
+	end
+	tab:UpdateSetSelectors(entry)
+	if mode == "CALCS" then
+		tab:RefreshCalcsSkillControls(entry)
+	elseif mode == "CONFIG" then
+		-- The builds' options may have changed under the view's controls
+		tab.configNeedsRebuild = true
+		tab:LayoutConfigView(compareViewport, entry)
+	end
+	return tab, entry
+end
+
+-- What `f` draws, in order: texts and plain boxes, with their position,
+-- the boxes' colour and the viewport (by count, and where it starts); the
+-- cursor is away or where it is given
+local function drawn(f, cursorX, cursorY)
+	local saved = { DrawString, DrawImage, SetDrawColor, SetViewport, GetCursorPos }
+	local ops, viewport, top, color = { }, 0, 0, nil
+	DrawString = function(x, y, align, size, font, text)
+		t_insert(ops, { x = x, y = y, align = align, size = size, text = text, viewport = viewport, top = top })
+	end
+	DrawImage = function(handle, x, y, w, h)
+		if not handle then
+			t_insert(ops, { box = true, x = x, y = y, w = w, h = h, color = color, viewport = viewport, top = top })
+		end
+	end
+	SetDrawColor = function(r, g, b, a)
+		color = a and table.concat({ r, g, b, a }, ",") or nil
+	end
+	SetViewport = function(x, y)
+		viewport = viewport + 1
+		top = y or 0
+	end
+	GetCursorPos = function()
+		return cursorX or -1e6, cursorY or -1e6
+	end
+	local ok, err = pcall(f)
+	DrawString, DrawImage, SetDrawColor, SetViewport, GetCursorPos = unpack(saved)
+	if not ok then
+		error(err, 0)
+	end
+	return ops
+end
+
+function api.compareImport(req)
+	preloadTrees(req.xml)
+	return { imported = build().compareTab:ImportBuild(req.xml, req.label) }
+end
+
+local compareControls = {
+	"compareBuildSelect", "compareSpecSelect", "compareSkillSetSelect",
+	"compareItemSetSelect", "compareConfigSetSelect", "cmpSocketGroup",
+	"cmpMainSkill", "cmpSkillPart", "cmpStageCount", "cmpMineCount",
+	"cmpMinion", "cmpMinionSkill",
+}
+
+function api.compare()
+	local tab = build().compareTab
+	local out = {
+		name = tab:GetShortBuildName(build().buildName),
+		builds = arrayOf(tab.compareEntries, function(e) return e.label end),
+	}
+	if tab:GetActiveCompare() then
+		compareView()
+		out.active = tab.activeCompareIndex
+		out.controls = { }
+		for _, name in ipairs(compareControls) do
+			-- A hidden one keeps what another build left in it
+			local d = describeControl(tab.controls[name])
+			if d.shown then
+				out.controls["compare." .. name] = d
+			end
+		end
+	end
+	return out
+end
+
+-- The stats' rows as DrawSummary draws them: a stat's label, both values
+-- and the difference, with a gap where it leaves one
+function api.compareSummary()
+	local tab, entry = compareView("SUMMARY")
+	local stats = setmetatable({ }, { __jsontype = "array" })
+	local row, y
+	for _, t in ipairs(drawn(function() tab:DrawSummary(compareViewport, entry) end)) do
+		if t.text == "^7Compare Power Report" then
+			break
+		elseif t.text and t.viewport == 2 then
+			if t.y ~= y then
+				if t.y > (y and y + 17 or 0) then
+					t_insert(stats, { gap = true })
+				end
+				y = t.y
+				row = { }
+				t_insert(stats, row)
+			end
+			t_insert(row, t.text)
+		end
+	end
+	return { stats = stats }
+end
+
+-- The socket groups as DrawSkills pairs and aligns them: each side's header
+-- and gems, with the rows it highlights when a gem is hovered
+function api.compareSkills()
+	local tab, entry = compareView("SKILLS")
+	local function draw(x, y)
+		return drawn(function() tab:DrawSkills(compareViewport, entry) end, x, y)
+	end
+	local pairList = setmetatable({ }, { __jsontype = "array" })
+	local pair = { }
+	local rows = { }
+	for _, op in ipairs(draw()) do
+		if op.viewport == 1 then
+			if op.box and op.w == compareViewport.width then
+				pair = { }
+			elseif op.text then
+				local side = op.x == 28 and "p" or "c"
+				if op.size == 18 then
+					if not next(pair) then
+						t_insert(pairList, pair)
+					end
+					pair[side] = { label = op.text, gems = setmetatable({ }, { __jsontype = "array" }) }
+				else
+					local gems = pair[side].gems
+					local gem = { text = op.text }
+					t_insert(gems, gem)
+					t_insert(rows, { op = op, gem = gem, index = #gems })
+				end
+			end
+		end
+	end
+	for _, row in ipairs(rows) do
+		local lit = { }
+		for _, op in ipairs(draw(row.op.x + 0.5, row.op.top + row.op.y + 1)) do
+			if op.box and op.color == "0.33,1,0.33,0.25" then
+				lit[op.x .. "," .. op.y] = true
+			end
+		end
+		for _, other in ipairs(rows) do
+			if other ~= row and lit[other.op.x .. "," .. other.op.y] then
+				row.gem.links = row.gem.links or { }
+				t_insert(row.gem.links, other.index)
+			end
+		end
+	end
+	return { pairs = pairList }
+end
+
+-- The configuration view's sections with their options, as it lays them
+-- out: both builds' controls, and whether the option differs
+function api.compareConfig(req)
+	local tab = build().compareTab
+	tab.configToggle = req.showAll and true or false
+	tab.controls.configSearchEdit.buf = req.search or ""
+	compareView("CONFIG")
+	local function option(control)
+		local d = describeControl(control)
+		return { state = d.state, text = d.text, list = d.list, sel = d.sel, tooltip = d.tooltip }
+	end
+	local sections = arrayOf(tab.configSectionLayout, function(section)
+		return {
+			label = section.name,
+			col = section.col,
+			diffs = section.diffCount,
+			rows = arrayOf(section.rows, function(row)
+				local varData = row.ctrlInfo.varData
+				return {
+					var = varData.var,
+					label = varData.label or varData.var,
+					diff = row.isDiff or nil,
+					p = option(row.ctrlInfo.primaryControl),
+					c = option(row.ctrlInfo.compareControl),
+				}
+			end),
+		}
+	end)
+	tab.configToggle = false
+	tab.controls.configSearchEdit.buf = ""
+	return { sections = sections }
+end
+
+local calcsSelectors = {
+	"SocketGroup", "MainSkill", "SkillPart", "StageCount", "MineCount",
+	"ShowMinion", "Minion", "MinionSkill", "Mode",
+}
+
+-- The calcs view as it draws it: the skill selectors, the buffs and curses,
+-- and the sections. Each row's label is replaced by its place in
+-- CalcSections while it draws.
+function api.compareCalcs(req)
+	local tab, entry = compareView("CALCS")
+	local out = { controls = { }, info = setmetatable({ }, { __jsontype = "array" }) }
+	for _, side in ipairs({ "primCalcs", "cmpCalcs" }) do
+		for _, name in ipairs(calcsSelectors) do
+			local d = describeControl(tab.controls[side .. name])
+			if d.shown then
+				out.controls["compare." .. side .. name] = d
+			end
+		end
+	end
+	local labels = { }
+	for si, section in ipairs(tab.calcSections) do
+		for ui, sub in ipairs(section[5]) do
+			t_insert(labels, { sub, sub.label })
+			sub.label = " " .. si .. "," .. ui
+			for ri, row in ipairs(sub.data) do
+				if row.label then
+					t_insert(labels, { row, row.label })
+					row.label = " " .. si .. "," .. ui .. "," .. ri
+				end
+			end
+		end
+	end
+	tab.calcsShowOnlyDifferences = req.onlyDifferences and true or false
+	local ok, ops = pcall(drawn, function()
+		tab.calcsSkillHeaderHeight = tab:LayoutCalcsSkillControls(compareViewport, entry)
+		tab:DrawCalcs(compareViewport, entry)
+	end)
+	tab.calcsShowOnlyDifferences = false
+	for _, l in ipairs(labels) do
+		l[1].label = l[2]
+	end
+	if not ok then
+		error(ops, 0)
+	end
+	local breakdowns = { ["Aura/Buff Skills"] = "SkillBuffs", ["Curses/Debuffs"] = "SkillDebuffs" }
+	local sections = setmetatable({ }, { __jsontype = "array" })
+	local section, sub, row, info, lastIndex, labelX
+	for _, op in ipairs(ops) do
+		if not op.text then
+			-- A box
+		elseif op.viewport == 0 then
+			local side = op.x == 4 and "p" or "c"
+			local text = op.text:match("^%^7(.*)$")
+			local label, rest
+			for _, l in ipairs({ "Aura/Buff Skills", "Combat Buffs", "Curses/Debuffs" }) do
+				if text and text:sub(1, #l + 2) == l .. ": " then
+					label, rest = l, text:sub(#l + 3)
+				end
+			end
+			if label then
+				if not info or info.label ~= label then
+					info = { label = label, breakdown = breakdowns[label] }
+					t_insert(out.info, info)
+				end
+				info[side] = rest
+			elseif info and text then
+				info[side] = info[side] .. " " .. text
+			end
+		elseif op.align == "RIGHT_X" then
+			local si, ui, ri = op.text:match(" (%d+),(%d+),(%d+)%^7:$")
+			si, ui, ri = tonumber(si), tonumber(ui), tonumber(ri)
+			local def = tab.calcSections[si][5][ui].data[ri]
+			row = { label = def.label, color = def.color, bg = def.bgCol, cell = { si, ui, ri } }
+			labelX = op.x
+			t_insert(sub.rows, row)
+		elseif op.text:match("^%^7 %d+,%d+:$") and op.size == 16 then
+			local si, ui = op.text:match(" (%d+),(%d+):$")
+			si, ui = tonumber(si), tonumber(ui)
+			local def = tab.calcSections[si]
+			if si ~= lastIndex then
+				lastIndex = si
+				section = { id = def[2], group = def[3], color = def[4], subs = { } }
+				t_insert(sections, section)
+			end
+			sub = { label = def[5][ui].label, rows = setmetatable({ }, { __jsontype = "array" }) }
+			row = nil
+			t_insert(section.subs, sub)
+		elseif not row then
+			local p, c = op.text:match("^" .. colorCodes.POSITIVE:gsub("%^", "%%^") .. "(.*)  %^8|  " .. colorCodes.WARNING:gsub("%^", "%%^") .. "(.*)$")
+			sub.extra = { p, c }
+		else
+			row[op.x - labelX < 100 and "p" or "c"] = op.text:match("^%^7(.*)$")
+		end
+	end
+	out.sections = sections
+	return out
+end
+
+function api.compareCalcsTooltip(req)
+	local tab, entry = compareView("CALCS")
+	local row = tab.calcSections[req.cell[1]][5][req.cell[2]].data[req.cell[3]]
+	tab.calcsTooltip:Clear()
+	tab.calcsTooltip.updateParams = nil
+	drawn(function()
+		tab:DrawCalcsTooltip(row[1], row.label, 0, 0, 10, 10, compareViewport, entry)
+	end)
+	return { lines = tooltipLines(tab.calcsTooltip) }
+end
+
+-- The panel of a build's buffs or curses, its rows by column
+function api.compareBuffs(req)
+	local tab, entry = compareView("CALCS")
+	local b = req.compare and entry or build()
+	local ops = drawn(function()
+		require("Classes.CompareCalcsHelpers").DrawSkillBreakdownPanel(b, req.key, "", 0, 0, 10, 10, compareViewport)
+	end)
+	local rows = setmetatable({ }, { __jsontype = "array" })
+	local columns, count, row, y = { }, 0, nil, nil
+	for _, op in ipairs(ops) do
+		if op.text and op.size == 16 then
+			count = count + 1
+			columns[op.x] = count
+		elseif op.text then
+			if op.y ~= y then
+				y = op.y
+				row = { "", "", "", "" }
+				t_insert(rows, row)
+			end
+			row[columns[op.x]] = op.text:match("^%^7(.*)$")
+		end
+	end
+	return { rows = rows }
+end
+
+-- Draws the items view, expanded or not, and gives what it draws by row:
+-- the label, the difference, each side's texts and the buttons
+local function compareItemRows(expanded, x, y)
+	local tab, entry = compareView("ITEMS")
+	tab.itemsExpandedMode = expanded
+	tab.itemTooltip:Clear()
+	local ops = drawn(function() tab:DrawItems(compareViewport, entry) end, x, y)
+	local rows = { }
+	local row
+	for _, op in ipairs(ops) do
+		if op.text and op.viewport == 1 then
+			if op.x == 10 and op.size == 16 then
+				if op.text ~= "^7-- Jewels --" then
+					row = { label = op.text, p = { }, c = { }, buttons = { } }
+					t_insert(rows, row)
+				end
+			elseif op.align == "CENTER_X" then
+				t_insert(row.buttons, op)
+			elseif op.size == 14 and not row.diff then
+				row.diff = op.text
+			else
+				t_insert(op.x < tab.itemsColWidth and row.p or row.c, op)
+			end
+		end
+	end
+	local jewels = tab:GetJewelComparisonSlots(entry)
+	for i, r in ipairs(rows) do
+		local jewel = jewels[i - #rows + #jewels]
+		r.slot = jewel and jewel.pSlotName or r.label:match("^%^7(.-):")
+		r.node = jewel and jewel.nodeId
+	end
+	return rows, tab
+end
+
+-- The sockets' labels, which the Items tab's draw keeps up to date
+local function updateCompareSockets()
+	local _, entry = compareView("ITEMS")
+	build().itemsTab:UpdateSockets()
+	entry.itemsTab:UpdateSockets()
+end
+
+function api.compareItems()
+	updateCompareSockets()
+	local compact = compareItemRows(false)
+	local slots = setmetatable({ }, { __jsontype = "array" })
+	for i, r in ipairs((compareItemRows(true))) do
+		local short = compact[i]
+		local out = { label = short.label:match("^%^7(.*):$"), slot = r.slot, node = r.node, diff = r.diff }
+		for _, b in ipairs(short.buttons) do
+			if b.text:lower():match("missing") then
+				out.missing = true
+			end
+		end
+		for _, side in ipairs({ "p", "c" }) do
+			if r[side][1].text ~= "^8(empty)" then
+				local d = { name = r[side][1].text, lines = setmetatable({ }, { __jsontype = "array" }) }
+				for k = 2, #r[side] do
+					t_insert(d.lines, r[side][k].text)
+				end
+				if short[side][1].text ~= d.name then
+					d.unallocated = true
+				end
+				out[side] = d
+			end
+		end
+		t_insert(slots, out)
+	end
+	return { slots = slots }
+end
+
+-- The tooltip the items view shows with the cursor at what `at` picks of a
+-- slot's row
+local function compareRowTooltip(slot, at)
+	updateCompareSockets()
+	for _, r in ipairs((compareItemRows(false))) do
+		if r.slot == slot then
+			local op = at(r)
+			if not op then
+				break
+			end
+			local _, tab = compareItemRows(false, op.x, op.top + op.y + 1)
+			return { lines = tooltipLines(tab.itemTooltip) }
+		end
+	end
+	error("no item in " .. tostring(slot), 0)
+end
+
+function api.compareItemTooltip(req)
+	return compareRowTooltip(req.slot, function(r) return (req.compare and r.c or r.p)[1] end)
+end
+
+function api.compareEquipTooltip(req)
+	return compareRowTooltip(req.slot, function(r) return r.buttons[3] end)
+end
+
+function api.compareCopyItem(req)
+	local tab, entry = compareView("ITEMS")
+	tab:CopyCompareItemToPrimary(req.slot, entry, req.use)
 	return { }
 end
 

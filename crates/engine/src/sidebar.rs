@@ -60,6 +60,8 @@ pub struct DisplaySkill {
 /// shows it
 #[derive(Clone, Debug, PartialEq)]
 pub struct EffectInfo {
+    /// The granted effect's id
+    pub id: String,
     pub name: String,
     pub color: Option<f64>,
     pub level: Option<f64>,
@@ -71,6 +73,7 @@ pub struct EffectInfo {
 impl EffectInfo {
     fn of(e: &crate::calc_skills::SkillEffect) -> EffectInfo {
         EffectInfo {
+            id: e.granted_effect.id.clone(),
             name: e.granted_effect.name.clone(),
             color: e.granted_effect.color,
             level: e.level,
@@ -91,6 +94,8 @@ pub struct Sidebar {
     /// `env.mainSocketGroup`
     pub main_socket_group: usize,
     pub item_warnings: ItemWarnings,
+    /// Whether each socketed jewel is over its limit, by item id
+    pub over_limit: Vec<(i64, bool)>,
     /// The player's `Condition:AspectOfTheSpiderActive`, then Cat's
     /// Agility or Stealth, then Avian's Flight or Might
     pub aspects: [bool; 3],
@@ -562,6 +567,7 @@ pub(crate) fn collect(p: &Perform) -> Result<Sidebar> {
         groups,
         main_socket_group: p.env.skills.main_socket_group,
         item_warnings: p.env.setup.items.warnings.clone(),
+        over_limit: p.env.setup.items.over_limit.clone(),
         aspects: aspects(PLAYER)?,
         minion_aspects: match p.minion_actor() {
             Some(a) => aspects(a)?,

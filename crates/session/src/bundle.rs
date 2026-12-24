@@ -53,10 +53,13 @@ pub fn decode_timeless(files: &Files) -> Result<engine::timeless::Timeless, Stri
     let luts = files.clone();
     let loader = move |name: &str| {
         let path = timeless_lut_path(name);
-        let packed = luts.get(&path)?;
-        let lut = miniz_oxide::inflate::decompress_to_vec_zlib(&packed).ok();
+        let packed = luts
+            .get(&path)
+            .ok_or_else(|| format!("missing data file {path}"))?;
+        let lut = miniz_oxide::inflate::decompress_to_vec_zlib(&packed)
+            .map_err(|e| format!("{path}: not a zlib stream: {e:?}"))?;
         luts.remove(&path);
-        lut
+        Ok(lut)
     };
     engine::timeless::Timeless::decode(&raw, Box::new(loader))
         .map_err(|e| format!("{TIMELESS}: {e}"))

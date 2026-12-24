@@ -12,7 +12,7 @@
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::display_stats::{MAGIC, NORMAL, RARE, RELIC, UNIQUE};
-use super::{NOT_PORTED, Result, TypedSession};
+use super::{NOT_PORTED, Result, TypedSession, UPSTREAM_ERROR};
 use engine::item::{Item, ModLine};
 use serde_json::{Value as J, json};
 
@@ -146,16 +146,11 @@ fn set_sel(cur: &mut usize, sel: f64, len: usize) -> bool {
 impl<'d> TypedSession<'d> {
     /// Whether the front popup is one of the item editor's
     pub fn has_item_popup(&self) -> bool {
-        !self.editor.popups.is_empty() && self.class_popups_open() == 0
-    }
-
-    /// The other popups, behind the item popups
-    pub(super) fn class_popups_open(&self) -> usize {
-        self.ui.popups.as_array().map_or(0, Vec::len) - self.editor.described
+        !self.editor.popups.is_empty()
     }
 
     /// `data.itemBaseLists[data.itemBaseTypeList[typ]]`
-    fn base_list(&self, typ: usize) -> &[String] {
+    pub(super) fn base_list(&self, typ: usize) -> &[String] {
         self.data
             .game
             .item_base_lists
@@ -165,11 +160,6 @@ impl<'d> TypedSession<'d> {
 
     /// `ItemsTab:CraftItem()`: opens Craft Item with the last choices
     pub fn craft_item(&mut self) -> Result<J> {
-        if self.class_popups_open() > 0 {
-            return Err(format!(
-                "{NOT_PORTED}: crafting with a class change popup open"
-            ));
-        }
         let (rarity, typ, base) = self.editor.last_craft.unwrap_or((3, 1, 1));
         self.editor.popups.insert(
             0,
@@ -194,7 +184,7 @@ impl<'d> TypedSession<'d> {
     }
 
     /// The `ItemsTab.lua` raw of Edit Item Text (`buildRaw`)
-    fn edit_text_raw(rarity: usize, edit: &str) -> String {
+    pub(super) fn edit_text_raw(rarity: usize, edit: &str) -> String {
         if engine::pat::is_match(edit, "^Item Class: .*\nRarity: ")
             || engine::pat::is_match(edit, "^Rarity: ")
         {
@@ -209,20 +199,21 @@ impl<'d> TypedSession<'d> {
     pub fn item_popup_control(&mut self, req: &J) -> Result<J> {
         let path = req["path"].as_str().unwrap_or("");
         let name = path.strip_prefix("popup.").unwrap_or(path);
-        let list_click = match self.editor.popups.first() {
-            Some(ItemPopup::ManageSets(m)) => {
-                name.split('.').next() == Some(m.kind_list()) || name.starts_with("sharedList")
-            }
-            Some(ItemPopup::ManageSpecs(_) | ItemPopup::ManageLoadouts(_)) => {
-                name.split('.').next() == Some("1")
-            }
-            Some(ItemPopup::SpectreLibrary(_)) => {
-                name.starts_with("list") || name.starts_with("source")
-            }
-            Some(ItemPopup::FindTimeless(_)) => name == "searchResults",
-            Some(ItemPopup::ModBrowser(_)) => name == "listControl",
-            _ => false,
-        };
+        // `SetSel` or `SelectIndex` comes before a click
+        let list_click = !req["sel"].is_null()
+            || match self.editor.popups.first() {
+                Some(ItemPopup::ManageSets(m)) => {
+                    name.split('.').next() == Some(m.kind_list()) || name.starts_with("sharedList")
+                }
+                Some(ItemPopup::ManageSpecs(_) | ItemPopup::ManageLoadouts(_)) => {
+                    name.split('.').next() == Some("1")
+                }
+                Some(ItemPopup::SpectreLibrary(_)) => {
+                    name.starts_with("list") || name.starts_with("source")
+                }
+                Some(ItemPopup::ModBrowser(_)) => name == "listControl",
+                _ => false,
+            };
         if req["click"].as_bool() == Some(true) && !list_click {
             return self.item_popup_button(name);
         }
@@ -552,6 +543,15 @@ impl<'d> TypedSession<'d> {
                 self.editor.last_craft = Some((rarity, typ, base));
             }
             (ItemPopup::EditText { rarity, edit, .. }, "save") => {
+                let raw = Self::edit_text_raw(rarity, &edit);
+                let valid = Item::new(&self.data.item_context(), &raw, None, false)
+                    .is_ok_and(|i| i.base.is_some());
+                if !valid && !self.has_display_item() {
+                    // `self.displayItem.id = id`, the button disabled
+                    return Err(format!(
+                        "{UPSTREAM_ERROR}attempt to index field 'displayItem' (a nil value)"
+                    ));
+                }
                 let id = self.display_item_id();
                 let raw = Self::edit_text_raw(rarity, &edit);
                 // `CreateDisplayItemFromRaw(raw, not self.displayItem)`
@@ -640,7 +640,7 @@ impl<'d> TypedSession<'d> {
     }
 
     /// `makeItem(base)` of `CraftItem`
-    fn make_item(&self, name: &str, rarity: usize, title: &str) -> Result<Item> {
+    pub(super) fn make_item(&self, name: &str, rarity: usize, title: &str) -> Result<Item> {
         let data = &self.data.game.items;
         let base = data
             .base(name)
@@ -750,23 +750,6 @@ impl<'d> TypedSession<'d> {
         self.editor.described = all.len();
         all.extend(others);
         self.ui.popups = J::Array(all);
-    }
-
-    /// The names of a popup's inputs and buttons
-    pub(super) fn describe_item_popup_names(&self, popup: &ItemPopup) -> Vec<String> {
-        let d = self.describe_item_popup(popup);
-        let mut out: Vec<String> = Vec::new();
-        for c in d["controls"].as_array().into_iter().flatten() {
-            if let Some(p) = c["path"].as_str() {
-                out.push(p.trim_start_matches("popup.").to_string());
-            }
-        }
-        for b in d["buttons"].as_array().into_iter().flatten() {
-            if let Some(n) = b["name"].as_str() {
-                out.push(n.to_string());
-            }
-        }
-        out
     }
 
     fn describe_item_popup(&self, popup: &ItemPopup) -> J {

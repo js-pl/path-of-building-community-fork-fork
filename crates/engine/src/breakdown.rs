@@ -83,6 +83,16 @@ fn pad(sign: &str, digits: &str, width: Option<usize>, flags: &str, zero_ok: boo
     }
 }
 
+/// A number as `%d` takes it: what is no 64-bit integer (`nan` too) is the
+/// lowest one
+fn int(x: f64) -> i64 {
+    if x.abs() < 9223372036854775808.0 {
+        x as i64
+    } else {
+        i64::MIN
+    }
+}
+
 /// `string.format(fmt, ...)`: `%d`, `%f`, `%g`, `%e`, `%s` and `%%` with
 /// flags, width and precision, as the Lua runtime formats them
 pub fn lua_format(fmt: &str, args: &[Arg]) -> String {
@@ -158,8 +168,8 @@ pub fn lua_format(fmt: &str, args: &[Arg]) -> String {
             }
             (b'd' | b'i', a) => {
                 let v = match a {
-                    Arg::Num(n) => n as i64,
-                    Arg::Str(s) => crate::pat::to_number(s).unwrap_or(0.0) as i64,
+                    Arg::Num(n) => int(n),
+                    Arg::Str(s) => int(crate::pat::to_number(s).unwrap_or(0.0)),
                 };
                 let mut b = v.unsigned_abs().to_string();
                 if let Some(p) = prec

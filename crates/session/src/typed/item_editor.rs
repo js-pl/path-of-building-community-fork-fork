@@ -610,7 +610,7 @@ impl<'d> TypedSession<'d> {
             let rebuild = old.cluster_jewel_size_index.is_some()
                 || cluster
                 || old.base_name.as_deref() == Some("Timeless Jewel");
-            if rebuild && self.build.spec.jewels.values().any(|j| *j == id) {
+            if rebuild && self.build.spec.jewels.iter().any(|(_, j)| *j == id) {
                 let b = &mut self.build;
                 Arc::make_mut(&mut b.spec)
                     .rebuild_cluster_jewel_graphs(&b.items, &self.data.game.items)?;

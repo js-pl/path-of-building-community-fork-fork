@@ -189,7 +189,7 @@ impl Row {
 }
 
 /// `matchFlags(flag, notFlag, skillFlags)`
-fn match_flags(s: &Stat, skill: &SkillInfo) -> bool {
+pub(super) fn match_flags(s: &Stat, skill: &SkillInfo) -> bool {
     s.flag.is_none_or(|f| skill.flag(f)) && s.not_flag.is_none_or(|f| !skill.flag(f))
 }
 
@@ -551,6 +551,9 @@ impl TypedSession<'_> {
     /// Whether it changed the level, which the next frame calculates
     /// with again
     pub(super) fn estimate_progress(&mut self) -> Result<bool> {
+        if self.entry {
+            return Ok(false);
+        }
         let level = self.estimated_level();
         if self.build.info.character_level_auto_mode && self.build.info.character_level != level {
             let data = self.data;
@@ -712,7 +715,10 @@ impl TypedSession<'_> {
         let gi = (main_group as usize)
             .checked_sub(1)
             .filter(|&g| g < groups.len());
-        let gi = gi.ok_or("attempt to index a nil value (local 'mainSocketGroup')")?;
+        // A comparison build's controls (`CompareEntry`'s) take the first
+        let gi = gi
+            .or(self.entry.then_some(0))
+            .ok_or("attempt to index a nil value (local 'mainSocketGroup')")?;
         let group = &groups[gi];
         let display = sb.groups.get(gi).map_or(&[][..], |v| v);
         let mut main_active = if calcs {
@@ -786,7 +792,7 @@ impl TypedSession<'_> {
                             g.skill_stage_count
                         }
                     })
-                    .or(skill.stages_max)
+                    .or(skill.stages_max.filter(|_| !self.entry))
                     .or(min)
                     .unwrap_or(1.0);
                 c.stage.text = engine::pat::num(n);
@@ -815,7 +821,7 @@ impl TypedSession<'_> {
                         g.skill_stage_count
                     }
                 })
-                .or(skill.stages_max)
+                .or(skill.stages_max.filter(|_| !self.entry))
                 .or(skill.stages_min)
                 .unwrap_or(1.0);
             c.stage.text = engine::pat::num(n);
@@ -862,6 +868,9 @@ impl TypedSession<'_> {
                         .unwrap_or_default();
                     labels.push(name.to_string());
                     entries.push(MinionEntry::Minion(id.clone()));
+                }
+                if self.entry {
+                    c.minion.sel = 1.0;
                 }
                 if let Some(id) = src.and_then(|g| {
                     if calcs {
@@ -918,12 +927,7 @@ impl TypedSession<'_> {
                 .items
                 .get(&(id as i64))
                 .map(|i| (i.name.clone(), ds::rarity_color(&i.rarity))),
-            Some(ExplodeSource::Node(id)) => self
-                .build
-                .spec
-                .index
-                .get(&id)
-                .map(|&i| (self.build.spec.tree_node(i).dn.to_string(), ds::NORMAL)),
+            Some(ExplodeSource::Node(id)) => self.source_node_name(id).map(|n| (n, ds::NORMAL)),
             None => None,
         };
         match named {

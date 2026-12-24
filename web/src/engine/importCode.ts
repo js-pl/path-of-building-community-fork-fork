@@ -1,8 +1,11 @@
 // What the user gave to import: a build code, as upstream's import tab
-// checks it while it is typed (importCodeHandle), the XML of a build, or
-// one of this app's links with the code after `#build=`.
+// checks it while it is typed (importCodeHandle), the XML of a build, one
+// of this app's links with the code after `#build=`, or a link to a build
+// on another site, to download first.
 
-export type Import = { valid: true; detail: string; args: { code: string } | { xml: string } } | { valid: false; detail: string };
+import { type BuildLink, buildLink } from "./buildSites.ts";
+
+export type Import = { valid: true; detail: string; args: { code: string } | { xml: string } | { link: BuildLink } } | { valid: false; detail: string };
 
 const bad: Import = { valid: false, detail: "Invalid input" };
 
@@ -25,6 +28,8 @@ export async function readImport(text: string): Promise<Import | null> {
   let t = text.trim();
   if (!t) return null;
   if (t.startsWith("<")) return isBuild(t) ? { valid: true, detail: "XML is valid", args: { xml: t } } : bad;
+  const site = buildLink(t);
+  if (site) return { valid: true, detail: `URL is valid (${site.label})`, args: { link: site } };
   const link = t.match(/#build=(\S+)$/);
   if (link) {
     try {

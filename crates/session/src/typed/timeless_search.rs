@@ -397,10 +397,7 @@ impl<'d> TypedSession<'d> {
 
     /// `buildMods()`: the node drop-down's entries for the jewel type
     fn timeless_mods(&self, jewel: usize) -> Result<Vec<ModEntry>> {
-        let t = self
-            .data
-            .timeless()
-            .ok_or_else(|| format!("{NOT_PORTED}: timeless jewels without their data"))?;
+        let t = self.data.timeless()?;
         let name = JEWEL_TYPES[jewel - 1].1;
         let prefix = format!("^{name}_.+");
         let mut mods = Vec::new();
@@ -544,10 +541,7 @@ impl<'d> TypedSession<'d> {
 
     /// `abyssAscendancyOptions` after Any
     fn timeless_abyss_options(&self) -> Result<Vec<(String, String)>> {
-        let t = self
-            .data
-            .timeless()
-            .ok_or_else(|| format!("{NOT_PORTED}: timeless jewels without their data"))?;
+        let t = self.data.timeless()?;
         let mut out: Vec<(String, String)> = t
             .nodes
             .iter()
@@ -812,7 +806,7 @@ impl<'d> TypedSession<'d> {
     /// `getLegionStatLabels(legionPassive)` of the node with this id, in
     /// the legion nodes then the additions
     fn timeless_stat_labels(&self, jewel: usize, id: &str) -> (usize, String, String) {
-        let Some(t) = self.data.timeless() else {
+        let Ok(t) = self.data.timeless() else {
             return (0, "None".into(), "None".into());
         };
         let labels = |l: &engine::timeless::LegionNode| {
@@ -1390,7 +1384,7 @@ impl<'d> TypedSession<'d> {
                             n.reminder_text.as_deref(),
                             n.flavour_text.as_deref(),
                         );
-                    } else if let Some(t) = self.data.timeless()
+                    } else if let Ok(t) = self.data.timeless()
                         && let Some(l) = t
                             .nodes
                             .iter()
@@ -1477,9 +1471,7 @@ impl<'d> TypedSession<'d> {
                 Some(i) => {
                     // The legion node (`value.node`)
                     let (_, id) = &self.timeless_abyss_options()?[i - 2];
-                    let t = self.data.timeless().ok_or_else(|| {
-                        format!("{NOT_PORTED}: timeless jewels without their data")
-                    })?;
+                    let t = self.data.timeless()?;
                     let l = t
                         .nodes
                         .iter()

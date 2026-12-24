@@ -26,10 +26,16 @@ pub struct GemInstance {
     /// The granted effect of a skill no gem grants (from an item)
     pub granted_effect: Option<Arc<GrantedEffect>>,
     pub level: Option<f64>,
+    /// The level of a gem typing in the slot after the last one added, until
+    /// it has one: the name of the default gem level
+    pub level_name: Option<&'static str>,
     pub quality: Option<f64>,
     pub enabled: bool,
     pub enable_global1: bool,
     pub enable_global2: bool,
+    /// `enableGlobal2` is nil: a gem the count of the slot after the last
+    /// one added
+    pub global2_unset: bool,
     /// `nil` for the gems of skills the calculations add
     pub count: Option<f64>,
     pub skill_part: Option<f64>,
@@ -75,6 +81,15 @@ pub enum ExplodeSource {
 }
 
 impl GemInstance {
+    /// `tostring(gemInstance.level)`
+    pub fn level_text(&self) -> String {
+        match (self.level, self.level_name) {
+            (Some(l), _) => pat::num(l),
+            (None, Some(name)) => name.into(),
+            (None, None) => "nil".into(),
+        }
+    }
+
     /// The granted effect of the gem or skill
     pub fn effect(&self) -> Option<&Arc<GrantedEffect>> {
         self.granted_effect
@@ -337,7 +352,11 @@ impl Skills {
             self.skill_set_order_list[0]
         };
         self.active_skill_set_id = id;
-        // RebuildImbuedSupportBySlot
+        self.rebuild_imbued_support(data);
+    }
+
+    /// `RebuildImbuedSupportBySlot()`
+    pub fn rebuild_imbued_support(&mut self, data: &SkillData) {
         let mut imbued = HashMap::new();
         for group in self.socket_group_list() {
             if let (Some(slot), Some(support)) = (&group.slot, &group.imbued_support)

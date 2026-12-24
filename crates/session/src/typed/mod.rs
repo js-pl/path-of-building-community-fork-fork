@@ -5,7 +5,12 @@
 
 mod build_controls;
 mod calcs;
+mod compare;
+mod compare_config;
+mod compare_items;
+mod compare_skills;
 mod config;
+mod control_info;
 pub mod display_stats;
 mod gem_select;
 mod gem_slots;
@@ -94,9 +99,13 @@ pub struct TypedData {
     /// The jewel sockets of the latest tree
     socket_ids: Vec<u32>,
     trees: Mutex<HashMap<String, &'static PassiveTree>>,
+    latest_tree: &'static PassiveTree,
     source: Box<TreeSource>,
     /// Makes the timeless jewels' data, once a build needs it
     timeless_source: Option<Box<TimelessSource>>,
+    /// Whether data files can be missing until the caller adds them, and
+    /// an edit that needs one fails and is asked again
+    pub(crate) lazy_files: bool,
     /// The timeless jewels' data, once made (a source that fails, as on
     /// a missing data file, is asked again next time)
     timeless: Mutex<Option<std::sync::Arc<engine::timeless::Timeless>>>,
@@ -114,25 +123,28 @@ pub type TimelessSource = dyn Fn(&ModParser) -> Result<engine::timeless::Timeles
 
 impl TypedData {
     pub fn new(game: GameData, parser: ModParser, source: Box<TreeSource>) -> Result<TypedData> {
-        let data = TypedData {
-            game,
-            parser,
-            socket_ids: Vec::new(),
-            trees: Mutex::default(),
-            source,
-            timeless_source: None,
-            timeless: Default::default(),
-            item_dbs: Default::default(),
-            unique_titles: Default::default(),
-        };
-        let latest = data.tree(data.game.latest_tree_version())?;
-        let socket_ids = latest
+        let version = game.latest_tree_version();
+        let latest_tree: &'static PassiveTree = Box::leak(Box::new(source(version, &parser)?));
+        let trees = HashMap::from([(version.to_string(), latest_tree)]);
+        let socket_ids = latest_tree
             .nodes
             .iter()
             .filter(|n| n.kind == NodeType::Socket)
             .map(|n| n.id)
             .collect();
-        Ok(TypedData { socket_ids, ..data })
+        Ok(TypedData {
+            game,
+            parser,
+            socket_ids,
+            trees: Mutex::new(trees),
+            latest_tree,
+            source,
+            timeless_source: None,
+            lazy_files: false,
+            timeless: Default::default(),
+            item_dbs: Default::default(),
+            unique_titles: Default::default(),
+        })
     }
 
     /// Reads the data from its binary form in a data bundle
@@ -166,6 +178,7 @@ impl TypedData {
         data.timeless_source = Some(Box::new(move |_: &ModParser| {
             crate::bundle::decode_timeless(&timeless)
         }));
+        data.lazy_files = true;
         Ok(data)
     }
 
@@ -198,16 +211,19 @@ impl TypedData {
         Ok(tree)
     }
 
-    /// The timeless jewels' data, if the session has a source of it
-    fn timeless(&self) -> Option<std::sync::Arc<engine::timeless::Timeless>> {
+    /// The timeless jewels' data
+    fn timeless(&self) -> Result<std::sync::Arc<engine::timeless::Timeless>> {
         let mut timeless = self.timeless.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(t) = &*timeless {
-            return Some(t.clone());
+            return Ok(t.clone());
         }
-        let f = self.timeless_source.as_ref()?;
-        let t = std::sync::Arc::new(f(&self.parser).ok()?);
+        let f = self
+            .timeless_source
+            .as_ref()
+            .ok_or("no timeless jewel data")?;
+        let t = std::sync::Arc::new(f(&self.parser)?);
         *timeless = Some(t.clone());
-        Some(t)
+        Ok(t)
     }
 
     pub fn calc_data(&self) -> CalcData<'_> {
@@ -217,6 +233,7 @@ impl TypedData {
             skills: &self.game.skills,
             parser: &self.parser,
             jewel_radius: &self.game.jewel_radius,
+            latest_tree: self.latest_tree,
         }
     }
 
@@ -247,11 +264,7 @@ impl TypedData {
             socket_ids: &self.socket_ids,
             one_hand: &one_hand,
             minions: &minions,
-            timeless: if engine::build::has_timeless_jewel(root) {
-                self.timeless()
-            } else {
-                None
-            },
+            timeless: std::sync::Arc::new(move || self.timeless()),
             setup: &self.game.setup,
         };
         Build::load(root, &ctx, tree, &self.parser)
@@ -337,6 +350,11 @@ pub struct TypedSession<'d> {
     gem_options: skills_controls::GemOptions,
     /// `SkillsTab.displayGroup`, the group shown
     display_group: Option<u64>,
+    /// The shown and the selected group as they were last in the list: the
+    /// tab holds on to them ([`TypedSession::keep_groups`])
+    kept_groups: Vec<engine::skills::SocketGroup>,
+    /// `math.random`
+    random: lua::random::Random,
     /// The socket group list's selection
     group_sel: group_list::GroupSel,
     /// The shown group's controls
@@ -361,13 +379,30 @@ pub struct TypedSession<'d> {
     select_db: usize,
     /// The node power search `nodePowerStart` started
     power_run: Option<std::sync::Arc<node_power::PowerRun<'d>>>,
+    /// The Compare tab, once it has a build to compare with
+    compare: Option<Box<compare::CompareTab<'d>>>,
+    /// A build the Compare tab compares with (`CompareEntry`), which has no
+    /// sidebar: no level is estimated and no loadouts are synced
+    entry: bool,
 }
 
 impl<'d> TypedSession<'d> {
     /// `loadXml`: the build, calculated
     pub fn load(data: &'d TypedData, xml: &str, name: Option<&str>) -> Result<TypedSession<'d>> {
-        let root = engine::xml::parse(xml)?;
+        Self::load_root(data, engine::xml::parse(xml)?, name, false)
+    }
+
+    /// A build of its parsed file; `entry`: as the Compare tab loads one
+    fn load_root(
+        data: &'d TypedData,
+        root: engine::xml::Element,
+        name: Option<&str>,
+        entry: bool,
+    ) -> Result<TypedSession<'d>> {
         let mut build = data.load_build(&root)?;
+        if entry {
+            compare::sync_calcs_skill(&mut build);
+        }
         let main =
             engine::calcs::build_output(&mut build, &data.calc_data(), CalcMode::Main, None)?;
         let mut s = TypedSession {
@@ -405,6 +440,8 @@ impl<'d> TypedSession<'d> {
             gem_quality_nil: false,
             gem_options: skills_controls::GemOptions::load(None, None),
             display_group: None,
+            kept_groups: Vec::new(),
+            random: lua::random::Random::default(),
             group_sel: Default::default(),
             detail: Default::default(),
             display_item: None,
@@ -416,6 +453,8 @@ impl<'d> TypedSession<'d> {
             item_db_lists: Default::default(),
             select_db: 1,
             power_run: None,
+            compare: None,
+            entry,
             root,
         };
         // `ConfigTab:Load` shows the loaded set
@@ -435,12 +474,17 @@ impl<'d> TypedSession<'d> {
         s.config_mods_built();
         s.clamp_main_socket_group();
         s.load_specs()?;
+        s.mark_jewel_limits();
         s.reset_undo();
         for id in &s.build.items.item_order_list {
             s.item_keys.insert(*id as u32, ());
         }
         s.load_set_keys();
         s.update_display_labels();
+        if entry {
+            s.refresh_controls()?;
+            return Ok(s);
+        }
         s.estimate_progress()?;
         s.refresh_controls()?;
         // `buildMode:Init`'s last `SyncLoadouts()`
@@ -448,21 +492,52 @@ impl<'d> TypedSession<'d> {
         Ok(s)
     }
 
-    /// `controls`: the sidebar's and the Calcs tab's controls, `None`
-    /// when another is asked for
-    pub fn controls(&self, paths: &[&str]) -> Option<J> {
+    /// `controls`: the descriptions of controls
+    pub fn controls(&self, paths: &[&str]) -> Result<J> {
+        self.controls_json(paths).ok_or_else(|| {
+            // Most of the gem slots' controls and a few of the group's read
+            // the shown group, which fails without one
+            let no_group = self.display_group.is_none()
+                && paths.iter().any(|p| {
+                    (Self::is_group_detail_control(p) && self.group_detail_json(p).is_none())
+                        || (Self::is_gem_slot_control(p)
+                            && self.gem_slot_exists(p)
+                            && self.gem_slot_json(p).is_none())
+                });
+            let no_gem = paths.contains(&"skills.sourceNote")
+                && self.shown_group().is_some_and(|g| g.gem_list.is_empty());
+            if no_group {
+                group_list::no_group()
+            } else if no_gem {
+                format!("{UPSTREAM_ERROR}attempt to index local 'activeGem' (a nil value)")
+            } else {
+                format!("{NOT_PORTED}: controls")
+            }
+        })
+    }
+
+    fn controls_json(&self, paths: &[&str]) -> Option<J> {
         let state = self.state().ok()?;
         let mut out = Map::new();
         for p in paths {
             let c = match p.split_once('.')? {
                 ("calcs", name) => self.calcs_control(name)?,
-                ("build", _) if Self::is_build_control(p) => self.build_control_json(p)?,
-                ("build", _) => state["controls"].get(*p)?.clone(),
-                ("config", var) => self.config_control_json(var)?,
-                ("configTab", name) => match self.custom_block_json(name)? {
+                ("compare", name) => match self.compare_control_json(name) {
                     Some(c) => c,
                     None => continue,
                 },
+                ("build", _) if Self::is_build_control(p) => self.build_control_json(p)?,
+                ("build", _) => match state["controls"].get(*p) {
+                    Some(c) => c.clone(),
+                    None => continue,
+                },
+                ("config", var) => self.config_control_json(var)?,
+                ("configTab", name) if Self::is_custom_block(name) => {
+                    match self.custom_block_json(name)? {
+                        Some(c) => c,
+                        None => continue,
+                    }
+                }
                 ("skills", _) if Self::is_skills_control(p) => self.skills_control_json(p)?,
                 ("skills", _) if Self::is_group_list_control(p) => self.group_list_json(p)?,
                 ("skills", _) if Self::is_group_detail_control(p) => self.group_detail_json(p)?,
@@ -482,16 +557,11 @@ impl<'d> TypedSession<'d> {
                 ("items", _) if Self::is_item_list_control(p) => {
                     self.item_list_control_json(p).ok()?
                 }
-                // An input the database's list does not have (the rare
-                // one's sort), which upstream leaves out
-                ("items", name)
-                    if ["uniqueDB.", "rareDB.", "visceraDB."]
-                        .iter()
-                        .any(|db| name.starts_with(db)) =>
-                {
-                    continue;
-                }
-                _ => return None,
+                // One that is not there, or not shown, is left out
+                _ => match self.other_control_json(p) {
+                    Some(c) => c,
+                    None => continue,
+                },
             };
             out.insert(p.to_string(), c);
         }

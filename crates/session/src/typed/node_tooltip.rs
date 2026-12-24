@@ -11,7 +11,7 @@ use engine::tree::{NodeType, StatLine};
 use serde_json::Value as J;
 
 /// `data.goldRespecPrices`, by character level
-fn gold_respec_price(level: f64) -> Option<f64> {
+pub(super) fn gold_respec_price(level: f64) -> Option<f64> {
     static PRICES: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
     let prices = PRICES.get_or_init(|| {
         let text = include_str!(concat!(env!("OUT_DIR"), "/gold_respec_prices.json"));
@@ -171,7 +171,7 @@ impl TypedSession<'_> {
     /// `nodeTooltip`: `PassiveTreeView:AddNodeTooltip`
     pub fn node_tooltip(&mut self, id: u32) -> Result<J> {
         // A socketed jewel's comparison updates the sockets' labels
-        if self.build.spec.jewels.contains_key(&id) {
+        if self.build.spec.jewels.contains(id) {
             self.update_sockets();
         }
         self.node_tooltip_lines(id)
@@ -187,7 +187,7 @@ impl TypedSession<'_> {
             tip.add_line(14.0, &format!("{}{text}", cc("TIP")));
         };
         if kind == NodeType::Socket && node.alloc {
-            match spec.jewels.get(&id).and_then(|j| self.build.items.item(*j)) {
+            match spec.jewels.get(id).and_then(|j| self.build.items.item(*j)) {
                 Some(jewel) => self.add_item_tooltip(&mut tip, jewel, self.socket_slot(id))?,
                 None => self.add_node_name(&mut tip, i)?,
             }

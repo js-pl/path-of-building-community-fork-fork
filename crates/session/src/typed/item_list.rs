@@ -297,8 +297,8 @@ impl<'d> TypedSession<'d> {
             let Some((title, _, spec)) = self.spec_entry(i) else {
                 continue;
             };
-            for (node, item_id) in &spec.jewels {
-                if *item_id == id && spec.alloc_nodes.contains(*node) {
+            for (node, item_id) in spec.jewels.iter() {
+                if *item_id == id && spec.alloc_nodes.contains(node) {
                     if exclude_active && (i == self.specs.0 || match_active) {
                         equip = None;
                         match_active = true;
@@ -414,7 +414,7 @@ impl<'d> TypedSession<'d> {
                             .is_some_and(|(_, _, sp)| {
                                 sp.jewels
                                     .iter()
-                                    .any(|(n, j)| *j == *id && sp.alloc_nodes.contains(*n))
+                                    .any(|(n, j)| *j == *id && sp.alloc_nodes.contains(n))
                             })
                 };
                 if keep {
@@ -758,7 +758,7 @@ impl<'d> TypedSession<'d> {
             Deletion::AllItems => self.delete_all_items(),
             Deletion::Set { kind, index, id } => self.confirm_delete_set(*kind, *index, *id),
             Deletion::Loadout { index } => self.confirm_delete_loadout(*index),
-            Deletion::Group { index, uid } => self.remove_group_at(*index, *uid, true),
+            Deletion::Group { index, uid } => self.remove_group_at(*index, *uid),
             Deletion::AllGroups => self.remove_all_groups(),
             Deletion::SharedItem { index } => self.confirm_delete_shared(*index, false),
             Deletion::SharedSet { index } => self.confirm_delete_shared(*index, true),
@@ -858,10 +858,12 @@ impl<'d> TypedSession<'d> {
         let specs =
             std::iter::once(&mut self.build.spec).chain(self.other_specs.iter_mut().flatten());
         for spec in specs {
-            if spec.jewels.values().any(|j| *j != 0.0) {
+            let filled = spec.jewels.iter().filter(|(_, j)| **j != 0.0);
+            let filled: Vec<u32> = filled.map(|(s, _)| s).collect();
+            if !filled.is_empty() {
                 let spec = std::sync::Arc::make_mut(spec);
-                for j in spec.jewels.values_mut() {
-                    *j = 0.0;
+                for s in filled {
+                    spec.jewels.insert(s, 0.0);
                 }
             }
         }
