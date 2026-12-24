@@ -19,6 +19,7 @@
 
 mod assume;
 mod craft;
+mod craft_mods;
 pub mod engine;
 mod eval;
 mod evaluate;
@@ -74,7 +75,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("export", "the build's XML, untrusted"),
     (
         "search",
-        "nodes, gems, uniques, bases, anoints or config options by name or text",
+        "nodes, gems, uniques, bases, anoints, an item's crafts or config options by name or text",
     ),
     (
         "evaluate_item",
@@ -142,7 +143,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("equip", "an item, or nothing, in a slot"),
     (
         "craft",
-        "crafts an item of the build in place: anoints a notable on it, or removes its anoint",
+        "crafts an item of the build in place: an anoint, a bench mod, an eldritch implicit, an enchantment, a corruption or an affix",
     ),
     ("set_config", "a configuration option"),
     ("select_set", "the active tree, skill, item or config set"),

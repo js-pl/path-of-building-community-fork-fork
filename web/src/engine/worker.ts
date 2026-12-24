@@ -1,7 +1,8 @@
-// One engine instance per worker (docs/design.md, "Workers"). Loads
-// engine.wasm and the data bundle, then answers requests; data files the
-// engine finds missing (older tree versions) are fetched and the request is
-// retried. How long loading took is logged to the console.
+// One engine instance per worker (docs/design.md, "Workers"). Starts the
+// engine the page sends, compiled, with its data bundle, then answers
+// requests; data files the engine finds missing (older tree versions) are
+// fetched and the request is retried. How long starting took is logged to
+// the console.
 
 type Exports = {
   memory: WebAssembly.Memory;
@@ -15,10 +16,12 @@ type Exports = {
   request(ptr: number, len: number): void;
 };
 
-export type WorkerRequest = { id: number; req: Record<string, unknown> } | { init: string };
+// The site's root, the compiled engine.wasm and the data bundle
+export type Init = { base: string; module: WebAssembly.Module; bundle: ArrayBuffer };
+export type WorkerRequest = { id: number; req: Record<string, unknown> } | { init: Init };
 export type WorkerResponse = { id: number; res: { ok?: unknown; error?: string } };
 
-// The site root, which the page sends first
+// The site's root
 let base = "";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -61,27 +64,11 @@ async function addMissing(missing: string[] | undefined): Promise<boolean> {
   return added;
 }
 
-// Compiles the engine while it downloads, where the server sends it as
-// application/wasm
-async function compile(): Promise<WebAssembly.Module> {
-  const r = await fetch(base + "engine.wasm");
-  if (!r.ok) throw new Error(`engine.wasm: ${r.status}`);
-  try {
-    return await WebAssembly.compileStreaming(r.clone());
-  } catch {
-    return WebAssembly.compile(await r.arrayBuffer());
-  }
-}
-
-async function init() {
+async function init({ module, bundle }: Init) {
   const t0 = performance.now();
-  const module = compile();
-  const bundle = await fetchBytes("data/core.bin");
-  const tFetch = performance.now();
-  const instance = await WebAssembly.instantiate(await module, {});
-  const tCompile = performance.now();
+  const instance = await WebAssembly.instantiate(module, {});
   ex = instance.exports as unknown as Exports;
-  const [p, l] = put(bundle);
+  const [p, l] = put(new Uint8Array(bundle));
   ex.add_bundle(p, l);
   ex.dealloc(p, l);
   const b = result();
@@ -92,7 +79,7 @@ async function init() {
     const r = result();
     if (!r.error) {
       const ms = (t: number) => Math.round(t - t0);
-      console.info(`engine ready in ${ms(performance.now())} ms: data fetched at ${ms(tFetch)} ms, module compiled at ${ms(tCompile)} ms, bundle read at ${ms(tBundle)} ms`);
+      console.info(`engine ready in ${ms(performance.now())} ms: bundle read at ${ms(tBundle)} ms`);
       return;
     }
     if (!(await addMissing(r.missing))) throw new Error(r.error);
@@ -120,8 +107,8 @@ let queue = Promise.resolve();
 
 self.onmessage = (e: MessageEvent<WorkerRequest>) => {
   if ("init" in e.data) {
-    base = e.data.init;
-    ready = init();
+    base = e.data.init.base;
+    ready = init(e.data.init);
     return;
   }
   const { id, req } = e.data;

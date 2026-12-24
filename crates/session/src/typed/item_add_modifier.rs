@@ -6,6 +6,7 @@
 //!
 //! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
 
+use super::item_crafts::{Craft, Make};
 use super::item_enchant::mod_sort_list;
 use super::item_popups::ItemPopup;
 use super::{NOT_PORTED, Result, TypedSession};
@@ -326,12 +327,53 @@ impl<'d> TypedSession<'d> {
         line.to_string()
     }
 
+    /// The mods of every source of the popup but Custom
+    pub(super) fn modifier_crafts(&mut self) -> Result<Vec<Craft>> {
+        self.add_custom_modifier_to_display_item()?;
+        let ItemPopup::AddModifier(p) = self.editor.popups.remove(0) else {
+            return Err("no Add Modifier popup".into());
+        };
+        let mut out = Vec::new();
+        for (id, _) in &p.sources {
+            let source = match *id {
+                "MASTER" => "bench",
+                "ESSENCE" => "essence",
+                "VEILED" => "veiled",
+                "BEASTCRAFT" => "beastcraft",
+                "NECROPOLIS" => "necropolis",
+                "FOSSIL" => "fossil",
+                "DELVE" => "delve",
+                "INCURSION" => "incursion",
+                "PREFIX" => "prefix",
+                "SUFFIX" => "suffix",
+                _ => continue,
+            };
+            for l in self.build_modifier_list(id)? {
+                out.push(Craft::of(
+                    source,
+                    &l.m,
+                    Make::Modifier(l.m.clone(), l.crafted),
+                ));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The display item with a mod of the popup, as its Add makes it
+    pub(super) fn item_with_modifier(&self, m: &Arc<Affix>, crafted: bool) -> Result<Item> {
+        self.with_lines(m, crafted, false)
+    }
+
     /// The display item with the mod's lines added
     fn with_modifier(&self, m: &ListMod, sorting: bool) -> Result<Item> {
+        self.with_lines(&m.m, m.crafted, sorting)
+    }
+
+    fn with_lines(&self, m: &Affix, crafted: bool, sorting: bool) -> Result<Item> {
         let display = self.display_item.as_ref().ok_or("no item in the editor")?;
         let mut item = Item::new(&self.data.item_context(), &display.build_raw(), None, false)?;
         item.id = display.id;
-        for l in &m.m.lines {
+        for l in &m.lines {
             let line = if sorting {
                 self.line_for_allocates(l)
             } else {
@@ -339,10 +381,10 @@ impl<'d> TypedSession<'d> {
             };
             let mut ml = ModLine {
                 line,
-                mod_tags: m.m.mod_tags.clone(),
+                mod_tags: m.mod_tags.clone(),
                 ..ModLine::default()
             };
-            if m.crafted {
+            if crafted {
                 ml.flags.crafted = true;
             } else {
                 ml.flags.custom = true;

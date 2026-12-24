@@ -9,7 +9,7 @@
 //   copy. The host tells every client of each change to the build (the
 //   UI's or an agent's) with a change event (docs/agent.md, "Live sync").
 
-import type { WorkerRequest, WorkerResponse } from "./worker";
+import type { Init, WorkerRequest, WorkerResponse } from "./worker";
 
 export class EngineError extends Error {}
 
@@ -26,10 +26,41 @@ export interface Transport {
   call<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
 }
 
+async function get(url: string): Promise<Response> {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return r;
+}
+
+// Compiles the engine while it downloads, where the server sends it as
+// application/wasm
+async function compile(url: string): Promise<WebAssembly.Module> {
+  const r = await get(url);
+  try {
+    return await WebAssembly.compileStreaming(r.clone());
+  } catch {
+    return WebAssembly.compile(await r.arrayBuffer());
+  }
+}
+
+// What every worker starts from, loaded once: workers that each fetch it
+// compile it again, and Chromium can fail one of two requests writing the
+// same large file to its cache (ERR_CACHE_WRITE_FAILURE)
+let loaded: Promise<Init> | null = null;
+
+async function load(): Promise<Init> {
+  const base = new URL(".", document.baseURI).href;
+  const bundle = get(base + "data/core.bin").then((r) => r.arrayBuffer());
+  const [module, data] = await Promise.all([compile(base + "engine.wasm"), bundle]);
+  return { base, module, bundle: data };
+}
+
 class EngineWorker implements Transport {
   private worker: Worker;
   private next = 1;
   private pending = new Map<number, (r: WorkerResponse["res"]) => void>();
+  // The engine sent to the worker
+  private started: Promise<void>;
 
   constructor() {
     this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
@@ -38,7 +69,10 @@ class EngineWorker implements Transport {
       this.pending.delete(e.data.id);
       cb?.(e.data.res);
     };
-    this.worker.postMessage({ init: new URL(".", document.baseURI).href } satisfies WorkerRequest);
+    loaded ??= load();
+    this.started = loaded.then((init) => this.worker.postMessage({ init } satisfies WorkerRequest));
+    // Not loaded, every call says so
+    this.started.catch(() => {});
   }
 
   call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -48,7 +82,13 @@ class EngineWorker implements Transport {
         if (res.error !== undefined) reject(new EngineError(res.error));
         else resolve(res.ok as T);
       });
-      this.worker.postMessage({ id, req: { cmd, ...args } } satisfies WorkerRequest);
+      this.started.then(
+        () => this.worker.postMessage({ id, req: { cmd, ...args } } satisfies WorkerRequest),
+        (e) => {
+          this.pending.delete(id);
+          reject(new EngineError(String(e instanceof Error ? e.message : e)));
+        },
+      );
     });
   }
 }

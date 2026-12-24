@@ -2,6 +2,7 @@
 //! (MCP's `tools/list`). The verbs check their fields themselves; these
 //! schemas say the same.
 
+use crate::craft_mods::SOURCES;
 use serde_json::{Value as J, json};
 
 /// The reading verbs: they change no build
@@ -221,9 +222,11 @@ fn change(verb: &str) -> Option<(J, &'static [&'static str])> {
                     "type": ["string", "integer", "null"],
                     "description": "the notable to anoint (its name, \"#id\" or \"Name #id\"; `search` with kind `anoints` finds them), or null to remove the anoint",
                 },
-                "index": index("which anoint, for an item that takes several; without it the anoint is added beside those it has"),
+                "source": { "type": "string", "enum": SOURCES.iter().map(|(s, _)| *s).collect::<Vec<_>>(), "description": SOURCES.iter().map(|(s, d)| format!("{s}: {d}")).collect::<Vec<_>>().join("; ") },
+                "mod": { "type": ["string", "null"], "description": "with `source` instead of `anoint`: the mod by its id or lines, as `search` with kind `crafts` gives it; null removes the bench's mod or the enchantment" },
+                "index": index("which anoint, for an item that takes several; without it the anoint is added beside those it has. For the prefixes and suffixes of an item the editor crafted, the affix slot to replace"),
             }),
-            &["anoint"],
+            &[],
         ),
         "set_config" => (
             json!({
@@ -285,7 +288,11 @@ pub fn input_schema(verb: &str) -> Option<J> {
         "search" => (
             json!({
                 "build": build(),
-                "kind": { "type": "string", "enum": ["nodes", "gems", "uniques", "bases", "anoints", "config"] },
+                "kind": { "type": "string", "enum": ["nodes", "gems", "uniques", "bases", "anoints", "crafts", "config"] },
+                "slot": { "type": "string", "description": "crafts: the slot of the item to craft" },
+                "item": index("crafts: the item by its id, instead of a slot"),
+                "source": { "type": "string", "description": "crafts: only this source, as `craft` takes them" },
+                "index": index("crafts: the prefix and suffix slot to replace, of an item the editor crafted; default the first free ones"),
                 "query": { "type": "string", "description": "a name or text to look for" },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
             }),
