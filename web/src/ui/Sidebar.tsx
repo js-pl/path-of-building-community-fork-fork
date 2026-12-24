@@ -10,12 +10,14 @@ const order: [string, string?][] = [
   ["build.classDrop", "Class"],
   ["build.ascendDrop", "Ascendancy"],
   ["build.secondaryAscendDrop", "Bloodline"],
+  ["build.buildLoadouts", "Loadout"],
   ["build.mainSocketGroup", "Main skill"],
   ["build.mainSkill"],
   ["build.mainSkillPart", "Skill part"],
   ["build.mainSkillStageCount", "Stages"],
   ["build.mainSkillMineCount", "Active mines"],
   ["build.mainSkillMinion", "Minion"],
+  ["build.mainSkillMinionLibrary"],
   ["build.mainSkillMinionSkill", "Minion skill"],
 ];
 

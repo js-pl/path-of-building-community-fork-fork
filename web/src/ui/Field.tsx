@@ -5,7 +5,7 @@
 
 import type { ComponentChildren, JSX } from "preact";
 import { createContext } from "preact";
-import { useContext, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 
 export const Answer = createContext<unknown>(null);
 
@@ -40,23 +40,58 @@ export function Select({ value, onPick, children, ...rest }: Attrs<HTMLSelectEle
   );
 }
 
-type TextAttrs = Attrs<HTMLInputElement> & { type?: "text" | "number"; min?: number; max?: number; placeholder?: string; list?: string; value: string | number; onPick: (v: string) => void };
+type TextAttrs = Attrs<HTMLInputElement> & {
+  type?: "text" | "number";
+  min?: number;
+  max?: number;
+  placeholder?: string;
+  list?: string;
+  value: string | number;
+  onPick: (v: string) => void;
+  // Picks while typing too, a moment after the last letter
+  live?: boolean;
+  onEnter?: (v: string) => void;
+};
 
-export function Text({ value, onPick, type = "text", ...rest }: TextAttrs) {
+const LIVE_MS = 200;
+
+export function Text({ value, onPick, type = "text", live, onEnter, ...rest }: TextAttrs) {
   const [shown, set] = useDraft(String(value));
   // Being typed: no answer replaces it before it is committed
   const [typed, setTyped] = useState<string | null>(null);
+  const timer = useRef<number>();
+  const picked = useRef<string | null>(null);
+  const pick = (v: string) => {
+    clearTimeout(timer.current);
+    if (live && picked.current === v) return;
+    picked.current = v;
+    onPick(v);
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <input
       {...rest}
       type={type}
       value={typed ?? shown}
-      onInput={(e) => setTyped(e.currentTarget.value)}
+      onInput={(e) => {
+        const v = e.currentTarget.value;
+        setTyped(v);
+        if (!live) return;
+        clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => pick(v), LIVE_MS);
+      }}
       onChange={(e) => {
         const v = e.currentTarget.value;
         setTyped(null);
-        set(v);
-        onPick(v);
+        if (picked.current !== v || !live) set(v);
+        pick(v);
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" || !onEnter) return;
+        e.preventDefault();
+        clearTimeout(timer.current);
+        picked.current = e.currentTarget.value;
+        onEnter(e.currentTarget.value);
       }}
       onBlur={() => setTyped(null)}
     />

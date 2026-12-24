@@ -8,6 +8,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { TabProps } from "../app";
 import { engine } from "../app";
+import { ConfirmDialog } from "./Dialog";
 
 type Connection = {
   id: number;
@@ -52,6 +53,8 @@ export function AgentsTab({ act, rev }: TabProps) {
   const [dirs, setDirs] = useState<Dir[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  // The directory asked about before it is cleaned up; "" for all
+  const [cleaning, setCleaning] = useState<string | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
 
   // Looked at every second while one runs
@@ -196,9 +199,7 @@ export function AgentsTab({ act, rev }: TabProps) {
                   <strong>{d.dir}</strong>
                   <span class="muted">{size(d.size)}</span>
                   <span class="spacer" />
-                  <button onClick={() => confirm(`Move ${d.dir} to the trash?`) && run("clean", { dir: d.dir }, () => `${d.dir} moved to the trash.`)}>
-                    Clean up
-                  </button>
+                  <button onClick={() => setCleaning(d.dir)}>Clean up</button>
                 </div>
                 <table class="versions">
                   <tbody>
@@ -219,7 +220,7 @@ export function AgentsTab({ act, rev }: TabProps) {
               </div>
             ))}
             <div class="buttons">
-              <button class="danger" onClick={() => confirm("Move every agent directory to the trash?") && run("clean", {}, () => "Every agent directory moved to the trash.")}>
+              <button class="danger" onClick={() => setCleaning("")}>
                 Clean up all
               </button>
             </div>
@@ -228,6 +229,19 @@ export function AgentsTab({ act, rev }: TabProps) {
           <p class="muted">No agent directories.</p>
         )}
       </section>
+      {cleaning !== null ? (
+        <ConfirmDialog
+          title="Clean up"
+          text={`Move ${cleaning || "every agent directory"} to the trash? Only you empty the trash, so nothing is lost.`}
+          choices={[
+            {
+              label: "Move to the trash",
+              run: () => void run("clean", cleaning ? { dir: cleaning } : {}, () => `${cleaning || "Every agent directory"} moved to the trash.`),
+            },
+          ]}
+          onClose={() => setCleaning(null)}
+        />
+      ) : null}
     </div>
   );
 }
