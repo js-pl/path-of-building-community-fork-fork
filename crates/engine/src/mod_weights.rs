@@ -13,8 +13,8 @@
 //! entries go by key, one of the orders `pairs` can give. The calculations
 //! run on threads natively; results do not depend on the thread count.
 //!
-//! Not ported: Pearl of Tsoatha's weights (its support gem stats need
-//! `data.describeStats`), the query itself (`FinishQuery`) and trade.
+//! The search made of them is [`crate::trade_query`]. Not ported: Pearl of
+//! Tsoatha's weights (its support gem stats need `data.describeStats`).
 //!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
@@ -174,9 +174,9 @@ pub fn weighted_ratio(base: &CalcOutput, new: &CalcOutput, weights: &[StatWeight
     mean
 }
 
-/// The item category of `getTradeCategory(slotName, item)`: the slot's,
-/// or for weapon slots the item's type's
-pub fn trade_category(slot: &str, item: Option<&Item>) -> Option<&'static str> {
+/// `getTradeCategory(slotName, item)`: the trade site's category and the
+/// item category of the slot, or for weapon slots of the item's type
+pub fn trade_categories(slot: &str, item: Option<&Item>) -> Option<(&'static str, &'static str)> {
     let typ = item.and_then(|i| {
         i.typ
             .as_deref()
@@ -187,39 +187,40 @@ pub fn trade_category(slot: &str, item: Option<&Item>) -> Option<&'static str> {
         .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
     if weapon {
         let Some(t) = typ else {
-            return Some("1HWeapon");
+            return Some(("weapon.one", "1HWeapon"));
         };
         return Some(match t {
-            "Shield" => "Shield",
-            "Quiver" => "Quiver",
-            "Bow" => "Bow",
-            "Staff" => "Staff",
-            "Two Handed Sword" => "2HSword",
-            "Two Handed Axe" => "2HAxe",
-            "Two Handed Mace" => "2HMace",
-            "Fishing Rod" => "FishingRod",
-            "One Handed Sword" => "1HSword",
-            "One Handed Axe" => "1HAxe",
-            "One Handed Mace" => "1HMace",
-            "Sceptre" => "Sceptre",
-            "Wand" => "Wand",
-            "Dagger" => "Dagger",
-            "Claw" => "Claw",
-            t if t.contains("Two Handed") => "2HWeapon",
-            _ => "1HWeapon",
+            "Shield" => ("armour.shield", "Shield"),
+            "Quiver" => ("armour.quiver", "Quiver"),
+            "Bow" => ("weapon.bow", "Bow"),
+            "Staff" => ("weapon.staff", "Staff"),
+            "Two Handed Sword" => ("weapon.twosword", "2HSword"),
+            "Two Handed Axe" => ("weapon.twoaxe", "2HAxe"),
+            "Two Handed Mace" => ("weapon.twomace", "2HMace"),
+            "Fishing Rod" => ("weapon.rod", "FishingRod"),
+            "One Handed Sword" => ("weapon.onesword", "1HSword"),
+            "One Handed Axe" => ("weapon.oneaxe", "1HAxe"),
+            "One Handed Mace" => ("weapon.onemace", "1HMace"),
+            "Sceptre" => ("weapon.sceptre", "Sceptre"),
+            "Wand" => ("weapon.wand", "Wand"),
+            "Dagger" => ("weapon.dagger", "Dagger"),
+            "Claw" => ("weapon.claw", "Claw"),
+            t if t.contains("Two Handed") => ("weapon.twomelee", "2HWeapon"),
+            t if t.contains("One Handed") => ("weapon.one", "1HWeapon"),
+            _ => ("weapon", "1HWeapon"),
         });
     }
     Some(match slot {
-        "Body Armour" => "Chest",
-        "Helmet" => "Helmet",
-        "Gloves" => "Gloves",
-        "Boots" => "Boots",
-        "Amulet" => "Amulet",
-        "Ring 1" | "Ring 2" | "Ring 3" => "Ring",
-        "Belt" => "Belt",
-        s if s.contains("Abyssal") => "AbyssJewel",
-        s if s.contains("Jewel") => "Jewel",
-        s if s.contains("Flask") => "Flask",
+        "Body Armour" => ("armour.chest", "Chest"),
+        "Helmet" => ("armour.helmet", "Helmet"),
+        "Gloves" => ("armour.gloves", "Gloves"),
+        "Boots" => ("armour.boots", "Boots"),
+        "Amulet" => ("accessory.amulet", "Amulet"),
+        "Ring 1" | "Ring 2" | "Ring 3" => ("accessory.ring", "Ring"),
+        "Belt" => ("accessory.belt", "Belt"),
+        s if s.contains("Abyssal") => ("jewel.abyss", "AbyssJewel"),
+        s if s.contains("Jewel") => ("jewel", "Jewel"),
+        s if s.contains("Flask") => ("flask", "Flask"),
         _ => return None,
     })
 }
@@ -413,6 +414,19 @@ pub fn mod_weights(
     opts: &WeightOptions,
     threads: Threads,
 ) -> Result<ModWeights> {
+    weigh(calc, ctx, mods, slot, opts, threads).map(|(w, _)| w)
+}
+
+/// [`mod_weights`], and the test item as the last mod tested leaves it,
+/// which the trade query goes on with ([`crate::trade_query`])
+pub(crate) fn weigh(
+    calc: &MiscCalculator,
+    ctx: &ItemContext,
+    mods: &QueryMods,
+    slot: Option<&str>,
+    opts: &WeightOptions,
+    threads: Threads,
+) -> Result<(ModWeights, Item)> {
     let build = calc.build();
     let tab = &build.items;
     let existing = slot.and_then(|s| {
@@ -430,7 +444,7 @@ pub fn mod_weights(
         }
         None => {
             let slot = slot.ok_or("attempt to index a nil value (local 'slot')")?;
-            let mut cat = trade_category(slot, existing).map(str::to_string);
+            let mut cat = trade_categories(slot, existing).map(|(_, c)| c.to_string());
             if slot.contains("Jewel") && !slot.contains("Abyssal") {
                 cat = Some(match opts.jewel_type {
                     JewelType::Base => "BaseJewel".into(),
@@ -514,7 +528,7 @@ pub fn mod_weights(
                 });
             }
         }
-        return Ok(out);
+        return Ok((out, test_item));
     }
 
     // `GenerateModWeights` of each group
@@ -575,5 +589,5 @@ pub fn mod_weights(
             });
         }
     }
-    Ok(out)
+    Ok((out, item))
 }
