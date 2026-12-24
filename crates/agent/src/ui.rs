@@ -23,6 +23,7 @@ pub const TABS: &[&str] = &[
     "Config",
     "Notes",
     "Party",
+    "Compare",
     "History",
     "Agents",
 ];

@@ -45,7 +45,7 @@ export async function loadFromHash(e: Engine): Promise<boolean> {
 }
 
 // Upstream's import modes (ImportTab.lua, importCodeMode)
-type Mode = "this" | "new";
+type Mode = "this" | "new" | "compare";
 type Loaded = { error?: string; note?: string; link?: BuildLink };
 
 export function ImportTab({ act, state, rev, openTab }: TabProps) {
@@ -89,12 +89,17 @@ export function ImportTab({ act, state, rev, openTab }: TabProps) {
     await load(args, file?.name ?? "Imported build");
     done();
   };
+  // The build stays as it is; the Compare tab shows the other beside it
+  const importComparison = async (args: ImportArgs) => {
+    await engine.call("compareImport", { ...args, label: file?.name ?? "Imported comparison" });
+    done("Compare");
+  };
   const load = (args: ImportArgs, buildName: string) => engine.call("xml" in args ? "loadXml" : "loadCode", { ...args, name: buildName });
-  const done = () => {
+  const done = (tab: "Tree" | "Compare" = "Tree") => {
     setInput("");
     setFile(null);
     void act("state");
-    openTab("Tree");
+    openTab(tab);
   };
   const run = async (f: () => Promise<void>) => {
     setBusy(true);
@@ -137,6 +142,7 @@ export function ImportTab({ act, state, rev, openTab }: TabProps) {
     });
   };
   const startImportOf = (args: ImportArgs) => {
+    if (mode === "compare") return void run(() => importComparison(args));
     if (mode === "new") return void leaving(() => importNew(args));
     setAsking({
       title: "Build Import",
@@ -208,9 +214,7 @@ export function ImportTab({ act, state, rev, openTab }: TabProps) {
           <select aria-label="Import mode" value={mode} disabled={!checked?.valid} onChange={(e) => setMode((e.target as HTMLSelectElement).value as Mode)}>
             <option value="this">Import to this build</option>
             <option value="new">Import to a new build</option>
-            <option value="compare" disabled>
-              Import as comparison (not available yet)
-            </option>
+            <option value="compare">Import as comparison</option>
           </select>
           <button onClick={startImport} disabled={!checked?.valid || busy}>
             {busy ? "Importing…" : "Import"}

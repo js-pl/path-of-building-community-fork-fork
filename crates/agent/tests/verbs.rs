@@ -1041,6 +1041,27 @@ fn ui(a: &mut Agent<MemStore>, req: J) -> J {
     r["ok"].clone()
 }
 
+/// The builds the Compare tab holds are beside the build: importing one is
+/// no step, and undo and redo keep them
+fn comparison_outlives_undo(d: &'static TypedData) {
+    let mut a = agent(d, corpus(BUILD));
+    let x0 = xml_of(&mut a);
+    ui(
+        &mut a,
+        json!({ "cmd": "compareImport", "xml": x0, "label": "Before" }),
+    );
+    assert_eq!(xml_of(&mut a), x0);
+    ui(&mut a, json!({ "cmd": "clickNode", "id": 36634 }));
+    assert_ne!(xml_of(&mut a), x0);
+    for cmd in ["undo", "redo"] {
+        ui(&mut a, json!({ "cmd": cmd }));
+        let c = ui(&mut a, json!({ "cmd": "compare" }));
+        assert_eq!(c["builds"], json!(["Before"]), "{cmd}");
+    }
+    let t = ui(&mut a, json!({ "cmd": "compareTree", "against": "build" }));
+    assert_eq!(t["nodes"]["36634"], "removed", "{t}");
+}
+
 /// Undo and redo mirror each other across sources: a redo applies the
 /// step the last undo took back, whoever made it, as a new version with
 /// its label; several undos give several redos; a new change clears them
@@ -1377,6 +1398,7 @@ fn verbs() {
     agent_directories(d);
     author_text_only_where_marked(d);
     undo_and_redo_across_sources(d);
+    comparison_outlives_undo(d);
     several_builds(d);
     ui_context(d);
 }

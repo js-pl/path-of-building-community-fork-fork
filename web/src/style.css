@@ -752,11 +752,20 @@ label.inline {
   border-radius: 0;
   box-shadow: none;
 }
-.power-legend {
+.legends {
   position: absolute;
   left: 10px;
+  right: 10px;
   bottom: 10px;
   display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+.power-legend {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
@@ -766,6 +775,9 @@ label.inline {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   pointer-events: none;
+}
+.power-legend .swatch:not(:first-child) {
+  margin-left: 6px;
 }
 .power-legend .swatch {
   width: 10px;
@@ -1197,6 +1209,205 @@ label.inline {
 }
 
 /* The stats in one line, only on small screens (Sidebar.tsx) */
+/* Compare: another build beside this one */
+.compare-tab {
+  min-height: 100%;
+  padding: var(--s1) var(--s3) var(--s3);
+}
+.compare-tab.fills {
+  /* The trees reach the edges */
+  padding: var(--s1) 0 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.compare-tab .toolbar {
+  padding: var(--s1) 0;
+}
+.compare-tab.fills :is(.compare-build, .compare-view > .toolbar) {
+  padding-inline: var(--s3);
+}
+.compare-tab.fills .subtabs {
+  margin-inline: var(--s3);
+}
+.compare-build .control {
+  display: inline-flex;
+  margin: 0;
+}
+.compare-build .control > :last-child {
+  max-width: 260px;
+  min-width: 0;
+}
+.subtabs {
+  display: flex;
+  overflow-x: auto;
+  margin: var(--s1) 0 var(--s2);
+  border-bottom: 1px solid var(--border);
+}
+.subtabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+}
+.subtabs button.active {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.subtabs button:focus-visible {
+  outline-offset: -2px;
+}
+.compare-tab.fills .compare-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.compare-trees {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  gap: var(--s2);
+  min-height: 0;
+}
+.compare-trees.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.compare-trees .tree-toolbar {
+  padding: var(--s1) var(--s2);
+}
+.mine {
+  color: var(--good);
+  overflow-wrap: anywhere;
+}
+.theirs,
+.warn {
+  color: #ff9922;
+  overflow-wrap: anywhere;
+}
+.compare-stats,
+.power-report table {
+  border-collapse: collapse;
+  font-size: var(--fs-dense);
+  font-variant-numeric: tabular-nums;
+}
+.compare-stats :is(th, td),
+.power-report :is(th, td) {
+  padding: 1px var(--s2);
+  text-align: right;
+}
+.compare-stats :is(th, td):is(:first-child, :last-child),
+.power-report :is(th, td):nth-child(-n + 2) {
+  text-align: left;
+}
+.compare-stats .gap td {
+  height: 6px;
+  padding: 0;
+}
+.compare-stats .gap + .gap {
+  display: none;
+}
+.compare-stats tbody th {
+  font-weight: normal;
+}
+.compare-stats thead th,
+.power-report thead th {
+  border-bottom: 1px solid var(--border);
+}
+.compare-stats tbody tr:hover,
+.power-report tbody tr:hover {
+  background: var(--panel2);
+}
+.power-report {
+  margin-top: var(--s4);
+}
+.power-report th[aria-sort] button {
+  color: var(--accent);
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s1) var(--s4);
+}
+.heads {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--s1) 0;
+  font-weight: 600;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.compare-pairs {
+  max-width: 1100px;
+  font-size: var(--fs-dense);
+}
+.compare-pairs section {
+  padding-bottom: var(--s2);
+  border-bottom: 1px solid var(--border);
+}
+.compare-pairs h4 {
+  margin: var(--s2) 0 var(--s1);
+}
+.compare-pairs ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.compare-pairs li {
+  padding: 1px var(--s1);
+  border-radius: 3px;
+}
+.compare-pairs li.linked {
+  background: rgba(84, 255, 84, 0.2);
+}
+.compare-pairs .buttons {
+  margin: var(--s1) 0 0;
+}
+.compare-pairs .option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: center;
+  gap: var(--s2);
+  padding: 2px var(--s1);
+}
+.option .heads {
+  position: static;
+  padding: 0;
+  border: 0;
+}
+.table-scroll {
+  overflow-x: auto;
+}
+.compare-pairs .option.differs {
+  background: rgba(255, 153, 34, 0.08);
+}
+.compare-pairs .option .control {
+  margin: 0;
+}
+.compare-pairs .control > :is(select, input[type="text"]) {
+  width: 100%;
+  min-width: 0;
+}
+.compare-calcs {
+  columns: 420px;
+  column-gap: var(--s2);
+  margin-top: var(--s2);
+}
+.compare-calcs .calc-section {
+  break-inside: avoid;
+}
+.compare-calcs tr.has-breakdown {
+  cursor: pointer;
+}
+.compare-calcs tr.has-breakdown:hover {
+  background: var(--panel2);
+}
+.compare-calcs td {
+  width: 34%;
+}
+
 .stats-toggle {
   display: none;
 }
@@ -1348,6 +1559,34 @@ label.inline {
   .tree-toolbar label.inline,
   .tree-toolbar > button {
     order: 1;
+  }
+  .compare-tab.fills {
+    height: auto;
+  }
+  .compare-trees .tree-stage {
+    min-height: 60dvh;
+  }
+  .compare-trees.two,
+  .compare-pairs .option {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .compare-build .control {
+    flex: 1 1 40%;
+  }
+  .compare-build .control > :last-child {
+    flex: 1;
+    max-width: none;
+  }
+  .compare-calcs {
+    columns: auto;
+  }
+  .compare-stats,
+  .power-report table {
+    width: 100%;
+  }
+  .compare-stats :is(th, td),
+  .power-report :is(th, td) {
+    padding: 2px var(--s1);
   }
   .breakdown {
     top: auto;

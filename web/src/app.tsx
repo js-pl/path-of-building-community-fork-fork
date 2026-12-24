@@ -9,6 +9,7 @@ import { ItemsTab } from "./ui/ItemsTab";
 import { ConfigTab } from "./ui/ConfigTab";
 import { NotesTab } from "./ui/NotesTab";
 import { PartyTab } from "./ui/PartyTab";
+import { CompareTab } from "./ui/CompareTab";
 import { ImportTab, loadFromHash } from "./ui/ImportTab";
 import { PopupView } from "./ui/Popup";
 import { HistoryTab } from "./ui/HistoryTab";
@@ -34,13 +35,13 @@ export type TabProps = {
   openTab: (tab: Tab) => void;
 };
 
-const baseTabs = ["Import/Export", "Tree", "Skills", "Items", "Calcs", "Config", "Notes", "Party"] as const;
+const baseTabs = ["Import/Export", "Tree", "Skills", "Items", "Calcs", "Config", "Notes", "Party", "Compare"] as const;
 // On the host, the build's undo list and history too
 const hostTabs = ["History", "Agents"] as const;
 type Tab = (typeof baseTabs)[number] | (typeof hostTabs)[number];
 const tabs: readonly Tab[] = engine.hosted ? [...baseTabs, ...hostTabs] : baseTabs;
 
-// Ctrl+I, and Ctrl+1 to 7 from the tree on, as upstream
+// Ctrl+I, and Ctrl+1 to 7 from the tree on, as upstream; 8 is Compare
 function shortcut(t: Tab): string | undefined {
   const n = (baseTabs as readonly Tab[]).indexOf(t);
   return n < 0 ? undefined : n === 0 ? "Ctrl+I" : `Alt+${n}`;
@@ -169,7 +170,7 @@ export function App() {
         e.preventDefault();
         f();
       };
-      const digit = e.code.match(/^Digit([1-7])$/);
+      const digit = e.code.match(/^Digit([1-8])$/);
       if (digit && ctrl !== e.altKey) return run(() => pickTab(baseTabs[Number(digit[1])]));
       if (!ctrl || e.altKey) return;
       const k = e.key.toLowerCase();
@@ -279,6 +280,7 @@ export function App() {
         {tab === "Config" ? <ConfigTab {...props} /> : null}
         {tab === "Notes" ? <NotesTab {...props} /> : null}
         {tab === "Party" ? <PartyTab {...props} /> : null}
+        {tab === "Compare" ? <CompareTab {...props} /> : null}
         {tab === "History" ? <HistoryTab {...props} /> : null}
         {tab === "Agents" ? <AgentsTab {...props} /> : null}
       </main>

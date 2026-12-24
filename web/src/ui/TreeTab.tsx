@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { TabProps } from "../app";
 import { engine } from "../app";
-import type { NodePower, Tree, TreeNode, TreeState, TooltipLine } from "../engine/types";
+import type { CompareTree, NodePower, Tree, TreeChange, TreeNode, TreeState, TooltipLine } from "../engine/types";
 import { ControlTip } from "./ControlTip";
 import { FloatingTooltip, TooltipView } from "./Tooltip";
 import { searchNodes } from "../engine/treeSearch";
@@ -48,6 +48,15 @@ type View = { scale: number; x: number; y: number };
 
 type Mastery = { id: number; name: string; options: { label: string; id: number }[] };
 
+// How the tree differs from the one compared with, by node and connector
+type Diff = { nodes: Map<number, TreeChange>; connectors: Map<string, TreeChange> };
+
+const connectorKey = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
+
+// Upstream's colours: green for what only the other tree has, red for what
+// only this one has, blue for another mastery effect or jewel
+const changeColors: Record<TreeChange, string> = { added: "#3ddc6b", removed: "#ff4a4a", changed: "#5a9cff" };
+
 // What a frame draws; kept in a ref so drawing never waits for a render
 type Scene = {
   tree: Tree;
@@ -57,6 +66,7 @@ type Scene = {
   path: Set<number>;
   matches: Set<number> | null;
   power: NodePower | null;
+  diff: Diff | null;
   art: Art | null;
   hover: number | null;
   // Changes whenever the tree without hover highlights does
@@ -71,7 +81,17 @@ const MAX_SCALE = 1.6;
 // The box around a node on screen
 const around = ({ x, y, r }: { x: number; y: number; r: number }) => ({ left: x - r, right: x + r, top: y - r, bottom: y + r });
 
-export function TreeTab({ act, rev }: TabProps) {
+// For the Compare tab: `against` draws the differences from the comparison
+// build's tree, `beside` is one of two trees side by side, with a view of
+// its own, and `other` that build's own tree. `name` is the build's
+type Compared = { against?: "build"; beside?: boolean; other?: boolean; name?: string };
+
+export function TreeTab({ act: edit, rev, against, beside, other, name }: TabProps & Compared) {
+  const side = other ? { compare: true } : {};
+  const act = <T,>(cmd: string, args: Record<string, unknown> = {}) => edit<T>(cmd, { ...args, ...side });
+  // Another tree of this build to compare with, by its number
+  const [ownSpec, setOwnSpec] = useState(0);
+  const compared = against ?? (ownSpec || undefined);
   const [art, setArt] = useState<Art | null>(null);
   // Counts the art's sheets as they load
   const [artTick, setArtTick] = useState(0);
@@ -80,7 +100,7 @@ export function TreeTab({ act, rev }: TabProps) {
   const [hover, setHover] = useState<{ node: TreeNode; x: number; y: number; r: number } | null>(null);
   // The node hovered last stays the tab's selection for the agents
   useEffect(() => {
-    if (hover) reportContext({ selection: { node: hover.node.id } });
+    if (hover && !other && !only?.has(hover.node.id)) reportContext({ selection: { node: hover.node.id } });
   }, [hover?.node.id]);
   const [tip, setTip] = useState<{ id: number; lines: TooltipLine[] } | null>(null);
   const [path, setPath] = useState<Set<number>>(new Set());
@@ -103,19 +123,30 @@ export function TreeTab({ act, rev }: TabProps) {
   const tips = useRef(new Map<number, { lines: TooltipLine[] | null; path: number[] }>());
 
   const loaded = useLoad(async () => {
-    const [tree, ts, specs] = await Promise.all([
-      engine.call<Tree>("tree"),
-      engine.call<TreeState>("treeState"),
-      engine.call<{ active: number; list: string[] }>("treeSpecs"),
+    const [own, ts, specs, change] = await Promise.all([
+      engine.call<Tree>("tree", side),
+      engine.call<TreeState>("treeState", side),
+      other ? null : engine.call<{ active: number; list: string[] }>("treeSpecs"),
+      compared ? engine.call<CompareTree>("compareTree", { against: compared }) : null,
     ]);
-    return { tree, ts, specs };
-  }, [rev]);
-  const { tree = null, ts = null, specs = null } = loaded.data ?? {};
+    if (!change) return { tree: own, ts, specs, diff: null, only: null };
+    // With the nodes only the other tree has, of its cluster jewels
+    const { nodes, connectors } = change.only;
+    const tree = nodes.length ? { ...own, nodes: [...own.nodes, ...nodes], connectors: [...own.connectors, ...connectors] } : own;
+    const diff: Diff = {
+      nodes: new Map(Object.entries(change.nodes).map(([id, c]) => [Number(id), c])),
+      connectors: new Map(change.connectors.map(([a, b, c]) => [connectorKey(a, b), c])),
+    };
+    for (const n of nodes) diff.nodes.set(n.id, "added");
+    for (const c of connectors) diff.connectors.set(connectorKey(c.a, c.b), "added");
+    return { tree, ts, specs, diff, only: new Set(nodes.map((n) => n.id)) };
+  }, [rev, compared]);
+  const { tree = null, ts = null, specs = null, diff = null, only = null } = loaded.data ?? {};
   // The tooltips are of the build before
   useEffect(() => tips.current.clear(), [loaded.data]);
 
   useEffect(() => {
-    engine.call<{ stat?: string; label: string }[]>("powerStats").then(setPowerStats, () => undefined);
+    if (!beside) engine.call<{ stat?: string; label: string }[]>("powerStats").then(setPowerStats, () => undefined);
   }, []);
 
   // The art of the tree's version; frames redraw as its sheets arrive
@@ -201,8 +232,9 @@ export function TreeTab({ act, rev }: TabProps) {
   useEffect(() => {
     const c = canvas.current;
     if (!c || !tree) return;
-    if (!view.current) view.current = savedViews.get(tree.version) ?? fitView(c, tree);
-    savedViews.set(tree.version, view.current);
+    const place = tree.version + (other ? " other" : beside ? " beside" : "");
+    if (!view.current) view.current = savedViews.get(place) ?? fitView(c, tree);
+    savedViews.set(place, view.current);
     schedule();
   }, [tree]);
 
@@ -228,8 +260,8 @@ export function TreeTab({ act, rev }: TabProps) {
   };
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
-  const key = useMemo(() => ({}), [tree, alloc, ts, matches, power, art, artTick]);
-  if (tree && ts) scene.current = { tree, byId, alloc, ts, path, matches, power, art, hover: hover?.node.id ?? null, key };
+  const key = useMemo(() => ({}), [tree, alloc, ts, matches, power, diff, art, artTick]);
+  if (tree && ts) scene.current = { tree, byId, alloc, ts, path, matches, power, diff, art, hover: hover?.node.id ?? null, key };
   useEffect(() => schedule());
 
   useEffect(() => {
@@ -313,8 +345,8 @@ export function TreeTab({ act, rev }: TabProps) {
     const t = setTimeout(async () => {
       const [tt, p] = await Promise.all([
         // No tooltip where the engine has none
-        engine.call<{ lines: TooltipLine[] }>("nodeTooltip", { id }).catch(() => null),
-        engine.call<{ path: number[] }>("nodePath", { id }).catch(() => ({ path: [] })),
+        engine.call<{ lines: TooltipLine[] }>("nodeTooltip", { id, against: compared, ...side }).catch(() => null),
+        engine.call<{ path: number[] }>("nodePath", { id, ...side }).catch(() => ({ path: [] })),
       ]);
       tips.current.set(id, { lines: tt?.lines ?? null, path: p.path });
       if (!stale) {
@@ -392,6 +424,7 @@ export function TreeTab({ act, rev }: TabProps) {
   };
 
   const click = async (n: TreeNode) => {
+    if (only?.has(n.id)) return;
     const r = await act<{ mastery?: { label: string; id: number }[] }>("clickNode", { id: n.id });
     if (r?.mastery) setMastery({ id: n.id, name: n.name, options: r.mastery });
   };
@@ -474,8 +507,8 @@ export function TreeTab({ act, rev }: TabProps) {
           <input
             type="search"
             data-search
-            aria-label="Search nodes"
-            placeholder="Search nodes"
+            aria-label={other ? `Search nodes of ${name}` : "Search nodes"}
+            placeholder={other ? `Search ${name}` : "Search nodes"}
             value={search}
             enterkeyhint="search"
             title={'Every word must match; put a phrase in "quotes". Enter shows the next match, Shift+Enter the one before'}
@@ -499,17 +532,32 @@ export function TreeTab({ act, rev }: TabProps) {
             </button>
           </div>
         ) : null}
-        <label class="inline">
-          <span>Node power</span>
-          <select value={String(powerIndex)} onChange={(e) => setPowerIndex(Number((e.target as HTMLSelectElement).value))}>
-            <option value="0">Off</option>
-            {powerStats.map((s, i) => (
-              <option key={i} value={String(i + 1)}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {!against && !beside && specs && specs.list.length > 1 ? (
+          <label class="inline">
+            <span>Compare</span>
+            <select aria-label="Compare with tree" value={String(ownSpec)} onChange={(e) => setOwnSpec(Number(e.currentTarget.value))}>
+              <option value="0">Off</option>
+              {specs.list.map((t, i) => (
+                <option key={i} value={String(i + 1)}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {beside ? null : (
+          <label class="inline">
+            <span>Node power</span>
+            <select value={String(powerIndex)} onChange={(e) => setPowerIndex(Number((e.target as HTMLSelectElement).value))}>
+              <option value="0">Off</option>
+              {powerStats.map((s, i) => (
+                <option key={i} value={String(i + 1)}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <span class="spacer" />
         <div class="button-group">
           <button title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(1 / 1.5)}>
@@ -522,17 +570,21 @@ export function TreeTab({ act, rev }: TabProps) {
             +
           </button>
         </div>
-        <button onClick={() => act("undo")}>Undo</button>
-        <button class="danger" onClick={() => act("resetTree")}>
-          Reset tree
-        </button>
+        {other ? null : (
+          <>
+            <button onClick={() => act("undo")}>Undo</button>
+            <button class="danger" onClick={() => act("resetTree")}>
+              Reset tree
+            </button>
+          </>
+        )}
       </div>
       <div class="tree-stage">
         <canvas
           ref={canvas}
           class="tree-canvas"
           tabIndex={0}
-          aria-label="Passive tree. Search to find a node, Enter to allocate the node shown, arrows to move, + and - to zoom."
+          aria-label={`${other ? `Passive tree of ${name}` : "Passive tree"}. Search to find a node, Enter to allocate the node shown, arrows to move, + and - to zoom.`}
           onKeyDown={onKey}
           style={{ cursor }}
           onPointerDown={onDown}
@@ -559,7 +611,9 @@ export function TreeTab({ act, rev }: TabProps) {
           <div class="node-sheet">
             <div class="buttons">
               <strong>{hover.node.name}</strong>
-              <button onClick={() => void click(hover.node)}>{alloc.has(hover.node.id) ? "Deallocate" : "Allocate"}</button>
+              {only?.has(hover.node.id) ? null : (
+                <button onClick={() => void click(hover.node)}>{alloc.has(hover.node.id) ? "Deallocate" : "Allocate"}</button>
+              )}
               <button class="ghost" aria-label="Close" onClick={() => setHover(null)}>
                 ✕
               </button>
@@ -567,7 +621,12 @@ export function TreeTab({ act, rev }: TabProps) {
             {showTip ? <TooltipView lines={tip!.lines} /> : null}
           </div>
         ) : null}
-        {power ? <PowerLegend combined={power.combined} /> : null}
+        {power || diff ? (
+          <div class="legends">
+            {diff ? <CompareLegend other={against ? (name ?? "the other build") : (specs?.list[ownSpec - 1] ?? "the other tree")} /> : null}
+            {power ? <PowerLegend combined={power.combined} /> : null}
+          </div>
+        ) : null}
         {artMissing ? (
           <div class="art-missing" title="The web app was built without the tree's art (npm run build:art), or this tree version has none">
             No tree art for {version?.replace(/_/g, ".")}: showing plain nodes
@@ -598,6 +657,15 @@ export function TreeTab({ act, rev }: TabProps) {
           </div>
         </Dialog>
       ) : null}
+    </div>
+  );
+}
+
+function CompareLegend({ other }: { other: string }) {
+  const swatch = (c: TreeChange) => <span class="swatch" style={{ background: changeColors[c] }} />;
+  return (
+    <div class="power-legend compare-legend">
+      {swatch("added")} Only in {other} {swatch("removed")} Only here {swatch("changed")} Changed
     </div>
   );
 }
@@ -699,7 +767,9 @@ function paint(ctx: CanvasRenderingContext2D, v: View, w: number, h: number, dpr
   const margin = 700;
   const box = { x0: -v.x / v.scale - margin, y0: -v.y / v.scale - margin, x1: (w - v.x) / v.scale + margin, y1: (h - v.y) / v.scale + margin };
   const visible = (x: number, y: number) => x > box.x0 && x < box.x1 && y > box.y0 && y < box.y1;
-  const { tree, byId, alloc, ts, path, matches, art, hover } = s;
+  const { tree, byId, alloc, ts, path, matches, art, hover, diff } = s;
+  // What only the other tree has allocated shows as allocated, in its colour
+  const lit = (id: number) => alloc.has(id) || diff?.nodes.get(id) === "added";
   const px = 1 / v.scale;
   const otherAscendancy = (a?: string) => !!a && a !== ts.ascendancy && a !== ts.secondaryAscendancy;
 
@@ -722,14 +792,14 @@ function paint(ctx: CanvasRenderingContext2D, v: View, w: number, h: number, dpr
   // Connectors: a dark casing under a coloured core, gold when allocated
   // and blue on the path to the hovered node
   const pathOf = (id: number) => alloc.has(id) || path.has(id) || id === hover;
-  const strokes: { conn: Tree["connectors"][number]; state: 0 | 1 | 2; faded: boolean }[] = [];
+  const strokes: { conn: Tree["connectors"][number]; state: 0 | 1 | 2; change?: TreeChange; faded: boolean }[] = [];
   for (const conn of tree.connectors) {
     const a = byId.get(conn.a);
     const b = byId.get(conn.b);
     if (!a || !b || (!visible(a.x, a.y) && !visible(b.x, b.y))) continue;
     const state = alloc.has(a.id) && alloc.has(b.id) ? 2 : (path.size || hover) && pathOf(a.id) && pathOf(b.id) && (path.has(a.id) || path.has(b.id)) ? 1 : 0;
     if (only && state !== 1) continue;
-    strokes.push({ conn, state, faded: otherAscendancy(conn.ascendancy) });
+    strokes.push({ conn, state, change: only ? undefined : diff?.connectors.get(connectorKey(conn.a, conn.b)), faded: otherAscendancy(conn.ascendancy) });
   }
   const trace = (conn: Tree["connectors"][number]) => {
     const a = byId.get(conn.a)!;
@@ -761,17 +831,24 @@ function paint(ctx: CanvasRenderingContext2D, v: View, w: number, h: number, dpr
   const colors = ["#5c5544", "#78b4ff", "#e8c06a"];
   const halos = ["", "rgba(120, 180, 255, 0.28)", "rgba(255, 196, 90, 0.28)"];
   for (const pass of [0, 1, 2] as const) {
-    for (const { conn, state, faded } of strokes) {
-      if (state !== pass) continue;
+    for (const { conn, state, change, faded } of strokes) {
+      // The differences on top of the rest
+      if ((change ? 2 : state) !== pass) continue;
       ctx.globalAlpha = faded ? 0.4 : 1;
       trace(conn);
-      if (state) {
+      if (change) {
+        ctx.globalAlpha *= 0.3;
+        ctx.strokeStyle = changeColors[change];
+        ctx.lineWidth = Math.max(26, 5 * px);
+        ctx.stroke();
+        ctx.globalAlpha = faded ? 0.4 : 1;
+      } else if (state) {
         ctx.strokeStyle = halos[state];
         ctx.lineWidth = Math.max(26, 5 * px);
         ctx.stroke();
       }
-      ctx.strokeStyle = colors[state];
-      ctx.lineWidth = Math.max(state ? 10 : 7, (state ? 1.6 : 1) * px);
+      ctx.strokeStyle = change ? changeColors[change] : colors[state];
+      ctx.lineWidth = Math.max(state || change ? 10 : 7, (state || change ? 1.6 : 1) * px);
       ctx.stroke();
     }
   }
@@ -780,19 +857,29 @@ function paint(ctx: CanvasRenderingContext2D, v: View, w: number, h: number, dpr
   // Nodes
   for (const n of only ? [...only].map((id) => byId.get(id)!).filter(Boolean) : tree.nodes) {
     if (!visible(n.x, n.y)) continue;
-    const isAlloc = alloc.has(n.id);
+    const isAlloc = lit(n.id);
     ctx.globalAlpha = otherAscendancy(n.ascendancy) ? 0.55 : 1;
     if (art) drawArtNode(ctx, art, n, isAlloc, s);
     else drawShapeNode(ctx, n, isAlloc, s, px);
+    const edge = art ? (hitRadius[n.kind] ?? 53) : (shapeRadius[n.kind] ?? 24) + 12;
+    const change = diff?.nodes.get(n.id);
+    if (change) {
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, edge, 0, 2 * Math.PI);
+      ctx.lineWidth = Math.max(12, 2.5 * px);
+      ctx.strokeStyle = changeColors[change];
+      ctx.stroke();
+    }
     if (matches?.has(n.id) && !only) {
-      const r = (art ? (hitRadius[n.kind] ?? 53) : (shapeRadius[n.kind] ?? 24) + 12) + 10;
+      // White beside the colours of a comparison
+      const r = edge + (diff ? 26 : 10);
       ctx.beginPath();
       ctx.arc(n.x, n.y, r, 0, 2 * Math.PI);
       ctx.lineWidth = Math.max(28, 7 * px);
-      ctx.strokeStyle = "rgba(255, 90, 60, 0.3)";
+      ctx.strokeStyle = diff ? "rgba(255, 255, 255, 0.3)" : "rgba(255, 90, 60, 0.3)";
       ctx.stroke();
       ctx.lineWidth = Math.max(10, 2.5 * px);
-      ctx.strokeStyle = "#ff5a3c";
+      ctx.strokeStyle = diff ? "#ffffff" : "#ff5a3c";
       ctx.stroke();
     }
   }

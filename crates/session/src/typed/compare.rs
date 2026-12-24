@@ -24,7 +24,7 @@ use serde_json::{Map, Value as J, json};
 
 /// The builds to compare with
 #[derive(Clone)]
-pub(super) struct CompareTab<'d> {
+pub(crate) struct CompareTab<'d> {
     pub entries: Vec<TypedSession<'d>>,
     /// `activeCompareIndex`, from 0
     pub active: usize,

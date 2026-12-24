@@ -821,7 +821,12 @@ fn check_version(o: &Open, expect: Option<u64>) -> R<()> {
 }
 
 pub(crate) fn load(s: &mut Dispatcher, xml: &str, name: &str) -> R<()> {
-    cmd(s, json!({ "cmd": "loadXml", "xml": xml, "name": name })).map(|_| ())
+    // With the builds the Compare tab holds beside it
+    cmd(
+        s,
+        json!({ "cmd": "loadXml", "xml": xml, "name": name, "keepCompare": true }),
+    )
+    .map(|_| ())
 }
 
 pub(crate) fn save(s: &mut Dispatcher) -> R<String> {

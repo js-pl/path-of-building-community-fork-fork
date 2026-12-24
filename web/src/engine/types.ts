@@ -82,6 +82,15 @@ export type TreeState = {
   secondaryAscendancy?: string;
 };
 
+// How a tree differs from the one compared with: `added` is allocated only
+// in the other, `removed` only in this one; `only` is what this tree lacks
+export type TreeChange = "added" | "removed" | "changed";
+export type CompareTree = {
+  nodes: Record<string, TreeChange>;
+  connectors: [number, number, TreeChange][];
+  only: { nodes: TreeNode[]; connectors: Connector[] };
+};
+
 export type TooltipLine = { size?: number; text?: string; separator?: boolean };
 
 export type NodePower = {
@@ -160,3 +169,46 @@ export type Breakdown = {
 };
 
 export type DisplayItem = { item?: Item; existing?: boolean; lines?: TooltipLine[]; controls?: Control[] };
+
+// The Compare tab: `p` is the open build's side, `c` the other build's
+
+export type Compare = { name: string; builds: string[]; active?: number; controls?: Record<string, Control> };
+
+// Label, both values and, where they differ, the difference; or a gap
+export type CompareSummary = { stats: (string[] | { gap: true })[] };
+
+// A gem's `links` are the ones it supports or is supported by, from 1
+export type CompareGroup = { label: string; gems: { text: string; links?: number[] }[] };
+export type CompareSkills = { pairs: { p?: CompareGroup; c?: CompareGroup }[] };
+
+export type CompareItem = { name: string; lines: string[]; unallocated?: boolean };
+export type CompareItems = { slots: { label: string; slot: string; missing?: boolean; diff: string; p?: CompareItem; c?: CompareItem }[] };
+
+export type CompareOption = { state?: boolean; text?: string; list?: string[]; sel?: number; tooltip?: string };
+export type CompareConfig = {
+  sections: { label: string; col?: number; diffs: number; rows: { var: string; label: string; diff?: boolean; p: CompareOption; c: CompareOption }[] }[];
+};
+
+export type CompareCalcs = {
+  controls: Record<string, Control>;
+  info: { label: string; p?: string; c?: string; breakdown?: string }[];
+  sections: {
+    id: string;
+    group: number;
+    color: string;
+    subs: { label: string; extra?: [string, string]; rows: { label: string; color?: string; p?: string; c?: string; cell: number[] }[] }[];
+  }[];
+};
+
+export type PowerRow = {
+  category: string;
+  color: string;
+  name: string;
+  node?: number;
+  slot?: string;
+  impact: number;
+  text: string;
+  points?: number;
+  perPoint?: number;
+  perPointText?: string;
+};
