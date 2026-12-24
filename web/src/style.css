@@ -461,7 +461,7 @@ input[type="search"] {
   margin: 0;
 }
 /* The skill of the main socket group belongs to the drop-down above it */
-.sidebar .control > select:only-child {
+.sidebar .control > :is(select, button):only-child {
   margin-left: 92px;
 }
 .control select,
@@ -579,6 +579,12 @@ dialog.modal::backdrop {
 }
 .control.list-control {
   display: block;
+}
+.control-row {
+  gap: var(--s1) var(--s3);
+}
+.modal .control-row .control-label {
+  min-width: 0;
 }
 .minion-stats h4 {
   margin: 8px 0 4px;
@@ -1404,6 +1410,7 @@ label.inline {
 .history-tab {
   padding: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   max-width: 960px;
 }
@@ -1506,6 +1513,9 @@ label.inline {
 .option-row > span {
   text-align: right;
 }
+.option-row input {
+  min-width: 0;
+}
 .option-row input[type="checkbox"] {
   justify-self: start;
 }
@@ -1522,6 +1532,31 @@ label.inline {
 }
 .history-tab .versions td.muted:first-child {
   white-space: nowrap;
+}
+/* On a phone a row is its label with the rest on a line below */
+@media (max-width: 800px) {
+  .history-tab .versions tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s1) var(--s3);
+    padding: var(--s2) 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .history-tab .versions td {
+    padding: 0;
+    border: 0;
+  }
+  .history-tab .versions td:empty {
+    display: none;
+  }
+  .history-tab .versions td.label {
+    order: -1;
+    overflow-wrap: anywhere;
+  }
+  .history-tab .versions td:last-child {
+    margin-left: auto;
+  }
 }
 
 .art-missing {

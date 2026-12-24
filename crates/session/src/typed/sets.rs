@@ -6,7 +6,7 @@
 //!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
-use super::{NOT_PORTED, Result, TypedSession};
+use super::{Result, TypedSession, UPSTREAM_ERROR};
 use engine::pat;
 use engine::skills::{GemInstance, SocketGroup, process_socket_group};
 use serde_json::{Value as J, json};
@@ -17,7 +17,9 @@ impl TypedSession<'_> {
         let n = self.other_specs.len().max(1);
         let to = (index.min(n as f64)) as usize;
         if to == 0 || index.fract() != 0.0 {
-            return Err(format!("{NOT_PORTED}: spec {}", pat::num(index)));
+            return Err(format!(
+                "{UPSTREAM_ERROR}attempt to index local 'curSpec' (a nil value)"
+            ));
         }
         self.deferred(|s| {
             s.switch_spec(to)?;
@@ -128,11 +130,14 @@ impl TypedSession<'_> {
         }
         for gem in &g.gem_list {
             // `%d` of nil fails upstream too; `%s` writes "nil"
-            let (Some(level), Some(quality)) = (gem.level, gem.quality) else {
-                return Err(format!(
-                    "{NOT_PORTED}: copying a gem without a level or quality"
-                ));
+            let bad = |arg: u8, got: &str| {
+                format!(
+                    "{UPSTREAM_ERROR}bad argument #{arg} to 'format' (number expected, got {got})"
+                )
             };
+            let got = gem.level_name.map_or("nil", |_| "string");
+            let level = gem.level.ok_or_else(|| bad(3, got))?;
+            let quality = gem.quality.ok_or_else(|| bad(4, "nil"))?;
             let qid = gem.quality_id.as_deref().unwrap_or("nil");
             text.push_str(&format!(
                 "{} {}/{} {} {} {}\r\n",

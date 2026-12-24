@@ -7,6 +7,7 @@ pub mod format;
 pub mod ljtab;
 pub mod modlib;
 pub mod pattern;
+pub mod random;
 pub mod rt;
 pub mod value;
 

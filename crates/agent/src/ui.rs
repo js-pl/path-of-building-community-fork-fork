@@ -4,10 +4,14 @@
 //! "Live sync"). It never widens or moves a grant: a request that names no
 //! build goes to the grant's first build, whatever the UI shows.
 
-use crate::read::node_label;
-use crate::text::{LINE_CAP, NAME_CAP, clean, untrusted};
+use crate::read::{config_option, node_label};
+use crate::text::{LINE_CAP, NAME_CAP, clean, plain, untrusted};
 use crate::{Agent, BuildId, Grant, Owner, R, Store, check_fields, cmd};
 use serde_json::{Map, Value as J, json};
+use session::Dispatcher;
+
+/// Lines of a cell's breakdown a selection gives at most
+const BREAKDOWN_LINES: usize = 40;
 
 /// The UI's tabs a context may name
 pub const TABS: &[&str] = &[
@@ -31,8 +35,9 @@ pub struct UiView {
     /// Its tab, one of [`TABS`]
     pub tab: Option<String>,
     /// What is selected or hovered: `{"node": id}`, `{"item": id}`,
-    /// `{"slot": name}`, `{"group": n, "gem"?: n}`, checked by
-    /// [`selection`]
+    /// `{"slot": name}`, `{"group": n, "gem"?: n}`, `{"calc": [section,
+    /// subsection, row, column]}` (a Calcs tab's cell, as `breakdown` takes
+    /// it), `{"option": var}` (a Config tab's), checked by [`selection`]
     pub selection: Option<J>,
     /// Seconds since the client last reported
     pub age: u64,
@@ -55,6 +60,14 @@ pub fn selection(v: &J) -> Option<J> {
             return None;
         }
         json!({ "slot": s })
+    } else if let Some(c) = pick("calc") {
+        let cell: Option<Vec<u64>> = c.as_array()?.iter().map(J::as_u64).collect();
+        json!({ "calc": cell.filter(|c| c.len() == 4)? })
+    } else if let Some(o) = pick("option") {
+        let word = |s: &&str| {
+            (1..=64).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        };
+        json!({ "option": o.as_str().filter(word)? })
     } else {
         let g = pick("group")?.as_u64().filter(|g| *g >= 1)?;
         match pick("gem") {
@@ -121,7 +134,7 @@ impl<'d, S: Store> Agent<'d, S> {
         }
         out.insert(
             "names".into(),
-            json!("as the other verbs name things: nodes `Name #id`, items by slot and base, groups by their index in `skills`"),
+            json!("as the other verbs name things: nodes `Name #id`, items by slot and base, groups by their index in `skills`, options as `set_config` takes them"),
         );
         Ok(J::Object(out))
     }
@@ -224,6 +237,12 @@ impl<'d, S: Store> Agent<'d, S> {
                 }
                 return Ok(J::Object(o));
             }
+            if sel.get("calc").is_some() {
+                return calc_cell(s, &sel["calc"]);
+            }
+            if let Some(var) = sel["option"].as_str() {
+                return config_selected(s, var, text);
+            }
             if let Some(g) = sel["group"].as_u64() {
                 let skills = agent.skills_of(s)?;
                 let raw = cmd(s, json!({ "cmd": "skills" }))?;
@@ -250,4 +269,71 @@ impl<'d, S: Store> Agent<'d, S> {
             Ok(J::Null)
         })
     }
+}
+
+/// A cell of the Calcs tab whose breakdown is open: where it is, its value
+/// and the breakdown's formula. The breakdown's tables name the sources of
+/// the modifiers, items by the author's names among them, so they are only
+/// said to be there.
+fn calc_cell(s: &mut Dispatcher, cell: &J) -> R<J> {
+    let calcs = cmd(s, json!({ "cmd": "calcs" }))?;
+    let subs = calcs["sections"].as_array().into_iter().flatten();
+    let mut found = None;
+    for sub in subs.flat_map(|s| s["subs"].as_array().into_iter().flatten()) {
+        for row in sub["rows"].as_array().into_iter().flatten() {
+            let mut cells = row["cells"].as_array().into_iter().flatten();
+            if let Some(c) = cells.find(|c| c["breakdown"] == *cell) {
+                found = Some((sub, row, c));
+            }
+        }
+    }
+    let Some((sub, row, c)) = found else {
+        return Ok(json!({ "calc": J::Null, "note": "the Calcs tab doesn't show that cell now" }));
+    };
+    let words = |v: &J| clean(&plain(v.as_str().unwrap_or_default()), LINE_CAP, false);
+    let sections = cmd(s, json!({ "cmd": "breakdown", "cell": cell }))?;
+    let sections = sections["sections"].as_array().cloned().unwrap_or_default();
+    let lines: Vec<String> = sections
+        .iter()
+        .filter(|x| x["type"] == "text")
+        .flat_map(|x| x["lines"].as_array().into_iter().flatten())
+        .map(words)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let mut o = Map::new();
+    o.insert("calc".into(), json!(words(&row["label"])));
+    o.insert("section".into(), json!(words(&sub["label"])));
+    o.insert("value".into(), json!(words(&c["text"])));
+    if !lines.is_empty() {
+        let shown = &lines[..lines.len().min(BREAKDOWN_LINES)];
+        o.insert("breakdown".into(), json!(shown));
+    }
+    if sections.iter().any(|x| x["type"] == "table") {
+        o.insert(
+            "note".into(),
+            json!("the user also sees a table of the modifiers behind it"),
+        );
+    }
+    Ok(J::Object(o))
+}
+
+/// A Config tab option, as `config` gives it, and whether it is set; text
+/// typed into it goes to `text`
+fn config_selected(s: &mut Dispatcher, var: &str, text: &mut Map<String, J>) -> R<J> {
+    let config = cmd(s, json!({ "cmd": "config" }))?;
+    for sec in config["sections"].as_array().into_iter().flatten() {
+        for v in sec["vars"].as_array().into_iter().flatten() {
+            if v["var"].as_str() != Some(var) {
+                continue;
+            }
+            let mut o = config_option(v, sec);
+            o["set"] = json!(v.get("value").is_some());
+            // A choice is the engine's text, anything else the author's
+            if o["value"].is_string() && o.get("choices").is_none() {
+                text.insert("option_value".into(), o["value"].take());
+            }
+            return Ok(o);
+        }
+    }
+    Ok(json!({ "option": var, "note": "the Config tab doesn't show that option now" }))
 }

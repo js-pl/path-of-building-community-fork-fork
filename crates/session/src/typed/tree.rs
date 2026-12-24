@@ -49,6 +49,7 @@ impl<'d> TypedSession<'d> {
             return Ok(());
         }
         self.loadout.rebuild_pending = false;
+        let shown = self.display_group.filter(|u| self.group_row(*u).is_some());
         let data = self.data.calc_data();
         self.main = engine::calcs::build_output(
             &mut self.build,
@@ -56,6 +57,10 @@ impl<'d> TypedSession<'d> {
             engine::calc_env::CalcMode::Main,
             None,
         )?;
+        // The group of an item or a node that is gone is shown no longer
+        if shown.is_some_and(|u| self.group_row(u).is_none()) {
+            self.display_group = None;
+        }
         self.clamp_main_socket_group();
         self.calcs = None;
         self.ui.output_revision += 1.0;
