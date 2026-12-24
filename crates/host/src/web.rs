@@ -130,6 +130,7 @@ impl Web {
                 Ok(Some(r)) => r,
                 Ok(None) => return Ok(()),
                 Err(e) => {
+                    println!("DIAG server ours: {e}");
                     let status = e.to_string().parse().unwrap_or(400);
                     if matches!(status, 400 | 413 | 431) {
                         let _ = write_response(

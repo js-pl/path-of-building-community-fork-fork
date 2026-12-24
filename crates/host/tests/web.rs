@@ -941,78 +941,143 @@ fn cleaning_up_from_the_control_socket() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Temporary: which connections Windows loses, and when
+/// Temporary: what in the server makes Windows lose a connection
+#[derive(Clone, Copy)]
+struct Like {
+    name: &'static str,
+    timeout: bool,
+    nodelay: bool,
+    dup: bool,
+    two: bool,
+    drain: bool,
+}
+
+fn answer(mut s: TcpStream, l: Like) -> std::io::Result<()> {
+    if l.nodelay {
+        s.set_nodelay(true)?;
+    }
+    if l.timeout {
+        s.set_read_timeout(Some(Duration::from_secs(300)))?;
+    }
+    let mut w = if l.dup { Some(s.try_clone()?) } else { None };
+    let mut got = Vec::new();
+    let mut b = [0u8; 8192];
+    while !got.ends_with(b"\r\n\r\n") {
+        match s.read(&mut b)? {
+            0 => return Err(std::io::Error::other("end")),
+            n => got.extend_from_slice(&b[..n]),
+        }
+    }
+    let head = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: 79\r\nConnection: close\r\n\r\n";
+    let body = "x".repeat(79);
+    let out = w.as_mut().unwrap_or(&mut s);
+    if l.two {
+        out.write_all(head.as_bytes())?;
+        out.write_all(body.as_bytes())?;
+    } else {
+        out.write_all(format!("{head}{body}").as_bytes())?;
+    }
+    if l.drain {
+        out.shutdown(std::net::Shutdown::Write)?;
+        out.set_read_timeout(Some(Duration::from_secs(1)))?;
+        while s.read(&mut b)? > 0 {}
+    }
+    Ok(())
+}
+
 #[test]
 fn diag() {
+    let all = Like {
+        name: "all",
+        timeout: true,
+        nodelay: true,
+        dup: true,
+        two: true,
+        drain: false,
+    };
+    let likes = [
+        all,
+        Like {
+            name: "no timeout",
+            timeout: false,
+            ..all
+        },
+        Like {
+            name: "no nodelay",
+            nodelay: false,
+            ..all
+        },
+        Like {
+            name: "no dup",
+            dup: false,
+            ..all
+        },
+        Like {
+            name: "one write",
+            two: false,
+            ..all
+        },
+        Like {
+            name: "drain",
+            drain: true,
+            ..all
+        },
+        Like {
+            name: "plain",
+            timeout: false,
+            nodelay: false,
+            dup: false,
+            two: false,
+            ..all
+        },
+    ];
     let dir = temp("diag");
-    std::fs::write(dir.join("main.js"), "1").unwrap();
     let (msgs, _inbox) = mpsc::channel();
     let (listener, ours) = host::web::listen("127.0.0.1:0").unwrap();
     let web = Web::new(dir.clone(), "k".into(), ours, msgs);
     std::thread::spawn(move || web.serve(listener));
-    let (listener, bare) = host::web::listen("127.0.0.1:0").unwrap();
-    std::thread::spawn(move || {
-        for s in listener.incoming() {
-            std::thread::spawn(move || {
-                let mut s = s.unwrap();
-                let mut got = Vec::new();
-                let mut b = [0u8; 4096];
-                while !got.ends_with(b"\r\n\r\n") {
-                    match s.read(&mut b) {
-                        Ok(n) if n > 0 => got.extend_from_slice(&b[..n]),
-                        r => return println!("DIAG server read {r:?} after {}", got.len()),
+    let mut servers = vec![("ours", ours)];
+    for l in likes {
+        let (listener, port) = host::web::listen("127.0.0.1:0").unwrap();
+        servers.push((l.name, port));
+        std::thread::spawn(move || {
+            for s in listener.incoming() {
+                std::thread::spawn(move || {
+                    if let Err(e) = answer(s.unwrap(), l) {
+                        println!("DIAG server {}: {e}", l.name);
                     }
-                }
-                let r = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\n\r\nno");
-                if let Err(e) = r {
-                    println!("DIAG server write {e}");
-                }
-            });
-        }
-    });
+                });
+            }
+        });
+    }
     let start = Instant::now();
     let lines: Vec<String> = std::thread::scope(|s| {
-        let c: Vec<_> = [
-            ("ours", ours),
-            ("bare", bare),
-            ("ours", ours),
-            ("bare", bare),
-        ]
-        .into_iter()
-        .map(|(name, port)| {
-            s.spawn(move || {
-                let (mut n, mut out) = (0, Vec::new());
-                while start.elapsed() < Duration::from_secs(20) {
-                    n += 1;
-                    let began = start.elapsed();
-                    let mut step = "connect";
-                    let r = (|| -> std::io::Result<()> {
-                        let mut s = TcpStream::connect(("127.0.0.1", port))?;
-                        step = "write";
-                        write!(
-                            s,
-                            "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-                        )?;
-                        step = "read";
-                        s.read_to_end(&mut Vec::new())?;
-                        Ok(())
-                    })();
-                    let took = start.elapsed() - began;
-                    if let Err(e) = &r {
-                        out.push(format!(
-                            "DIAG {name} #{n} lost at {began:?}+{took:?} in {step}: {e}"
-                        ));
-                    } else if took > Duration::from_millis(500) {
-                        out.push(format!("DIAG {name} #{n} slow at {began:?}+{took:?}"));
+        let c: Vec<_> = servers
+            .into_iter()
+            .map(|(name, port)| {
+                s.spawn(move || {
+                    let (mut n, mut out) = (0, Vec::new());
+                    while start.elapsed() < Duration::from_secs(22) {
+                        n += 1;
+                        let began = start.elapsed();
+                        let mut read = Vec::new();
+                        let r = (|| -> std::io::Result<()> {
+                            let mut s = TcpStream::connect(("127.0.0.1", port))?;
+                            write!(s, "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")?;
+                            s.read_to_end(&mut read)?;
+                            Ok(())
+                        })();
+                        if let Err(e) = &r {
+                            let took = start.elapsed() - began;
+                            out.push(format!("#{n} {began:.1?}+{took:.1?} after {} bytes ({:?})", read.len(), e.raw_os_error()));
+                        }
+                        std::thread::sleep(Duration::from_millis(3));
                     }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                out.push(format!("DIAG {name}: {n} requests"));
-                out
+                    format!("DIAG {name}: {} of {n} lost {out:?}", out.len())
+                })
             })
-        })
-        .collect();
-        c.into_iter().flat_map(|c| c.join().unwrap()).collect()
+            .collect();
+        c.into_iter().map(|c| c.join().unwrap()).collect()
     });
     let _ = std::fs::remove_dir_all(&dir);
     panic!("diagnostics only\n{}", lines.join("\n"));
