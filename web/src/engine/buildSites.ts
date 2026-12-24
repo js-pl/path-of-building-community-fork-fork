@@ -1,7 +1,8 @@
 // The sites that hold build codes (Modules/BuildSiteTools.lua): which links
 // are theirs, and downloading the code of one. A page can read an answer
 // only from a site that allows it (CORS), which few do: for the others the
-// raw code opens in a tab, to copy from there.
+// raw code opens in a tab, to copy from there. `pob host` downloads from all
+// of them for its page.
 
 type Site = { label: string; match: RegExp; id: RegExp; raw: string };
 
@@ -34,22 +35,24 @@ export function buildLink(text: string): BuildLink | null {
   return null;
 }
 
-// The site cannot be read from a page, or not reached
+// The site cannot be read from here, or not reached
 export class CannotDownload extends Error {
   link: BuildLink;
   constructor(link: BuildLink) {
-    super(`This page may not download from ${link.label}.`);
+    super(`The build could not be downloaded from ${link.label}.`);
     this.link = link;
   }
 }
 
-export async function downloadBuild(link: BuildLink, get: typeof fetch = fetch): Promise<string> {
+// `hosted`: through the host that served the page (crates/host/src/download.rs)
+export async function downloadBuild(link: BuildLink, hosted: boolean, get: typeof fetch = fetch): Promise<string> {
   let r: Response;
   try {
-    r = await get(link.raw, { credentials: "omit", referrerPolicy: "no-referrer" });
+    r = await (hosted ? get(`/download?${link.raw}`) : get(link.raw, { credentials: "omit", referrerPolicy: "no-referrer" }));
   } catch {
     throw new CannotDownload(link);
   }
+  if (hosted && !r.ok && r.status !== 404) throw new CannotDownload(link);
   if (!r.ok) throw new Error(`${link.label} has no build at this link (${r.status}).`);
   return (await r.text()).trim();
 }
