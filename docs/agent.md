@@ -769,13 +769,16 @@ step and commit, taken by `apply` and `eval`.
   redo list and the changes; an undo moves its step from the one to the
   other, a redo back). Below, the build's git log
   (`history`: label, steps, source, trailers, name, time; 100 at a time,
-  `before` a version for the next, or only the `named` ones). The steps of
+  `before` a version for the next, only the `named` ones, or those that
+  changed a `loadout`). The steps of
   edits committed together show on expanding. A version can be named
   (`nameVersion`, [history.md](history.md)), put beside the build in the
   Compare tab (`compareVersion`, which changes nothing) and restored:
   `restore` commits the version on top at once (`Source: restore`),
   after the user's waiting edits, so it can be undone too; a version
-  equal to the build changes nothing and says so. Whether the user's
+  equal to the build changes nothing and says so. With `loadout` only
+  that loadout is restored, and `kept` names the parts (`tree`, `gear`,
+  `gems`, `config`) left alone because others use them too. Whether the user's
   latest edits still wait to be committed is shown. When the history
   fails it says why and offers "Start a new history" (`newHistory`,
   [history.md](history.md)).

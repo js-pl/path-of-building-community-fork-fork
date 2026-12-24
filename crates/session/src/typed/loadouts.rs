@@ -13,6 +13,7 @@
 use super::item_list::Loadouts;
 use super::item_sets::SetKind;
 use super::{NOT_PORTED, Result, TypedSession, UPSTREAM_ERROR};
+use serde_json::{Value as J, json};
 use std::sync::Arc;
 
 pub(super) const META: [&str; 5] = [
@@ -233,6 +234,19 @@ impl<'d> TypedSession<'d> {
         let none =
             ids.spec.is_none() && ids.item.is_none() && ids.skill.is_none() && ids.config.is_none();
         Ok((!none).then_some(ids))
+    }
+
+    /// The loadouts of the list, each with its tree (from 1) and its sets'
+    /// ids, for the history of each (ours, not upstream's)
+    pub fn loadouts(&self) -> J {
+        let list = self.loadout.synced.list.iter().filter_map(|name| {
+            let l = self.loadout_by_name(name).ok()??;
+            Some(json!({
+                "name": name, "spec": l.spec?,
+                "item": l.item, "skill": l.skill, "config": l.config,
+            }))
+        });
+        json!({ "list": list.collect::<Vec<_>>() })
     }
 
     /// `buildMode:SetActiveLoadout(loadout)`: what differs switched, then

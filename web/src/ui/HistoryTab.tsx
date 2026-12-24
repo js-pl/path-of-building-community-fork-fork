@@ -1,9 +1,9 @@
 // On the host only: the build's undo list, each step with who made it
 // (you, or which agent), and its history, the build's git log, with a
-// restore per version (a restore is a new version, so it can be undone
-// too). See docs/agent.md, "Live sync" and "Build history".
+// restore per version, of the build or of one loadout (a restore is a new
+// version, so it can be undone too). See docs/agent.md, "Live sync" and "Build history".
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { TabProps } from "../app";
 import { engine } from "../app";
 import { ConfirmDialog, Dialog } from "./Dialog";
@@ -49,10 +49,14 @@ function refreshed(old: History | null, first: History): History {
 // A version's stat changes its label doesn't say already
 function changed(v: Version): string {
   return v.trailers
+    .filter(([k]) => k !== "Loadout")
     .map(([k, x]) => `${k.replace(/-/g, " ")} ${x}`)
     .filter((t) => !v.label.includes(t))
     .join(", ");
 }
+
+// The loadouts a version changed
+const loadoutsOf = (v: Version) => v.trailers.filter(([k]) => k === "Loadout").map(([, name]) => name);
 
 // `user` is you; `agent claude-code` is that agent's connection
 export function sourceLabel(source: string): string {
@@ -132,18 +136,36 @@ export function HistoryTab({ act, rev, openTab }: TabProps) {
 
   // Only the versions with a name; `null`: all are shown
   const [named, setNamed] = useState<Version[] | null>(null);
+  // Only the versions that changed this loadout; "": all are shown
+  const [loadout, setLoadout] = useState("");
+  // The build's loadouts, for the choice
+  const [loadouts, setLoadouts] = useState<string[]>([]);
+  // The filter an answer is for: one that comes late is for another list
+  const wanted = useRef("");
   const failed = (e: unknown) => setError(String(e instanceof Error ? e.message : e));
   function look() {
-    host.host<History>("history", { n: PAGE }).then((h) => setHistory((old) => refreshed(old, h)), failed);
+    const of = wanted.current;
+    host
+      .host<History>("history", { n: PAGE, ...(of ? { loadout: of } : {}) })
+      .then((h) => wanted.current === of && setHistory((old) => refreshed(old, h)), failed);
+    engine.call<{ list: { name: string }[] }>("loadouts").then((l) => setLoadouts(l.list.map((x) => x.name)), failed);
   }
+  const showLoadout = (name: string) => {
+    wanted.current = name;
+    setLoadout(name);
+    setNamed(null);
+    setHistory((h) => h && { ...h, versions: [], more: false });
+    look();
+  };
   const showNamed = (on: boolean) => {
     if (!on) return setNamed(null);
     host.host<History>("history", { named: true }).then((h) => setNamed(h.versions), failed);
   };
   const showMore = () => {
     const last = history!.versions[history!.versions.length - 1].version;
-    host.host<History>("history", { n: PAGE, before: last }).then(
+    host.host<History>("history", { n: PAGE, before: last, ...(loadout ? { loadout } : {}) }).then(
       (page) =>
+        wanted.current === loadout &&
         setHistory((h) =>
           h && h.versions[h.versions.length - 1]?.version === last ? { ...h, versions: [...h.versions, ...page.versions], more: page.more } : h,
         ),
@@ -174,6 +196,8 @@ export function HistoryTab({ act, rev, openTab }: TabProps) {
   };
 
   const [asked, setAsked] = useState<Version | null>(null);
+  // What a restore left as it was
+  const [note, setNote] = useState<string | null>(null);
   const [renew, setRenew] = useState(false);
   const newHistory = async () => {
     try {
@@ -184,26 +208,32 @@ export function HistoryTab({ act, rev, openTab }: TabProps) {
       setError(String(e instanceof Error ? e.message : e));
     }
     // Another history: nothing of the old one stays
-    setNamed(null);
     setHistory(null);
-    look();
+    showLoadout("");
   };
   // Where the history before a new one went
   const [started, setStarted] = useState<string | null>(null);
 
-  const restore = async (v: Version) => {
+  // The build as it was, or one loadout of it
+  const restore = async (v: Version, only?: string) => {
     try {
-      const r = await host.host<{ unchanged?: boolean }>("restore", { version: v.version });
-      setError(r.unchanged ? "That version is the build as it is now: nothing changed." : null);
+      const r = await host.host<{ unchanged?: boolean; kept?: string[] }>("restore", { version: v.version, ...(only ? { loadout: only } : {}) });
+      const kept = r.kept?.length ? `Not restored, as other loadouts use the same: ${r.kept.join(", ")}.` : null;
+      const same = only ? `“${only}” is as it was in that version: nothing changed.` : "That version is the build as it is now: nothing changed.";
+      setError(null);
+      setNote([r.unchanged ? same : null, kept].filter(Boolean).join(" ") || null);
       await act("state");
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
     }
   };
 
+  // Also those that are gone, whose versions can still bring them back
+  const choice = [...new Set([...loadouts, ...(loadout ? [loadout] : []), ...(history?.versions ?? []).flatMap(loadoutsOf)])];
   return (
     <div class="history-tab">
       {error ? <p class="error">{error}</p> : null}
+      {note ? <p role="status">{note}</p> : null}
       <section>
         <h3>Changes</h3>
         <p class="muted">Every change since the host opened the build, newest first, and who made it.</p>
@@ -262,8 +292,21 @@ export function HistoryTab({ act, rev, openTab }: TabProps) {
               Every version of the build, kept in its git repository. Your edits are committed together after 10 seconds without
               another, when you go on in another area, and before an agent's step.{history?.pending ? " Your latest edits wait to be committed." : ""}
             </p>
-            {history && !history.error && !history.versions.length ? <Empty>No versions yet: the first is kept with your first edit.</Empty> : null}
-            {history?.versions.length ? (
+            {history && !history.error && !history.versions.length && !loadout ? <Empty>No versions yet: the first is kept with your first edit.</Empty> : null}
+            {choice.length > 1 || loadout ? (
+              <label class="check">
+                Changes to{" "}
+                <select value={loadout} onChange={(e) => showLoadout((e.target as HTMLSelectElement).value)}>
+                  <option value="">all of the build</option>
+                  {choice.map((l) => (
+                    <option key={l} value={l}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {history?.versions.length && !loadout ? (
               <label class="check">
                 <input type="checkbox" checked={named !== null} onChange={(e) => showNamed((e.target as HTMLInputElement).checked)} /> Only named versions
               </label>
@@ -272,7 +315,8 @@ export function HistoryTab({ act, rev, openTab }: TabProps) {
             <table class="versions">
               <tbody>
                 {(named ?? history?.versions ?? []).map((v) => {
-                  const current = v.version === history?.versions[0]?.version && !history?.pending;
+                  const current = !loadout && v.version === history?.versions[0]?.version && !history?.pending;
+                  const of = choice.length > 1 ? loadoutsOf(v) : [];
                   const stats = changed(v);
                   return (
                     <tr key={v.version}>
@@ -282,6 +326,11 @@ export function HistoryTab({ act, rev, openTab }: TabProps) {
                       </td>
                       <td class="label">
                         {v.name ? <strong class="given-name">{v.name}</strong> : null}
+                        {of.map((l) => (
+                          <span key={l} class="source loadout">
+                            {l}
+                          </span>
+                        ))}
                         {v.steps.length ? (
                           <details>
                             <summary>
@@ -341,7 +390,10 @@ export function HistoryTab({ act, rev, openTab }: TabProps) {
         <ConfirmDialog
           title="Restore"
           text={`Restore the build as it was at "${asked.label}"? This adds a new version; nothing is lost.`}
-          choices={[{ label: "Restore", run: () => void restore(asked) }]}
+          choices={[
+            ...(loadout ? [loadout] : choice.length > 1 ? loadoutsOf(asked) : []).map((l) => ({ label: `Only “${l}”`, run: () => void restore(asked, l) })),
+            { label: loadout || (choice.length > 1 && loadoutsOf(asked).length) ? "The whole build" : "Restore", run: () => void restore(asked) },
+          ]}
           onClose={() => setAsked(null)}
         />
       ) : null}
