@@ -5,6 +5,7 @@ import { engine } from "../app";
 import type { Config } from "../engine/types";
 import { ColorText, stripColors } from "./ColorText";
 import { ControlView } from "./Control";
+import { controlTip } from "./ControlTip";
 import { reportContext } from "./context";
 import { Answer, Select } from "./Field";
 import { Empty, Loading, useLoad } from "./load";
@@ -47,7 +48,7 @@ export function ConfigTab({ rev, act, setControl }: TabProps) {
                   const select = () => reportContext({ selection: { option: v.var } });
                   return (
                     <div key={v.var} class="config-option" onFocusIn={select} onChange={select}>
-                      <ControlView path={`config.${v.var}`} c={v} set={setControl} />
+                      <ControlView path={`config.${v.var}`} c={v} set={setControl} tip={controlTip(`config.${v.var}`, v.sel)} rev={rev} />
                     </div>
                   );
                 })}

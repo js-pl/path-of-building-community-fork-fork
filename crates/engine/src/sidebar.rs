@@ -60,6 +60,8 @@ pub struct DisplaySkill {
 /// shows it
 #[derive(Clone, Debug, PartialEq)]
 pub struct EffectInfo {
+    /// The granted effect's id
+    pub id: String,
     pub name: String,
     pub color: Option<f64>,
     pub level: Option<f64>,
@@ -71,6 +73,7 @@ pub struct EffectInfo {
 impl EffectInfo {
     fn of(e: &crate::calc_skills::SkillEffect) -> EffectInfo {
         EffectInfo {
+            id: e.granted_effect.id.clone(),
             name: e.granted_effect.name.clone(),
             color: e.granted_effect.color,
             level: e.level,
