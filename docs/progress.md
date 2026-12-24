@@ -448,6 +448,13 @@ What remains for the full migration, in order:
    of mods with the same value, the reminder text a tattoo wipes from the
    tree's own node, and the item name mods lose to the report's copies.
 
+   Loadouts beyond upstream's (`session::typed::loadout_parts`): Duplicate
+   (`build.duplicateLoadout`) copies the open loadout under a new name, as
+   sets upstream reads as a loadout. The only set of a kind stays shared
+   when other loadouts use it, where upstream's Copy takes those off the
+   list, and the tree keeps its bloodline. The tests open the results in
+   upstream (`loadouts_are_duplicated`).
+
    Tooltips, notes and the party view are typed
    (`session::typed::tooltip`, `node_tooltip`, `item_tooltip`, `notes`,
    `party`): `socketGroupTooltip` (`SkillsTab:AddSocketGroupTooltip`;

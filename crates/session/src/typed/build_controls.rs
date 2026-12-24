@@ -30,6 +30,7 @@ impl<'d> TypedSession<'d> {
         matches!(
             name,
             "buildLoadouts"
+                | "duplicateLoadout"
                 | "levelScalingButton"
                 | "back"
                 | "save"
@@ -50,6 +51,8 @@ impl<'d> TypedSession<'d> {
                 "class": "DropDownControl", "shown": true, "enabled": true,
                 "list": self.loadout_list(), "sel": num(self.loadout.sel as f64),
             }),
+            // Ours: upstream copies loadouts in Manage's popup only
+            "duplicateLoadout" => button("Duplicate...", true, self.open_loadout().is_some()),
             "levelScalingButton" => button(
                 self.controls.level_scaling_label.unwrap_or("Manual"),
                 true,
@@ -82,6 +85,7 @@ impl<'d> TypedSession<'d> {
         }
         match (name, req["sel"].as_f64(), click) {
             ("buildLoadouts", Some(sel), _) => self.select_loadout(sel)?,
+            ("duplicateLoadout", _, true) => self.open_duplicate_loadout()?,
             ("mainSkillMinionLibrary", _, true) => self.open_spectre_library(),
             ("back", _, true) => {
                 // Unsaved changes ask first; else `CloseBuild()`, which
