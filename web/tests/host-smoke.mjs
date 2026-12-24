@@ -201,10 +201,10 @@ try {
   await page.getByRole("tab", { name: "Calcs" }).click();
   const cell = page.locator(".calcs-tab td.has-breakdown").first();
   await cell.waitFor({ timeout: 60_000 });
-  const shown = (await cell.innerText()).trim();
+  const value = (await cell.innerText()).trim();
   await cell.click();
   await uiContext("calcs cell", (u) => u.tab === "Calcs" && u.selection?.calc !== undefined);
-  assert.equal(ui.selection.value, shown, JSON.stringify(ui));
+  assert.equal(ui.selection.value, value, JSON.stringify(ui));
   await page.keyboard.press("Escape");
   await uiContext("closed breakdown", (u) => u.selection === null);
   await page.getByRole("tab", { name: "Config" }).click();
