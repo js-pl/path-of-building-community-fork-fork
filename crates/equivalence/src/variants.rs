@@ -370,10 +370,18 @@ pub fn trigger_sample(all: Vec<(String, String)>) -> Vec<(String, String)> {
 
 /// Mod lines the corpus does not reach, each given to a few generated
 /// corpus builds as the Configuration tab's custom modifiers; ids
-/// `mod-<k>-<template>`
+/// `mod-<k>-<template>`. `MODS_LINES=<file>` adds the lines of a file, such
+/// as `corpus/synthetic_mod_lines.txt` or what a sync brought, each on two
+/// builds.
 pub fn mod_variants() -> Vec<(String, String)> {
-    const LINES: [&str; 1] = [
+    const LINES: [&str; 7] = [
         "Mana is increased by 50% of Overcapped Lightning Resistance&#10;+60% to Lightning Resistance",
+        "Increases and Reductions to Mana Regeneration Rate also apply to Energy Shield Recharge Rate at 50% of their value",
+        "5% increased Life Recovery Rate per 10% missing Unreserved Life",
+        "Hits have 60% chance to treat Enemy Monster Cold Resistance values as inverted",
+        "Curse Enemies with Despair on Hit if 1 Shaper Items are Equipped",
+        "Socketed Gems deal 10% more Damage per Socketed Skill Gem",
+        "Minions deal 30% increased Damage if you've Hit Recently&#10;Offerings you create also grant 20% increased Damage",
     ];
     let generated: Vec<(String, String)> = corpus_builds()
         .into_iter()
