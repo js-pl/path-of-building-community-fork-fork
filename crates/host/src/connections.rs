@@ -4,11 +4,14 @@
 
 use agent::Grant;
 use serde_json::{Value as J, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 /// How a connection is closed from outside it
 pub type Closer = Box<dyn Fn() + Send>;
+
+/// An admin request to the engine thread, and its answer
+pub type Engine = std::sync::Arc<dyn Fn(J) -> Result<J, String> + Send + Sync>;
 
 struct Entry {
     kind: &'static str,
@@ -27,9 +30,30 @@ pub struct Registry {
     /// The user's build the UI shows, which a connection asking for the
     /// UI's build is granted when it is made
     ui_build: Mutex<Option<String>>,
+    /// Asks the engine thread for what only it can do (admin requests on
+    /// agent directories)
+    engine: Mutex<Option<Engine>>,
 }
 
 impl Registry {
+    /// Sets how the engine thread is asked ([`crate::ui::engine`])
+    pub fn set_engine(&self, engine: Engine) {
+        *self.engine.lock().unwrap() = Some(engine);
+    }
+
+    /// Asks the engine thread
+    pub fn ask_engine(&self, req: J) -> Result<J, String> {
+        // Not held while the engine works
+        let engine = self.engine.lock().unwrap().clone();
+        engine.ok_or("this host has no agent directories")?(req)
+    }
+
+    /// The agent directories of the open connections
+    pub fn dirs(&self) -> BTreeSet<String> {
+        let g = self.inner.lock().unwrap();
+        g.1.values().map(|e| e.grant.dir.clone()).collect()
+    }
+
     /// The user's build the UI shows now, if any
     pub fn ui_build(&self) -> Option<String> {
         self.ui_build.lock().unwrap().clone()

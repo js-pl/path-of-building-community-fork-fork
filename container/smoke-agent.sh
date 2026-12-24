@@ -1,9 +1,11 @@
 #!/bin/sh
 # `pob agent` end to end with Podman: it starts a host, mints a token for
 # one build, builds the images and runs a check in the container instead
-# of the harness (`--exec`). From inside, the MCP endpoint answers through
+# of the harness (`--exec`), once with Linux's route to the host and once
+# with the relay of WSL's mirrored mode, which works on Linux too. From inside, the MCP endpoint answers through
 # the proxy's route with the token and refuses another; the host's files
-# and control socket aren't there. After the run the token is revoked.
+# and control socket aren't there. After the run the token is revoked, and
+# with `--clean` the build it made is in the trash.
 #
 #   container/smoke-agent.sh target/release/pob
 set -eu
@@ -42,6 +44,9 @@ post -H "Authorization: Bearer $POB_TOKEN" -H "Mcp-Session-Id: $sid" \
 if post -H "Authorization: Bearer $POB_TOKEN" -H "Mcp-Session-Id: $sid" \
     -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"summary\",\"arguments\":{}}}" \
     | grep -q "Life"; then ok "a tool call on the granted build"; else no "a tool call on the granted build"; fi
+if post -H "Authorization: Bearer $POB_TOKEN" -H "Mcp-Session-Id: $sid" \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"copy\",\"arguments\":{\"name\":\"try\"}}}" \
+    | grep -q "agent/try"; then ok "a copy in the agent directory"; else no "a copy in the agent directory"; fi
 code=$(post -o /dev/null -w "%{http_code}" -H "Authorization: Bearer pob_wrong" -d "$init" || true)
 [ "$code" = 401 ] && ok "another token is refused" || no "another token is refused ($code)"
 if find / \( -path /proc -o -path /sys \) -prune -o \( -name control.sock -o -name build.xml -o -name tokens.json \) -print 2>/dev/null | grep -q .
@@ -51,6 +56,14 @@ then no "no host files or control socket"; else ok "no host files or control soc
 exit $fail
 '
 "$pob" agent claude --build RF --exec -- sh -c "$check"
+echo "with the relay:"
+POB_AGENT_ROUTE=relay "$pob" agent claude --build RF --agent second --clean --exec -- sh -c "$check"
+[ -z "$(podman volume ls -q --filter name=pob-relay)$(podman ps -aq --filter name=pob-relay)" ] \
+    && echo "ok    the relay is gone" || { echo "FAIL  the relay is gone"; exit 1; }
+[ -f "$data/builds/trash/second/try/build.xml" ] && [ ! -e "$data/builds/agents/second" ] \
+    && [ "$(ls "$data/builds/agents" | wc -l)" = 1 ] && [ -f "$data/builds/RF/build.xml" ] \
+    && echo "ok    --clean moved the second run's directory to the trash" \
+    || { echo "FAIL  --clean moved the second run's directory to the trash"; exit 1; }
 
 left=$("$pob" agents tokens --json)
 echo "$left"

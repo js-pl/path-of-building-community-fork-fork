@@ -70,6 +70,19 @@ pub const SKILL_TYPES: &[&str] = &[
     "sup_int",
 ];
 
+/// The text with `\n` for `\r\n`
+fn unix_lines(mut text: Vec<u8>) -> Vec<u8> {
+    let mut to = 0;
+    for at in 0..text.len() {
+        if text[at] != b'\r' || text.get(at + 1) != Some(&b'\n') {
+            text[to] = text[at];
+            to += 1;
+        }
+    }
+    text.truncate(to);
+    text
+}
+
 pub struct Importer {
     src_dir: PathBuf,
     pub env: Env,
@@ -86,10 +99,14 @@ impl Importer {
         }
     }
 
-    /// Reads a file relative to upstream's `src/`.
+    /// Reads a text file relative to upstream's `src/`. Line breaks are
+    /// `\n` whatever git checked out: upstream's `* text=auto` gives CRLF on
+    /// Windows, which would change strings, closures' offsets and the hashes
+    /// of the closures ported by hand.
     pub fn read(&self, rel: &str) -> Result<Vec<u8>> {
         let path = self.src_dir.join(rel);
-        std::fs::read(&path).map_err(|e| Error::Io(path, e))
+        let text = std::fs::read(&path).map_err(|e| Error::Io(path, e))?;
+        Ok(unix_lines(text))
     }
 
     /// `LoadModule(name, args...)`
@@ -383,4 +400,15 @@ pub fn import(src_dir: &Path) -> Result<Raw> {
         }
     }
     Ok(Raw { globals, data })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unix_lines() {
+        let f = |s: &str| String::from_utf8(super::unix_lines(s.into())).unwrap();
+        assert_eq!(f("a\r\n\r\nb\rc\n\r\n"), "a\n\nb\rc\n\n");
+        assert_eq!(f("\r"), "\r");
+        assert_eq!(f(""), "");
+    }
 }

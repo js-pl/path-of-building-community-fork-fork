@@ -166,8 +166,9 @@ marked untrusted.
   clean`. Only the user cleans up, not the agent, so the rule that no verb
   deletes a build stays simple. Removed directories go to the builds'
   `trash/`, which only the user empties.
-- **On exit.** `pob agent --clean` removes the agent's directory when its
-  container stops, except builds the user kept.
+- **On exit.** `pob agent --clean` removes the agent's directory (to the
+  trash, too) when its container stops, except builds the user kept.
+
 
 ### The pieces
 
@@ -297,10 +298,23 @@ can reach.
   gateway, and `pob agent` forwards a port on that address only (never
   all interfaces) to the endpoint on `127.0.0.1`; the proxy routes to it.
   `host.containers.internal` isn't used: on Windows it doesn't reliably
-  name the host. With mirrored mode on, `pob agent` stops and says so
-  (`--no-container` still works); supporting it is a later step. Both
-  need testing on a real Windows machine before Windows is called
-  supported.
+  name the host.
+- **Mirrored mode.** There Windows and WSL share their network interfaces,
+  so no address leads from one to the other but loopback, which WSL
+  forwards both ways (IPv4 only). A container on a bridge has a loopback of
+  its own, so `pob agent` starts a relay beside the proxy: a second
+  `pob-proxy` container on the podman machine's own network
+  (`--network host`), which passes a Unix socket on to `127.0.0.1:8731`.
+  The socket is in a volume of the run, shared by relay and proxy and not
+  mounted in the agent's container; no port is opened on any address. The
+  mode is what `wslinfo --networking-mode` says in the podman machine,
+  else what `.wslconfig` asks for.
+- **Untested on a real machine.** Neither mode has run on Windows yet, and
+  Windows isn't called supported before both have. The choice of the mode
+  and the containers' arguments are unit tested, and CI runs the relay on
+  Linux (`POB_AGENT_ROUTE=relay` in `container/smoke-agent.sh`), where
+  Podman's host network has the endpoint on its loopback as well; what is
+  left to check is WSL's part.
 - **The terminal.** `pob agent claude` works from Windows Terminal or
   PowerShell.
 - **Line endings.** The host runs git for Windows with
@@ -466,7 +480,8 @@ upstream.
 ### Built: `crates/agent`
 
 The reading and changing verbs above, except `explain`, `assumptions`,
-`ui_context` and `craft` (later steps), as `Agent::call(grant, request)`:
+`ui_context` and `craft` (later steps; `craft` is
+[below](#built-craft)), as `Agent::call(grant, request)`:
 a request is `{"verb": "...", ...}`, the answer `{"ok": ...}` or
 `{"error": "..."}`. `agent::VERBS` lists them. Decided where the design
 above was silent:
@@ -530,6 +545,35 @@ above was silent:
   `apply`; unknown fields are errors, so a typo isn't ignored.
 - Not ported yet: `export` as JSON, setting the class, custom modifiers
   through `set_config`.
+
+### Built: `craft`
+
+`crates/agent/src/craft.rs`, a changing verb like the others: one undo
+step and commit, taken by `apply` and `eval`.
+
+```
+{"verb": "craft", "slot" | "item", "anoint": notable | null, "index"?}
+```
+
+- **The item** is the one in `slot`, or `item`, an id `items` gives. It
+  is changed in place, so it changes in every set it is equipped in.
+- **The crafting is the item editor's.** It runs the editor's own commands
+  (`setDisplayItem`, the Anoint button, its popup) on a copy of the
+  session, then replaces the build's item with the result (`editItem`), as
+  the editor's Save does. The copy keeps an item or popup the user has
+  open in the UI's editor as it was; a test compares the XML with the
+  editor's.
+- **Anoints**: any notable with oils, by name, `#id` or `Name #id`;
+  `search` with kind `anoints` finds them with their stats and oils.
+  `null` removes the anoint. An amulet, or an item that says it can be
+  anointed. On one that takes several (Stranglegasp) the anoint is added
+  beside those it has; `index` changes one of them. A notable already anointed on the item changes nothing.
+  The label names the anoint replaced (`(was Herbalism)`), or
+  "an enchantment" for a line that is no anoint, which could be the
+  author's text.
+- A change that fails puts back a copy of the session, so it works with a
+  popup of the user's open too (a reload refuses that).
+- Not yet: affixes, the bench, corruption, enchants.
 
 ### Built: the headless host
 
@@ -632,6 +676,14 @@ above was silent:
   the build's last step, whoever made it. `loadXml`, `loadCode` and
   `newBuild` open a new user build (`RF (2)` when the name is taken),
   never replacing one; a `#build=` link does the same once.
+- **Importing into a build.** The import tab has upstream's modes
+  (`importCodeMode`). "Import to a new build" is `loadCode`/`loadXml`
+  above. "Import to this build" asks first, then sends the host request
+  `import` (`code` or `xml`): the build as it is, with the edits still
+  waiting, is committed, then the import on top at once (`Source: user`,
+  label `import`). It is one step, which undo takes back; without a
+  history the dialog warns as upstream does. "Import as comparison"
+  comes with the Compare tab.
 - **Change events.** `{"event": "change", "build", "version", "label",
   "source", "commit"}`, `source` being `user` or `agent <connection>`,
   sent to every client after each message the engine thread handles, so
@@ -639,7 +691,7 @@ above was silent:
   made them (the answer carries the build's `version`, so a client skips
   its own). They are the entries of `changes_since`. The UI re-renders on
   a change it didn't make. Host requests (`{"id", "host", "args"}`):
-  `builds`, `open`, `steps`, `history`, `restore`, `agents`, `keep`,
+  `builds`, `open`, `steps`, `history`, `restore`, `import`, `agents`, `keep`,
   `clean`, `connections`, `disconnect`, `revoke`.
 - **The History tab** (on the host only): every change since the host
   opened the build, newest first, with who made it (`you`, the agent's
@@ -663,8 +715,19 @@ above was silent:
   directory, or all of them, with what is left in it, to the builds'
   `trash/` (a reserved name like `agents`), which only the user empties.
   A client showing a build that moved follows it (or shows the first
-  build). Not yet: `pob agents clean` on the command line and `pob agent
-  --clean` (with step 5's container).
+  build).
+- **Cleaning up from the command line.** `pob agents dirs` lists the agent
+  directories with their builds and sizes, `pob agents clean <dir>` moves
+  one to `trash/`, and `pob agents clean` all of them but those a connected
+  agent has, which it names. `pob agent --clean` does it for its run's
+  directory once the harness has ended and the token is revoked (with
+  `--no-container` too, where it names the directory for `pob mcp`). They
+  are `admin` hellos on the control socket, `"agent_directories"` and
+  `{"clean": <dir> | null}`, which the registry passes on to the engine
+  thread, so they run the same code as the tab's Clean up: open builds are
+  closed and their waiting edits committed first, histories move along,
+  and builds the user kept have left the directory. No verb reaches them,
+  and a connection's hello can't be followed by one.
 - **Options** (on the host only, a button in the top bar): a dialog laid
   out like upstream's Options popup (`main:OpenOptionsPopup`: a header
   per section, labels right-aligned before their controls, Save and
@@ -923,7 +986,10 @@ where the design above was silent:
   `host`, `host:port` (443 by default) or `*.domain`. The lists name the
   API and login hosts: `api.anthropic.com`, `claude.ai`, `claude.com`,
   `platform.claude.com` and `console.anthropic.com` for Claude Code;
-  `api.openai.com`, `auth.openai.com` and `chatgpt.com` for Codex. Its
+  `api.openai.com`, `auth.openai.com` and `chatgpt.com` for Codex. Both
+  also allow PyPI (`pypi.org`, `files.pythonhosted.org`), so the agent's
+  Python scripts can install packages (the owner's decision); npm, other
+  MCP servers and web fetches stay refused unless `--allow`ed. Its
   route (`--route 0.0.0.0:8731=<upstream>`) passes bytes to the host's
   endpoint, which checks the token, so a route to it carries no more
   than the token does.
@@ -938,7 +1004,7 @@ where the design above was silent:
     agent's code.
   - On macOS, the route is to `host.containers.internal:8731`, which the
     podman machine's gvproxy maps to the Mac's loopback.
-  - On Windows (WSL NAT), see [Windows](#windows).
+  - On Windows (WSL's NAT and mirrored modes), see [Windows](#windows).
 - **The token:** `pob agent` mints one for the run, named after the
   harness (`claude-code` or `codex`, the commits' `Source: agent <name>`)
   with the builds of `--build` and a new agent directory (or `--agent`).
@@ -961,11 +1027,10 @@ where the design above was silent:
   Arguments after `--` otherwise go to the harness.
 - **Podman only** for now (`POB_PODMAN` names another binary). Without
   Podman, `pob agent` says how to install it or to use `--no-container`.
-- Not built yet: `--clean` (removing the agent directory when the run
-  ends: the host cleans up only from the UI's Agents tab so far, so it
-  needs `pob agents clean` on the control socket first); the Agents tab's
-  "unsandboxed" mark for `--no-container` connections; Docker; WSL's
-  mirrored mode; changing the defaults in the host's config (today they
+- `--clean` moves the run's agent directory to the trash when it ends
+  ([above](#built-the-web-app-on-the-host)).
+- Not built yet: the Agents tab's
+  "unsandboxed" mark for `--no-container` connections; Docker; changing the defaults in the host's config (today they
   are fixed, except `--allow`).
 
 The commands, on each platform:
@@ -977,7 +1042,7 @@ pob agent claude --build RF            # or: pob agent codex --build RF
 podman machine init && podman machine start
 pob agent claude --build RF
 # Windows (PowerShell or Windows Terminal): Podman for Windows on WSL 2
-# (NAT, WSL's default), then once:
+# (NAT or mirrored networking), then once:
 podman machine init; podman machine start
 pob agent claude --build RF
 # anywhere: the harness here, unsandboxed
@@ -1179,7 +1244,7 @@ changes as `apply` takes them.
 
 ```
 {"verb": "best", "build"?, "generator": "tree" | "tree_remove" | "masteries" | "supports"
-   | "gem_levels" | "items_remove", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
+   | "gem_levels" | "items_remove" | "anoints", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
  "depth"?: 3, "candidates"?: 40, "group"?, "gem"?}
 → {"objective", "constraints", "stats", "base", "base_breaks", "rows": [{"apply": [...],
    "changes": "label", "values", "change", "gain", "points"?, "estimate"?, "breaks"?}],
@@ -1216,11 +1281,19 @@ changes as `apply` takes them.
   knows in place of each support of a group), `gem_levels` (each gem a
   level higher, or at 20 quality), `items_remove` (each equipped slot of
   the active item set emptied: what each item adds, so the first rows are
-  the weakest items, or one that costs more than it gives). The
-  tree's two rank by node power (`engine::power`, the misc calculator) and
-  keep the best `candidates`; the others keep all, up to `candidates` for
-  `supports`. Every move kept is evaluated exactly. Not yet: anoints,
-  uniques, crafts and rares.
+  the weakest items, or one that costs more than it gives), `anoints`
+  (each notable not allocated or anointed yet on each equipped item that
+  takes an anoint: in place of each anoint it has, and beside them while
+  there is room). The tree's two rank by node power (`engine::power`, the
+  misc calculator) and keep the best `candidates`. The generators of item
+  changes, when they make more than `candidates`, rank by the misc
+  calculator with the changed item in its slot, scored by the objective
+  (`front` and `dominating`: by each stat objective, the best of each kept
+  in turn); that estimate is close to the exact gain. The others keep all,
+  up to `candidates` for `supports`. Every move kept is evaluated exactly.
+  Measured on 4 threads, `gen-0003`: all 459 anoints evaluated exactly in
+  3.5 s, or ranked with the best 40 evaluated in 1 s. Not yet: uniques,
+  crafts and rares.
 - **The configuration is never a move** (decided by the owner). It sets
   up the conditions the numbers assume (the enemy, buffs, charges,
   bandit, pantheon), and any build can be made to look overpowered by
@@ -1279,8 +1352,9 @@ changes as `apply` takes them.
   of the beam's candidates (`beam`, the best of the last round by
   non-dominated sorting, ties by the sum of the stat objectives' relative
   changes) by one of the best `2 × beam` single moves (the pool, 8 to 40)
-  that touches nothing it touches (a mastery, a gem's field, a config
-  option, a node removed), up to `combine` moves; every new combination is
+  that touches nothing it touches (a mastery, a gem's field, a slot's
+  item, a node removed; an item takes as many anoints as it has room for),
+  up to `combine` moves; every new combination is
   evaluated exactly as a whole build, never added up from its moves. Only
   candidates that hold the constraints are extended.
 - **Repair.** Up to 6 candidates that break a constraint and that no
@@ -1330,7 +1404,8 @@ changes as `apply` takes them.
   friendlier one. Asked for, it is refused; `assumptions` shows what the
   configuration changes.
 - Measured on 4 threads, `gen-0003`: the default `front` (135 single
-  moves of tree, masteries, supports and gem_levels, combinations of up to
+  moves of tree, masteries, supports and gem_levels, before anoints joined
+  the default, combinations of up to
   3 by a beam of 12, 562 candidates) in 14 s, as is `dominating` (38 of
   them dominate the build); `items_remove` alone, exhaustive at 2 moves
   (153 combinations of 17), in 2 s.
@@ -1367,11 +1442,9 @@ changes as `apply` takes them.
   nodes and keystones.
 - Not yet: MCP progress notifications (the HTTP endpoint has no SSE
   stream), the UI's view of jobs, flags as constraints (an ailment
-  immunity), repairs by crafts. The anoint generator needs a verb that
-  anoints an item (`craft`, not built) so its moves are changes `apply`
-  takes; uniques, crafts and rares need item moves of the same kind
+  immunity), repairs by crafts; the unique, craft and rare generators
   (`add_item` with an item's text would quote the author's text in a
-  search's answer), so they wait for `craft` too.
+  search's answer, so they need changes of their own).
 
 ### Answers sized for an LLM
 
@@ -1540,11 +1613,11 @@ Each one a PR, as usual:
 7. `ui_context` and several open builds. Done
    ([below](#built-several-open-builds)).
 8. `eval`, `assumptions`, objectives, constraints, the generators, `best`
-   and `improve`. Done (#204, #208), except the anoint, unique, craft and
-   rare generators.
+   and `improve`. Done (#204, #208), except the unique, craft and rare
+   generators.
 9. `dominating` and `front` with the combination and respec search; jobs
-   with progress and cancelling. Done (#212, #222), except the anoint,
-   unique, craft and rare generators, which need `craft`.
+   with progress and cancelling. Done (#212, #222), except the unique,
+   craft and rare generators.
 10. The port of the mod weights with its oracle test; `evaluate_item`.
     Done (#189, #195).
 11. Later: trade and prices, cloud sessions, an agent in the browser, a
@@ -1569,19 +1642,12 @@ Each one a PR, as usual:
 - Trade and prices are deferred.
 - `pob agent` uses the default Podman container; `--no-container` is the
   explicit override. Its token is for the run alone, revoked when it ends.
+- The default container's allowlists add PyPI to the harness's own hosts;
+  npm and anything else only with `--allow`.
 - The backup push is optional, off by default.
 - The host is a second way to run the app, recorded in design.md.
 - Cloud sessions are deferred.
 
 ## Questions for the owner
 
-- **WSL's mirrored mode.** NAT is WSL's default (answered, see
-  [Windows](#windows)); `pob agent` supports NAT and stops on mirrored.
-  Worth supporting mirrored, and how much Windows testing (a real
-  machine, or a Windows runner with nested virtualisation) is wanted
-  before Windows is called supported?
-- **The harnesses' hosts.** The allowlists hold the API and login hosts
-  only; MCP servers of the user's own, web fetches and package installs
-  in the container are refused unless `--allow`ed. Is that the default
-  wanted, or should the lists grow (e.g. npm and PyPI for the agent's
-  scripts)?
+None open.

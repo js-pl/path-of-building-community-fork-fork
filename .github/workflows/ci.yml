@@ -112,16 +112,11 @@ jobs:
       - run: cargo nextest run --profile ci --archive-file tests.tar.zst --workspace-remap . -E '${{ matrix.filter }}'
 
   # The host, `pob ctl` and `pob mcp` on Windows: the same tests as on Linux,
-  # over the named pipe
+  # over the named pipe. Git's own defaults here check upstream's files out
+  # with CRLF (`* text=auto`), as on a user's machine
   windows:
     runs-on: windows-latest
     steps:
-      # The corpus and upstream's files byte for byte, as on Linux: upstream's
-      # `* text=auto` would check them out with CRLF (--system: checkout runs
-      # git with a HOME of its own)
-      - run: |
-          git config --system core.autocrlf false
-          git config --system core.eol lf
       - uses: actions/checkout@v4
         with:
           submodules: true
@@ -187,6 +182,8 @@ jobs:
       - run: npm install --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
         working-directory: web
       - run: node web/tests/host-smoke.mjs
+      # ... and on its own, the engine in its workers
+      - run: node web/tests/app-smoke.mjs
       - run: sccache --show-stats
 
   # The generator reproduces corpus/generated, and upstream reproduces

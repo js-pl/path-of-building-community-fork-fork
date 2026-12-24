@@ -13,7 +13,8 @@ use serde_json::{Value as J, json};
 use session::dispatch::READ_ONLY;
 
 /// Commands that replace the session's build: a host opens a new build
-/// for them instead (nothing replaces a build)
+/// for them instead ([`Agent::import_by_user`] replaces a build's
+/// content, as a step)
 pub const OPENS_A_BUILD: &[&str] = &["loadXml", "loadCode", "newBuild"];
 
 impl<'d, S: Store> Agent<'d, S> {
@@ -87,6 +88,22 @@ impl<'d, S: Store> Agent<'d, S> {
     /// committed at once (`Source: restore`)
     pub fn restore_by_user(&mut self, id: &BuildId, version: &str) -> J {
         match self.restore(Who::User, id, id.name.clone(), None, version) {
+            Ok(v) => json!({ "ok": v }),
+            Err(e) => json!({ "error": e }),
+        }
+    }
+
+    /// Imports a build code (`code`) or XML (`xml`) over a build, for the
+    /// UI. The build as it was is committed first, then the import, at
+    /// once (`Source: user`); it is one step, which `undo` takes back
+    pub fn import_by_user(&mut self, id: &BuildId, req: &J) -> J {
+        let xml = match (req["code"].as_str(), req["xml"].as_str()) {
+            (Some(code), None) => session::dispatch::decode_build_code(code.trim())
+                .ok_or_else(|| "not a build code".to_string()),
+            (None, Some(xml)) => Ok(xml.to_string()),
+            _ => Err("import takes a build code (`code`) or XML (`xml`)".into()),
+        };
+        match xml.and_then(|xml| self.import_over(id, &xml)) {
             Ok(v) => json!({ "ok": v }),
             Err(e) => json!({ "error": e }),
         }
