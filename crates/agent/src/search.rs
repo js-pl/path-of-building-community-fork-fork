@@ -65,6 +65,7 @@ pub(crate) fn options(req: &J, objective: &Objective) -> R<Options> {
         group: opt_u64(req, "group")?,
         gem: opt_u64(req, "gem")?,
         rank: objective.rank_stat().clone(),
+        rankings: vec![objective.weights.clone()],
     })
 }
 
@@ -194,7 +195,9 @@ impl<'d, S: Store> Agent<'d, S> {
                 .iter()
                 .take(limit)
                 .map(|(i, gain, breaks)| {
-                    let Move { changes, estimate } = &generated.moves[*i];
+                    let Move {
+                        changes, estimate, ..
+                    } = &generated.moves[*i];
                     let r = rows[*i].as_ref().expect("ranked rows are evaluated");
                     ranked_row(&stats, &base, r, changes, *gain, breaks, *estimate)
                 })

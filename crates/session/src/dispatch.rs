@@ -121,6 +121,11 @@ impl<'d> Dispatcher<'d> {
         self.typed.as_ref().map(TypedSession::build)
     }
 
+    /// The item in the typed engine's item editor (`displayItem`)
+    pub fn editor_item(&self) -> Option<&engine::item::Item> {
+        self.typed.as_ref()?.editor_item()
+    }
+
     /// The typed engine's sidebar calculation (`outputs`), as the engine
     /// holds it, when it holds the build
     pub fn typed_output(&self) -> Option<engine::calculator::CalcOutput> {

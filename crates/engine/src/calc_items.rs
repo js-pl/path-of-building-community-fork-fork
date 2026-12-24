@@ -120,22 +120,10 @@ pub struct ItemWarnings {
 
 /// `ItemsTab:getMissingAnointCount(item)`
 fn missing_anoints(item: &Item) -> usize {
-    let Some(base) = &item.base else { return 0 };
-    if base.cannot_be_anointed
-        || base.sub_type.as_deref() == Some("Talisman")
-        || !(item.can_be_anointed || base.typ == "Amulet")
-    {
+    let max = item.anoint_slots();
+    if max == 0 {
         return 0;
     }
-    let max = if item.can_have_four_enchants {
-        4
-    } else if item.can_have_three_enchants {
-        3
-    } else if item.can_have_two_enchants {
-        2
-    } else {
-        1
-    };
     let anoints = [
         &item.enchant_mod_lines,
         &item.scourge_mod_lines,

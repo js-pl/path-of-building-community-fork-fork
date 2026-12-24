@@ -18,6 +18,7 @@
 //! can carry them.
 
 mod assume;
+mod craft;
 pub mod engine;
 mod eval;
 mod evaluate;
@@ -72,7 +73,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("export", "the build's XML, untrusted"),
     (
         "search",
-        "nodes, gems, uniques, bases or config options by name or text",
+        "nodes, gems, uniques, bases, anoints or config options by name or text",
     ),
     (
         "evaluate_item",
@@ -88,7 +89,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ),
     (
         "best",
-        "one generator's moves (tree, tree_remove, masteries, supports, gem_levels, items_remove), each evaluated exactly and ranked by an objective under constraints; says how much it searched; changes nothing",
+        "one generator's moves (tree, tree_remove, masteries, supports, gem_levels, items_remove, anoints), each evaluated exactly and ranked by an objective under constraints; says how much it searched; changes nothing",
     ),
     (
         "improve",
@@ -135,6 +136,10 @@ pub const VERBS: &[(&str, &str)] = &[
     ("set_main_skill", "the main socket group and skill"),
     ("add_item", "an item from its text, as copied in game"),
     ("equip", "an item, or nothing, in a slot"),
+    (
+        "craft",
+        "crafts an item of the build in place: anoints a notable on it, or removes its anoint",
+    ),
     ("set_config", "a configuration option"),
     ("select_set", "the active tree, skill, item or config set"),
     ("apply", "several changes as one step"),
