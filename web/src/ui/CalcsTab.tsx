@@ -7,6 +7,13 @@ import { engine } from "../app";
 import type { Breakdown, Calcs, Control } from "../engine/types";
 import { ColorText } from "./ColorText";
 import { ControlView } from "./Control";
+import { pressable } from "./keys";
+
+type Section = Calcs["sections"][number];
+
+// Tables with a column per damage type don't fit one column of the grid;
+// the skill details with their drop-downs go with them, first as upstream
+const isWide = (s: Section) => s.subs.some((u) => u.rows.some((r) => r.cells.length > 3 || r.cells.some((c) => c.control)));
 
 export function CalcsTab({ rev, setControl }: TabProps) {
   const [calcs, setCalcs] = useState<Calcs | null>(null);
@@ -63,6 +70,7 @@ export function CalcsTab({ rev, setControl }: TabProps) {
     const cols: number[][] = Array.from({ length: n }, () => []);
     const heights = new Array(n).fill(0);
     calcs.sections.forEach((sec, si) => {
+      if (isWide(sec)) return;
       const h = sec.subs.reduce((t, u) => t + 1 + (u.collapsed ? 0 : u.rows.length), 1);
       const c = heights.indexOf(Math.min(...heights));
       cols[c].push(si);
@@ -90,70 +98,80 @@ export function CalcsTab({ rev, setControl }: TabProps) {
     openCell.current = null;
     setCell(null);
   };
+  const section = (si: number) => {
+    const sec = calcs.sections[si];
+    return (
+      <section key={sec.id + si} class="calc-section" style={{ borderColor: sec.color?.startsWith("^x") ? "#" + sec.color.slice(2) : undefined }}>
+        {sec.subs.map((sub, ui) => {
+          const k = `${si}.${ui}`;
+          const isCollapsed = collapsed[k] ?? !!sub.collapsed;
+          return (
+            <div key={ui} class="calc-sub">
+              <h4 class={isCollapsed ? "collapsed" : ""} aria-expanded={!isCollapsed} {...pressable(() => setCollapsed({ ...collapsed, [k]: !isCollapsed }))}>
+                <span class="chevron" />
+                <ColorText text={sub.label} />
+                {sub.extra ? (
+                  <span class="extra">
+                    {" "}
+                    <ColorText text={sub.extra} />
+                  </span>
+                ) : null}
+              </h4>
+              {isCollapsed ? null : (
+                <table>
+                  <tbody>
+                    {sub.rows.map((row, ri) => (
+                      <tr key={ri}>
+                        <th>
+                          <ColorText text={(row.color ?? "") + (row.label ?? "")} />
+                        </th>
+                        {row.cells.map((c, ci) => {
+                          const key = `${si}.${ui}.${ri}.${ci}`;
+                          if (c.control) {
+                            return (
+                              <td key={ci}>
+                                <ControlView path={c.control} c={controls[c.control]} set={setControl} />
+                              </td>
+                            );
+                          }
+                          return (
+                            <td
+                              key={ci}
+                              class={(c.breakdown ? "has-breakdown" : "") + (cell?.key === key ? " selected" : "")}
+                              {...(c.breakdown ? pressable(() => void open(key, row.label ?? "", c.breakdown!)) : {})}
+                            >
+                              <ColorText text={c.text} />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          );
+        })}
+      </section>
+    );
+  };
+  const all = calcs.sections.map((_, si) => si);
+  const wide = all.filter((si) => isWide(calcs.sections[si]));
+  // Damage Taken comes after every narrow section, and stays below them
+  const lastNarrow = Math.max(-1, ...all.filter((si) => !isWide(calcs.sections[si])));
+  const above = wide.filter((si) => si < lastNarrow);
+  const below = wide.filter((si) => si > lastNarrow);
   return (
     <div class="calcs-tab">
+      {above.length ? <div class="calcs-wide">{above.map(section)}</div> : null}
       <div class="calcs-grid" ref={grid}>
         {columns.map((col, ci) => (
           <div key={ci} class="calcs-col">
-            {col
-              .map((si) => [si, calcs.sections[si]] as const)
-              .map(([si, sec]) => (
-                <section key={sec.id + si} class="calc-section" style={{ borderColor: sec.color?.startsWith("^x") ? "#" + sec.color.slice(2) : undefined }}>
-                  {sec.subs.map((sub, ui) => {
-                    const k = `${si}.${ui}`;
-                    const isCollapsed = collapsed[k] ?? !!sub.collapsed;
-                    return (
-                      <div key={ui} class="calc-sub">
-                        <h4 class={isCollapsed ? "collapsed" : ""} onClick={() => setCollapsed({ ...collapsed, [k]: !isCollapsed })}>
-                          <span class="chevron" />
-                          <ColorText text={sub.label} />
-                          {sub.extra ? (
-                            <span class="extra">
-                              {" "}
-                              <ColorText text={sub.extra} />
-                            </span>
-                          ) : null}
-                        </h4>
-                        {isCollapsed ? null : (
-                          <table>
-                            <tbody>
-                              {sub.rows.map((row, ri) => (
-                                <tr key={ri}>
-                                  <th>
-                                    <ColorText text={(row.color ?? "") + (row.label ?? "")} />
-                                  </th>
-                                  {row.cells.map((c, ci) => {
-                                    const key = `${si}.${ui}.${ri}.${ci}`;
-                                    if (c.control) {
-                                      return (
-                                        <td key={ci}>
-                                          <ControlView path={c.control} c={controls[c.control]} set={setControl} />
-                                        </td>
-                                      );
-                                    }
-                                    return (
-                                      <td
-                                        key={ci}
-                                        class={(c.breakdown ? "has-breakdown" : "") + (cell?.key === key ? " selected" : "")}
-                                        onClick={c.breakdown ? () => open(key, row.label ?? "", c.breakdown!) : undefined}
-                                      >
-                                        <ColorText text={c.text} />
-                                      </td>
-                                    );
-                                  })}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        )}
-                      </div>
-                    );
-                  })}
-                </section>
-              ))}
+            {col.map(section)}
           </div>
         ))}
       </div>
+      {below.length ? <div class="calcs-wide">{below.map(section)}</div> : null}
       {cell ? (
         <aside class="breakdown">
           <h3>

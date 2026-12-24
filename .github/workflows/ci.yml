@@ -182,6 +182,8 @@ jobs:
       - run: npm install --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
         working-directory: web
       - run: node web/tests/host-smoke.mjs
+      # ... and on its own, the engine in its workers
+      - run: node web/tests/app-smoke.mjs
       - run: sccache --show-stats
 
   # The generator reproduces corpus/generated, and upstream reproduces
