@@ -368,7 +368,7 @@ pub struct TypedSession<'d> {
     /// The node power search `nodePowerStart` started
     power_run: Option<std::sync::Arc<node_power::PowerRun<'d>>>,
     /// The Compare tab, once it has a build to compare with
-    compare: Option<Box<compare::CompareTab<'d>>>,
+    pub(crate) compare: Option<Box<compare::CompareTab<'d>>>,
     /// A build the Compare tab compares with (`CompareEntry`), which has no
     /// sidebar: no level is estimated and no loadouts are synced
     entry: bool,

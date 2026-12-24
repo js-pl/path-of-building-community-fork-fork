@@ -435,6 +435,14 @@ What remains for the full migration, in order:
    it its last socket group or change its damage type: `oracle/api.lua`
    puts those right. The `compare` phase imports two corpus
    builds into each other one, changes either and compares every view.
+   On the web it is the Compare tab (`web/src/ui/CompareTab.tsx`), whose
+   Tree view is the Tree tab's with the other build's differences drawn on
+   it, or both trees side by side; the Tree tab compares with another of
+   the build's own trees the same way. The power report is calculated once
+   a metric is picked. A build opened in the browser drops the builds
+   beside it, as upstream; the host keeps them over undo and redo. Not
+   ported: Buy similar (trade), importing a compared character again, the
+   other tree's version selector, and the radius rings of its jewels.
    Quirks of upstream's shared tables are aligned in the test: a
    keystone's mods with the source an earlier build gave them, the order
    of mods with the same value, the reminder text a tattoo wipes from the
@@ -1221,8 +1229,6 @@ What the engine and the session answer `not ported: ...` for, by area
   variant is Any, choosing a gem or an imbued support by name
   (`GemSelectControl`), the gem slots' quality and enabled boxes'
   tooltips, the slot after a group's last gem.
-- **The web app:** the import tab's "Import as comparison" is shown but
-  disabled until there is a Compare tab.
 - **Where upstream fails too** (`(upstream fails)`): rebuilding cluster
   subgraphs that shared an id; an enemy level without a monster accuracy.
 
@@ -1271,7 +1277,7 @@ trigger, or a source skill the templates lack).
 
 The sync to upstream's 3.30 (the `sync` skill:
 upstream `dev` is ahead with the 3.30 trees and flask mods), and the open
-work of phase 5 in `docs/design.md` (compare, character import, trade).
+work of phase 5 in `docs/design.md` (character import, trade).
 
 ## Shipping the typed engine to the browser
 

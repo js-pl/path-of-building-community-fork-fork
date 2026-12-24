@@ -410,8 +410,8 @@ each optimisation's numbers are in `docs/progress.md`.
    influences, catalysts, cluster jewels, enchants, anoints, corruption),
    config, notes, party, tree (with upstream's art for trees from 3.20,
    copied from the submodule at build time), skill and config sets, export
-   (code, link, XML) and builds saved in the browser. Open: compare,
-   character import via OAuth, trade.
+   (code, link, XML) and builds saved in the browser. Compare
+   (another build beside this one). Open: character import via OAuth, trade.
 6. **Sync.** With the `sync` skill (`.claude/skills/sync/SKILL.md`), on
    request, against the oracle.
 7. **Typed engine.** Done for everything the engine API serves: the typed

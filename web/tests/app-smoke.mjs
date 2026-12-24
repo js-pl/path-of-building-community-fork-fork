@@ -33,8 +33,9 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const url = `http://127.0.0.1:${server.address().port}/`;
 
 const xml = await readFile(join(web, "../corpus/generated/gen-0004.xml"), "utf8");
-const tabs = ["Import/Export", "Tree", "Skills", "Items", "Calcs", "Config", "Notes", "Party"];
-const ready = { Skills: ".group-editor", Items: ".slots", Calcs: ".calc-section", Config: ".config-section", Notes: ".notes-tab", Party: ".party-tab", Tree: ".tree-stage" };
+const other = await readFile(join(web, "../corpus/generated/gen-0013.xml"), "utf8");
+const tabs = ["Import/Export", "Tree", "Skills", "Items", "Calcs", "Config", "Notes", "Party", "Compare"];
+const ready = { Skills: ".group-editor", Items: ".slots", Calcs: ".calc-section", Config: ".config-section", Notes: ".notes-tab", Party: ".party-tab", Compare: ".compare-tab", Tree: ".tree-stage" };
 
 // A page on the corpus build, imported as a user does
 async function open(browser, options) {
@@ -44,13 +45,18 @@ async function open(browser, options) {
   });
   await page.goto(url);
   await page.locator(".sidebar").waitFor({ timeout: 120_000 });
+  await load(page, xml, "new", "Tree");
+  return page;
+}
+
+// Imports a build in one of the import tab's modes, which opens a tab
+async function load(page, xml, mode, opens) {
   await page.getByRole("tab", { name: "Import/Export" }).click();
   await page.locator(".import-tab textarea").first().fill(xml);
   await page.getByText("XML is valid").waitFor();
-  await page.getByLabel("Import mode").selectOption("new");
+  await page.getByLabel("Import mode").selectOption(mode);
   await page.getByRole("button", { name: "Import", exact: true }).click();
-  await page.locator('[role="tab"][aria-selected="true"]', { hasText: "Tree" }).waitFor({ timeout: 60_000 });
-  return page;
+  await page.locator('.tabs [role="tab"][aria-selected="true"]', { hasText: opens }).waitFor({ timeout: 60_000 });
 }
 
 async function layout(page, width) {
@@ -219,6 +225,52 @@ async function tooltips(page) {
   await gone();
 }
 
+// A second build beside this one: every view fits, the differences show, and
+// the build itself stays as it was until something is copied to it
+async function compare(page, width) {
+  const points = await page.locator(".points").textContent();
+  await page.keyboard.press("Alt+8");
+  await page.getByText("No build to compare with yet").waitFor();
+  await load(page, other, "compare", "Compare");
+  const views = { Summary: ".compare-stats tbody tr", Tree: ".compare-legend", Skills: ".pair li", Items: ".pair .buttons", Calcs: ".calc-section", Config: ".option.differs" };
+  for (const [name, sel] of Object.entries(views)) {
+    await page.locator(".subtabs").getByRole("tab", { name }).click();
+    await page.locator(sel).first().waitFor({ timeout: 30_000 });
+    const out = await page.evaluate(() =>
+      [...document.querySelectorAll("html, .content, .compare-view, .calc-section")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className),
+    );
+    assert.deepEqual(out, [], `Compare ${name} at ${width}px: wider than its box`);
+  }
+  // The keyboard: from view to view, and a calculation's breakdown
+  await page.locator(".subtabs").getByRole("tab", { name: "Config" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.locator(".compare-calcs .has-breakdown").first().focus();
+  await page.keyboard.press("Enter");
+  await page.locator(".breakdown").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".breakdown").waitFor({ state: "detached" });
+  // The report is calculated once a metric is picked
+  await page.locator(".subtabs").getByRole("tab", { name: "Summary" }).click();
+  await page.getByText("Select a metric above").waitFor();
+  await page.getByLabel("Metric").selectOption({ label: "Life" });
+  await page.locator(".power-report tbody tr").first().waitFor({ timeout: 60_000 });
+  assert.equal(await page.locator(".points").textContent(), points);
+  // Side by side, then the other's tree taken over
+  await page.locator(".subtabs").getByRole("tab", { name: "Tree" }).click();
+  await page.getByLabel("Overlay comparison").click();
+  await page.getByLabel("Search nodes of Imported comparison").waitFor();
+  assert.equal(await page.locator(".tree-canvas").count(), 2);
+  await page.getByRole("button", { name: "Copy and use" }).click();
+  await page.waitForFunction((t) => document.querySelector(".points").textContent !== t, points, { timeout: 30_000 });
+  // The Tree tab compares this build's own trees too
+  await page.getByRole("tab", { name: "Tree" }).first().click();
+  await page.getByLabel("Compare with tree").selectOption("1");
+  await page.locator(".compare-legend").waitFor();
+  await page.getByRole("tab", { name: "Compare" }).click();
+  await page.getByRole("button", { name: "Remove" }).click();
+  await page.getByText("No build to compare with yet").waitFor();
+}
+
 async function noEngine(browser) {
   const page = await browser.newPage();
   await page.route("**/engine.wasm", (r) => r.abort());
@@ -238,6 +290,7 @@ try {
       await tree(page, false);
       await tooltips(page);
       await states(page);
+      await compare(page, 1440);
     })(),
     (async () => {
       const page = await open(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -249,6 +302,7 @@ try {
       await level.waitFor();
       await page.getByRole("button", { name: /Life/ }).click();
       await tree(page, true);
+      await compare(page, 390);
     })(),
   ]);
   console.log("ok: every tab fits at desktop and phone width, the keyboard works them, and failures show");

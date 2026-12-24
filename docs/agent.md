@@ -711,7 +711,8 @@ step and commit, taken by `apply` and `eval`.
   waiting, is committed, then the import on top at once (`Source: user`,
   label `import`). It is one step, which undo takes back; without a
   history the dialog warns as upstream does. "Import as comparison"
-  comes with the Compare tab.
+  (`compareImport`) puts the build beside this one for the Compare tab:
+  no change of the build, so no step, and not saved with it.
 - **Change events.** `{"event": "change", "build", "version", "label",
   "source", "commit"}`, `source` being `user` or `agent <connection>`,
   sent to every client after each message the engine thread handles, so

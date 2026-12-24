@@ -224,7 +224,16 @@ impl<'d> Dispatcher<'d> {
         match req["cmd"].as_str()? {
             "loadXml" => {
                 let xml = req["xml"].as_str()?;
-                self.load(data, xml, name, json)
+                // The same build again, as a host's undo loads it
+                let kept = match &mut self.typed {
+                    Some(s) if req["keepCompare"] == true => s.compare.take(),
+                    _ => None,
+                };
+                let r = self.load(data, xml, name, json);
+                if let (Some(s), Some(tab)) = (&mut self.typed, kept) {
+                    s.compare = Some(tab);
+                }
+                r
             }
             "loadCode" => {
                 let xml = decode_build_code(req["code"].as_str()?)?;
@@ -441,7 +450,10 @@ impl<'d> Dispatcher<'d> {
                 self.edit(json, |s| s.control(&req))
             }
             "compareImport" => {
-                let xml = req["xml"].as_str()?.to_string();
+                let xml = match req["code"].as_str() {
+                    Some(code) => decode_build_code(code)?,
+                    None => req["xml"].as_str()?.to_string(),
+                };
                 let label = req["label"].as_str().map(String::from);
                 self.edit(json, |s| s.compare_import(&xml, label.as_deref()))
             }
