@@ -52,6 +52,14 @@ pub(crate) const GENERATORS: &[(&str, &str)] = &[
         "anoints each notable not allocated or anointed yet on each equipped item that takes an anoint, in place of its anoint or beside it while there is room; ranked by the objective, the best `candidates` kept",
     ),
     (
+        "crafts",
+        "crafts on each equipped item: the bench mods it has room for (or in place of its crafted mod), eldritch implicits and enchantments, each in its highest tier; ranked by the objective, the best `candidates` kept",
+    ),
+    (
+        "corruptions",
+        "each equipped item corrupted with each implicit it can get, which is a gamble in game; ranked by the objective, the best `candidates` kept",
+    ),
+    (
         "uniques",
         "each unique that still drops, in each slot it fits and with each variant, that the character's level and attributes allow; ranked by the objective, the best `candidates` kept",
     ),
@@ -61,7 +69,8 @@ pub(crate) const GENERATORS: &[(&str, &str)] = &[
 pub(crate) const NO_CONFIG: &str = "the configuration is no move: it sets up the conditions the numbers assume (the enemy, buffs, charges), and changing it makes any build look stronger without changing the build; no search changes it. `assumptions` with a `stat` shows how much a number depends on it";
 
 /// Not generated yet, with where they come
-pub(crate) const NOT_YET: &str = "crafts other than anoints and rares have no generator yet; evaluate_item evaluates a pasted item and its slot's mod weights";
+pub(crate) const NOT_YET: &str =
+    "rares have no generator yet; evaluate_item evaluates a pasted item and its slot's mod weights";
 
 /// A move: changes as `apply` takes them
 #[derive(Clone, Debug)]
@@ -132,6 +141,7 @@ pub(crate) fn generate(
         "gem_levels" => gem_levels(s),
         "items_remove" => items_remove(s, o),
         "anoints" => anoints(data, s, o),
+        "crafts" | "corruptions" => crafts(kind == "corruptions", data, s, o),
         "uniques" => uniques(data, s, o),
         "config" => Err(NO_CONFIG.into()),
         k => Err(format!(
@@ -545,6 +555,37 @@ fn anoints(data: &TypedData, s: &mut Dispatcher, o: &Options) -> R<Generated> {
         moves.len(),
         o,
     );
+    Ok(Generated {
+        moves,
+        possible,
+        how,
+    })
+}
+
+/// The crafts of `craft` on each equipped item
+fn crafts(corrupt: bool, data: &TypedData, s: &mut Dispatcher, o: &Options) -> R<Generated> {
+    let mut moves = Vec::new();
+    for (slot, id) in equipped(s, o)? {
+        for (c, item) in crate::craft_mods::worthwhile(s, id, corrupt)? {
+            let change = json!({ "verb": "craft", "slot": slot, "source": c.source, "mod": c.id });
+            moves.push((Move::new(change, None), slot.clone(), item));
+        }
+    }
+    if moves.is_empty() {
+        return Err(if corrupt {
+            "no equipped item can be corrupted".into()
+        } else {
+            "no equipped item can be crafted on".into()
+        });
+    }
+    let possible = moves.len();
+    let moves = keep_best(data, s, o, moves)?;
+    let what = if corrupt {
+        "each implicit a corruption can give each equipped item, rolled in the middle; a corruption is a gamble in game, so a row says what one is worth, not that it will come"
+    } else {
+        "on each equipped item that isn't corrupted or mirrored, the bench mods it has room for (a pasted item's affixes are counted by its lines, so some room may be missed), eldritch implicits, and enchantments of the skills used, each in its highest tier and rolled in the middle; which implicit or enchantment comes is chance in game"
+    };
+    let how = how_kept(what, possible, moves.len(), o);
     Ok(Generated {
         moves,
         possible,

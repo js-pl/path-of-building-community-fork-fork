@@ -194,12 +194,14 @@ impl<'a> Perform<'a> {
     /// `calcs.offence(env, actor, activeSkill)`
     pub fn offence(&mut self, actor: usize, i: usize) -> Result<()> {
         let list = self.lists[i].list;
+        // A hostile minion's enemy is the player
+        let enemy = self.c.actors.actors[actor].enemy.ok_or("no enemy")?;
         let mut o = Off {
             actor,
             skill: i,
             list,
             db: self.c.db(actor),
-            edb: self.c.db(crate::calc::ENEMY),
+            edb: self.c.db(enemy),
             conv: [None, None, None],
             can_deal: [true; 5],
             deal_no_mods: Default::default(),

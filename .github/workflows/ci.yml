@@ -5,6 +5,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A new commit on a pull request cancels the run of the one before; every
+# other run is a group of its own, so main's are never cancelled
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0

@@ -53,6 +53,7 @@ fn agent_call(msgs: &mpsc::Sender<Msg>, grant: &Grant, req: J) -> J {
     msgs.send(Msg::Agent(Call {
         grant: grant.clone(),
         line: req.to_string(),
+        progress: false,
         reply: tx,
     }))
     .unwrap();
@@ -494,6 +495,7 @@ fn agent_directories_and_connections() {
         h.handle(Msg::Agent(Call {
             grant: grant.clone(),
             line: json!({ "verb": "copy", "name": name }).to_string(),
+            progress: false,
             reply: rtx,
         }));
         let r: J = serde_json::from_str(&rrx.recv().unwrap()).unwrap();
@@ -523,6 +525,7 @@ fn agent_directories_and_connections() {
     h.handle(Msg::Agent(Call {
         grant: grant.clone(),
         line: json!({ "verb": "summary", "build": "agent/try" }).to_string(),
+        progress: false,
         reply: rtx,
     }));
     let r: J = serde_json::from_str(&rrx.recv().unwrap()).unwrap();
@@ -729,6 +732,7 @@ fn agent_call_h(h: &mut Host, grant: &Grant, req: J) -> J {
     h.handle(Msg::Agent(Call {
         grant: grant.clone(),
         line: req.to_string(),
+        progress: false,
         reply: tx,
     }));
     serde_json::from_str(&rx.recv().unwrap()).unwrap()

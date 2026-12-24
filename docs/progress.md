@@ -1334,6 +1334,12 @@ instantiate per worker, so it dominates regardless of the link.
 The typed port keeps upstream's results but not its shared mutable state;
 the tests align these:
 
+- An item tooltip's comparison without the item calculates on the build's
+  own gems, so a skill only usable then (Dominating Blow without the bow)
+  gets its first minion written on its gem, and hovering an item changes
+  the saved file. The typed tooltips change no build; the session test
+  leaves the oracle's extra `skillMinion` out
+  (`compare_saves_after_hovers`).
 - `hasGlobalEffect` is set when a calculation first looks a skill's stat
   up in `data.skillStatMap` (`skillStatMapMeta`, `processMod`), so it
   depends on what the process calculated before: a fresh process's first

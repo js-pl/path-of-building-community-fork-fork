@@ -1,7 +1,10 @@
 //! MCP over streamable HTTP, for a harness in a container, a VM or on
 //! another machine: one endpoint, `/mcp`, a JSON-RPC message per POST,
-//! answered with one JSON body (the host sends no server-initiated
-//! messages, so there is no SSE stream: GET is 405).
+//! answered with one JSON body, or, when a tool call with a
+//! `progressToken` waits for a search job, with an SSE stream of its
+//! progress notifications and then its answer ([`Stream`]). The host sends
+//! nothing outside an answer, so a GET, which would open a stream for that,
+//! is 405.
 //!
 //! - **Tokens.** Every request carries `Authorization: Bearer <token>`; the
 //!   token's grant ([`crate::tokens`]) is the session's. A token missing,
@@ -121,6 +124,8 @@ pub struct Request {
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub close: bool,
+    /// HTTP/1.1, which takes chunked answers
+    pub chunks: bool,
 }
 
 impl Request {
@@ -239,6 +244,7 @@ pub fn read_request(r: &mut impl BufRead) -> std::io::Result<Option<Request>> {
         headers,
         body: Vec::new(),
         close: version == "HTTP/1.0",
+        chunks: version == "HTTP/1.1",
     };
     if let Some(c) = req.header("connection") {
         if c.eq_ignore_ascii_case("close") {
@@ -293,6 +299,82 @@ pub fn write_response(w: &mut impl Write, r: &Response, close: bool) -> std::io:
     w.write_all(head.as_bytes())?;
     w.write_all(&r.body)?;
     w.flush()
+}
+
+/// An answer sent as an SSE stream, begun with its first message: a
+/// request that needs none is answered as plain JSON
+pub struct Stream<'a> {
+    to: &'a mut dyn Write,
+    /// The client takes one
+    allowed: bool,
+    close: bool,
+    begun: bool,
+    failed: bool,
+}
+
+impl<'a> Stream<'a> {
+    pub fn new(to: &'a mut dyn Write, req: &Request) -> Stream<'a> {
+        let sse = req.header("accept").is_some_and(|a| {
+            a.split(',').any(|t| {
+                let t = t.split(';').next().unwrap_or_default().trim();
+                t.eq_ignore_ascii_case("text/event-stream")
+            })
+        });
+        Stream {
+            to,
+            allowed: sse && req.chunks,
+            close: req.close,
+            begun: false,
+            failed: false,
+        }
+    }
+
+    /// Sends a message, as one event; dropped when the client takes no
+    /// stream or is gone
+    pub fn send(&mut self, message: &J) {
+        if !self.allowed || self.failed {
+            return;
+        }
+        // JSON text has no line breaks, so an event's data is one line
+        let event = format!("event: message\ndata: {message}\n\n");
+        let mut out = String::new();
+        if !self.begun {
+            self.begun = true;
+            out.push_str(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                 Cache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n",
+            );
+            if self.close {
+                out.push_str("Connection: close\r\n");
+            }
+            out.push_str("\r\n");
+        }
+        out.push_str(&format!("{:x}\r\n{event}\r\n", event.len()));
+        self.write(&out);
+    }
+
+    fn write(&mut self, s: &str) {
+        let r = self.to.write_all(s.as_bytes());
+        self.failed = r.and_then(|_| self.to.flush()).is_err();
+    }
+
+    /// Sends the answer: the stream's last event if one was begun, else
+    /// the response as it is
+    pub fn finish(mut self, r: &Response) -> std::io::Result<()> {
+        if !self.begun {
+            return write_response(&mut self.to, r, self.close);
+        }
+        if let Ok(v) = serde_json::from_slice(&r.body) {
+            self.send(&v);
+        }
+        if !self.failed {
+            self.write("0\r\n\r\n");
+        }
+        if self.failed {
+            return Err(std::io::Error::other("the client is gone"));
+        }
+        Ok(())
+    }
 }
 
 /// Whether a page's origin is on this machine
@@ -379,15 +461,16 @@ impl Http {
                     return;
                 }
             };
-            let r = self.handle(&req);
-            if write_response(stream.get_mut(), &r, req.close).is_err() || req.close {
+            let mut events = Stream::new(stream.get_mut(), &req);
+            let r = self.handle(&req, &mut events);
+            if events.finish(&r).is_err() || req.close {
                 return;
             }
         }
     }
 
-    /// Answers one request
-    pub fn handle(&self, req: &Request) -> Response {
+    /// Answers one request; what comes before the answer goes to `events`
+    pub fn handle(&self, req: &Request, events: &mut Stream) -> Response {
         if req.path != PATH {
             return Response::text(404, "the MCP endpoint is /mcp");
         }
@@ -401,7 +484,7 @@ impl Http {
             Err(r) => return r,
         };
         match req.method.as_str() {
-            "POST" => self.post(req, &token),
+            "POST" => self.post(req, &token, events),
             "DELETE" => {
                 let Some(id) = req.header("mcp-session-id") else {
                     return Response::text(400, "Mcp-Session-Id is missing");
@@ -422,7 +505,8 @@ impl Http {
                 }
             }
             _ => {
-                let mut r = Response::text(405, "POST a JSON-RPC message; there is no SSE stream");
+                let mut r =
+                    Response::text(405, "POST a JSON-RPC message; there is no stream to GET");
                 r.headers.push(("Allow", "POST, DELETE".into()));
                 r
             }
@@ -451,7 +535,7 @@ impl Http {
         }
     }
 
-    fn post(&self, req: &Request, token: &Token) -> Response {
+    fn post(&self, req: &Request, token: &Token, events: &mut Stream) -> Response {
         let msg: J = match serde_json::from_slice(&req.body) {
             Ok(m) => m,
             Err(e) => {
@@ -485,21 +569,29 @@ impl Http {
             }
         };
         let calls = self.calls.lock().unwrap().clone();
-        let mut call = |_: &mcp::Server, r: &J| {
+        let mut call = |_: &mcp::Server, r: &J, wants: Option<&J>| {
             let (tx, rx) = mpsc::channel();
             let c = Call {
                 grant: grant.clone(),
                 line: r.to_string(),
+                progress: wants.is_some(),
                 reply: tx,
             };
             if calls.send(c).is_err() {
                 return json!({ "error": "the host is stopping" });
             }
-            match rx.recv() {
-                Ok(a) => {
-                    serde_json::from_str(&a).unwrap_or_else(|e| json!({ "error": e.to_string() }))
+            loop {
+                let Ok(a) = rx.recv() else {
+                    return json!({ "error": "the host is stopping" });
+                };
+                match (crate::control::progress_of(&a), wants) {
+                    (Some(job), Some(t)) => events.send(&mcp::progress(t, &job)),
+                    (Some(_), None) => {}
+                    (None, _) => {
+                        return serde_json::from_str(&a)
+                            .unwrap_or_else(|e| json!({ "error": e.to_string() }));
+                    }
                 }
-                Err(_) => json!({ "error": "the host is stopping" }),
             }
         };
         let answer = server.handle(&msg, &mut call);

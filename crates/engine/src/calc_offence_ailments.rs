@@ -2114,7 +2114,8 @@ impl<'a> Perform<'a> {
             if min != max {
                 l.push(sf!("(minimum: %.2fs, maximum: %.2fs)", min, max));
             }
-            let enemy_speed = self.action_speed_mod(crate::calc::ENEMY)?;
+            let enemy = self.c.actors.actors[o.actor].enemy.ok_or("no enemy")?;
+            let enemy_speed = self.action_speed_mod(enemy)?;
             if enemy_speed != 1.0 {
                 l.push(sf!("/ %.2f ^8(enemy action speed)", enemy_speed));
                 l.push(sf!(
