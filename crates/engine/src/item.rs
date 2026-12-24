@@ -507,7 +507,7 @@ pub(crate) fn sort_crafted_mod_lines(lines: &mut Vec<ModLine>) {
 }
 
 /// `escapeGGGString` of `Modules/Common.lua`
-fn escape_ggg(text: &str) -> String {
+pub fn escape_ggg(text: &str) -> String {
     let l = gsub(text, "<[^>]+>{([^}]+)}", "%1");
     let l = gsub(&l, "%[([^|%]]+)%]", "%1");
     gsub(&l, "%[[^|]+|([^|]+)%]", "%1")

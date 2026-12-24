@@ -320,10 +320,8 @@ impl<'d> TypedSession<'d> {
                 .ok_or_else(|| format!("{UPSTREAM_ERROR}attempt to compare number with nil"))?,
             None => 0,
         };
-        let buf = match spec {
-            0 => "New Loadout".to_string(),
-            i => self.spec_title(i),
-        };
+        let title = (spec > 0).then(|| self.spec_at(spec).title.clone());
+        let buf = title.flatten().unwrap_or_else(|| "New Loadout".into());
         let mut trees = vec!["^7New".to_string()];
         trees.extend(self.items_spec_list());
         let ids = loadout.map_or([None; 3], |l| [l.skill, l.item, l.config]);

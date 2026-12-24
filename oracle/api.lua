@@ -479,6 +479,7 @@ local function layoutControls(controls, prefix, filter)
 				d.path = prefix .. name
 				d.x, d.y = x, y
 				local label = controls[name .. "Label"] or controls[name:gsub("(%d+)$", "Label%1")]
+					or controls[name:gsub("DropDown$", "Label")]
 				if label and label ~= control and label._className == "LabelControl" and label:IsShown() then
 					d.label = label:GetProperty("label")
 				end

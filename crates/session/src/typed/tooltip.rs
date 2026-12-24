@@ -324,6 +324,10 @@ impl TypedSession<'_> {
         let source = match (group.source_item, group.source_node) {
             (Some(id), _) => Some(item_source(id)?),
             (None, Some(id)) => Some(("NORMAL".into(), node_name(id)?)),
+            // The curses custom modifiers grant
+            _ if group.source.as_deref() == Some("Config") => {
+                Some(("NORMAL".into(), "Custom Modifiers".into()))
+            }
             _ => None,
         };
         if let Some((rarity, name)) = source {
