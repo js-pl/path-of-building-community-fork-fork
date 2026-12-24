@@ -5523,7 +5523,18 @@ fn timeless_jewels_over_their_limit_match() {
             .filter(|n| n["id"].as_u64().is_some_and(|i| alloc.contains(&i)))
             .collect();
         let sockets: Vec<&&J> = nodes.iter().filter(|n| n["kind"] == "Socket").collect();
-        let [a, b, ..] = sockets[..] else {
+        // Two Large radii (1800) apart: which of two jewels conquers a node
+        // both reach follows the order `PopulateSlots` fills `spec.jewels`
+        // in, `pairs` by slot name, which LuaJIT seeds per process
+        let apart = |a: &J, b: &J| {
+            let d = |k: &str| a[k].as_f64().unwrap() - b[k].as_f64().unwrap();
+            d("x").hypot(d("y")) > 2.0 * 1800.0
+        };
+        let pair = sockets.iter().enumerate().find_map(|(i, a)| {
+            let b = sockets[i + 1..].iter().find(|b| apart(a, b))?;
+            Some((a, b))
+        });
+        let Some((a, b)) = pair else {
             continue;
         };
         let (a, b) = (format!("Jewel {}", a["id"]), format!("Jewel {}", b["id"]));
@@ -5556,7 +5567,7 @@ fn timeless_jewels_over_their_limit_match() {
         }
         compare_saves(&mut d, &id, &mut out);
     }
-    assert_eq!(compared, 3, "builds with two allocated sockets");
+    assert_eq!(compared, 3, "builds with two allocated sockets apart");
     assert!(out.is_empty(), "{}", out.join("\n"));
 }
 

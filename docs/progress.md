@@ -1231,6 +1231,10 @@ edit got (`UPSTREAM_ERROR`):
   next `BuildAllDependsAndPaths` on) follows the sidebar's calculation.
   Upstream marks the shared item in every calculation, so there it can
   also follow the overrides of the last tooltip or power calculation
+- Two timeless jewels that reach the same node (possible until the limit
+  marks one): the last in `pairs(spec.jewels)` conquers it, an order that
+  upstream's `PopulateSlots` makes follow LuaJIT's seed, so upstream's
+  answer changes by process; the engine gives one of its two
 
 ## Coverage
 

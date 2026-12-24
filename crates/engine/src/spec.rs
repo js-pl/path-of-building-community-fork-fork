@@ -283,7 +283,9 @@ pub struct PassiveSpec<'t> {
     pub allocated_mastery_types: Vec<(Arc<str>, u32)>,
     pub allocated_mastery_type_count: u32,
     /// Jewel socket node id to the id of the item in it, in upstream's
-    /// `pairs` order: the last timeless jewel conquers a shared node
+    /// `pairs` order: the last timeless jewel conquers a shared node. One of
+    /// upstream's orders: refreshing the slots, it adds the empty sockets in
+    /// an order LuaJIT seeds per process
     pub jewels: LjMap<f64>,
     /// The socketed jewels that change paths, by socket, in `jewels`' order
     pub tree_jewels: Vec<(u32, TreeJewel)>,
