@@ -3361,7 +3361,9 @@ impl<'a> Perform<'a> {
 
 /// The keys of `configTable` in `CalcTriggers.lua`: skill ids and lower
 /// case names of skills, triggers and uniques
-pub const TRIGGER_CONFIGS: [&str; 82] = [
+pub const TRIGGER_CONFIGS: [&str; 84] = [
+    "temporal mirage",
+    "the covetous dark",
     "law of the wilds",
     "the rippling thoughts",
     "the surging thoughts",
