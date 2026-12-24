@@ -383,20 +383,8 @@ impl<'d> Host<'d> {
             .or(state["ok"]["name"].as_str())
             .filter(|n| !n.trim().is_empty())
             .unwrap_or("New build");
-        let base = history::dir_name(name);
         let store = self.agent.store_mut();
-        let taken = |n: &str| {
-            n == AGENTS_DIR
-                || n == crate::store::TRASH_DIR
-                || store.dir(&BuildId::user(n)).is_ok_and(|d| d.exists())
-        };
-        let mut pick = base.clone();
-        let mut k = 2;
-        while taken(&pick) {
-            pick = format!("{base} ({k})");
-            k += 1;
-        }
-        let id = BuildId::user(pick);
+        let id = store.free_name(name);
         let label = match req["cmd"].as_str() {
             Some("newBuild") => "new build",
             _ => "import",

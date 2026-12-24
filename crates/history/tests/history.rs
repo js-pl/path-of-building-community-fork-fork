@@ -1,6 +1,6 @@
 //! The history on the installed git, in throwaway directories
 
-use history::{BuildRepo, Git, History, Message, Recorder, Source, dir_name};
+use history::{BuildRepo, Git, History, Message, Recorder, Source, dir_name, free_name};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -254,6 +254,21 @@ fn directory_names_every_platform_takes() {
     assert_eq!(dir_name("com1.xml"), "_com1.xml");
     assert_eq!(dir_name("Console"), "Console");
     assert_eq!(dir_name("Ünïcode ✓"), "Ünïcode ✓");
+    // No longer than 64 characters, nor than a file system takes
+    assert_eq!(dir_name(&"x".repeat(300)), "x".repeat(64));
+    assert_eq!(
+        dir_name(&format!("{} {}", "x".repeat(63), "y")),
+        "x".repeat(63)
+    );
+    assert!(dir_name(&"🔥".repeat(300)).len() <= 240);
+    let long = "x".repeat(300);
+    let taken = ["x".repeat(64), format!("{} (2)", "x".repeat(60))];
+    let free = free_name(&long, |n| taken.iter().any(|t| t == n));
+    assert_eq!(free, format!("{} (3)", "x".repeat(60)));
+    // The longest one is made, history and all
+    let h = History::with_git(scratch("long"), Some(git()));
+    let r = h.open(&"ü".repeat(300)).unwrap().unwrap();
+    assert!(r.commit(V1, &Message::user("a")).unwrap().is_some());
 }
 
 #[test]

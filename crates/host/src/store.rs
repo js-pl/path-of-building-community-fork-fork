@@ -33,6 +33,15 @@ pub fn reserved(name: &str) -> bool {
     name == AGENTS_DIR || name == TRASH_DIR
 }
 
+/// Whether no new build may get this name: [`reserved`] in any case, as
+/// `Agents` is the directory `agents` on Windows and macOS. One that is
+/// there already, on Linux, can still be opened.
+pub fn reserved_for_new(name: &str) -> bool {
+    [AGENTS_DIR, TRASH_DIR]
+        .iter()
+        .any(|r| name.eq_ignore_ascii_case(r))
+}
+
 /// How long a file that doesn't look like a whole build is left alone, as
 /// another program may still be writing it
 const UNFINISHED: Duration = Duration::from_secs(2);
@@ -650,10 +659,21 @@ impl FsStore {
         if self.dir(id)?.join(BUILD_FILE).exists() {
             return Err(format!("a build {} exists already", id.name));
         }
+        if id.owner == Owner::User && reserved_for_new(&id.name) {
+            return Err(format!("not a build name: {:?}", id.name));
+        }
         self.write(id, xml)?;
         let rec = self.recorder(id)?;
         rec.user_edit(xml, label);
         rec.flush().map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// A name for a new build of the user's: `name`, or the next free
+    /// `name (2)`
+    pub fn free_name(&self, name: &str) -> BuildId {
+        BuildId::user(history::free_name(name, |n| {
+            reserved_for_new(n) || self.root.join(n).exists()
+        }))
     }
 
     /// The agent directories, by name, sorted
@@ -688,14 +708,7 @@ impl FsStore {
         if !src.join(BUILD_FILE).is_file() {
             return Err(format!("no build {}", from.name));
         }
-        let base = history::dir_name(name);
-        let mut pick = base.clone();
-        let mut k = 2;
-        while reserved(&pick) || self.dir(&BuildId::user(pick.clone()))?.exists() {
-            pick = format!("{base} ({k})");
-            k += 1;
-        }
-        let to = BuildId::user(pick);
+        let to = self.free_name(name);
         self.release(from)?;
         let dest = self.dir(&to)?;
         std::fs::rename(&src, &dest).map_err(|e| format!("{}: {e}", src.display()))?;

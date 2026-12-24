@@ -26,7 +26,10 @@ and why: [history-review.md](history-review.md).
   repository with `build.xml` (the XML `saveXml` writes) on `main`. A build
   can be opened, copied, backed up or deleted on its own, with any git
   tool. The directory name is the build's name, made safe on every
-  platform (`dir_name`).
+  platform (`dir_name`) and at most 64 characters long, so git's files
+  under it fit Windows' path limit (`core.longpaths` is on for our
+  commands too). `agents` and `trash` aren't given to a new build in any
+  case (`Agents`). Builds that are there already keep their names.
 - **Bytes kept.** Each command runs with `core.autocrlf=false` and the
   repository commits `.gitattributes` with `* -text`, so neither our
   commands nor the user's git tools change a build's line endings. Hooks,
