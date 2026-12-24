@@ -185,15 +185,34 @@ try {
   // ui_context: the tab and the socket group the page shows
   await page.getByRole("tab", { name: "Skills" }).click();
   let ui;
-  for (let i = 0; i < 50; i++) {
-    ui = ctl("ui_context");
-    if (ui.tab === "Skills") break;
-    await page.waitForTimeout(200);
-  }
+  const uiContext = async (what, done) => {
+    for (let i = 0; i < 50; i++) {
+      ui = ctl("ui_context");
+      if (done(ui)) return;
+      await page.waitForTimeout(200);
+    }
+    assert.fail(`ui_context: no ${what}: ${JSON.stringify(ui)}`);
+  };
+  await uiContext("Skills tab", (u) => u.tab === "Skills");
   assert.equal(ui.build, "RF", JSON.stringify(ui));
   assert.equal(ui.tab, "Skills", JSON.stringify(ui));
   assert.equal(ui.selection?.group, 1, JSON.stringify(ui));
-  console.log("ui_context: the page's tab and group");
+  // ... a calcs cell with its breakdown open, and a config option used
+  await page.getByRole("tab", { name: "Calcs" }).click();
+  const cell = page.locator(".calcs-tab td.has-breakdown").first();
+  await cell.waitFor({ timeout: 60_000 });
+  const value = (await cell.innerText()).trim();
+  await cell.click();
+  await uiContext("calcs cell", (u) => u.tab === "Calcs" && u.selection?.calc !== undefined);
+  assert.equal(ui.selection.value, value, JSON.stringify(ui));
+  await page.keyboard.press("Escape");
+  await uiContext("closed breakdown", (u) => u.selection === null);
+  await page.getByRole("tab", { name: "Config" }).click();
+  await page.locator(".config-tab .config-option select").first().focus();
+  await uiContext("config option", (u) => u.tab === "Config" && u.selection?.option);
+  assert.ok(ui.selection.choices.includes(ui.selection.value), JSON.stringify(ui));
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "config.png") });
+  console.log("ui_context: the page's tab, group, calcs cell and config option");
 
   // Options: the history's git settings, saved to the settings file
   await page.getByRole("button", { name: "Options" }).click();

@@ -305,6 +305,52 @@ function values.tree(args)
 	}
 end
 
+-- `modLib.formatSourceMod` of the mods of every line in the mod cache and
+-- of every skill's stat maps and base mods: `{ mod, text }` or
+-- `{ mod, error = .. }`
+function values.formattedMods()
+	local out = { }
+	local function add(mod)
+		if type(mod) == "table" and mod.name then
+			-- A stat map's mod gets its value from the skill's stat
+			mod = copyTable(mod)
+			if mod.value == nil then
+				mod.value = 10
+			elseif type(mod.value) == "table" and mod.value.mod then
+				mod.value.mod.value = mod.value.mod.value or 10
+			end
+			local ok, text = pcall(modLib.formatSourceMod, mod)
+			out[#out + 1] = { mod = mod, text = ok and text or nil, error = not ok and tostring(text) or nil }
+		end
+	end
+	local function sorted(t)
+		local keys = { }
+		for k in pairs(t) do
+			keys[#keys + 1] = k
+		end
+		table.sort(keys, keyLess)
+		return ipairs(keys)
+	end
+	local cache = modLib.parseModCache
+	for _, line in sorted(cache) do
+		for _, mod in ipairs(cache[line][1] or { }) do
+			add(mod)
+		end
+	end
+	for _, id in sorted(data.skills) do
+		local skill = data.skills[id]
+		for _, mod in ipairs(skill.baseMods or { }) do
+			add(mod)
+		end
+		for _, stat in sorted(skill.statMap or { }) do
+			for _, mod in ipairs(skill.statMap[stat]) do
+				add(mod)
+			end
+		end
+	end
+	return out
+end
+
 -- The data table of the started program with the flags its skills have
 -- after their first calculation (looking up each stat the skill names in
 -- its stat map), the copied stat maps left out; plus the globals the typed
