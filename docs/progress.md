@@ -427,11 +427,18 @@ What remains for the full migration, in order:
    itself and never by an edit of the open build; their set and skill
    selectors, the summary of the stats, skills, items with their tooltips
    and copies, the options of both builds and their changes, the calcs
-   with their tooltips and buffs. The `compare` phase imports two corpus
+   with their tooltips and buffs, the tree's differences from the other
+   build's or another spec of its own (`compareTree`, `nodeTooltip` with
+   `against`) and the other's tree beside it (`compare: true`), and the
+   power report (`comparePower`). The report changes copies of the build,
+   where upstream changes the open one and takes it back, which can cost
+   it its last socket group or change its damage type: `oracle/api.lua`
+   puts those right. The `compare` phase imports two corpus
    builds into each other one, changes either and compares every view.
-   Two quirks of upstream's shared tables are aligned in the test: a
-   keystone's mods with the source an earlier build gave them, and the
-   order of mods with the same value.
+   Quirks of upstream's shared tables are aligned in the test: a
+   keystone's mods with the source an earlier build gave them, the order
+   of mods with the same value, the reminder text a tattoo wipes from the
+   tree's own node, and the item name mods lose to the report's copies.
 
    Tooltips, notes and the party view are typed
    (`session::typed::tooltip`, `node_tooltip`, `item_tooltip`, `notes`,
