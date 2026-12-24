@@ -6,6 +6,9 @@ an agent edits a build directly, so nothing it does may lose one, and the
 history comes before any verb that changes a build. It is built as
 `crates/history` and stands alone: XML in, versions out, no session.
 
+A review with proposals, waiting for the owner's answers:
+[history-review.md](history-review.md).
+
 ## Decided
 
 - **The installed git.** The history is written by running the git the
