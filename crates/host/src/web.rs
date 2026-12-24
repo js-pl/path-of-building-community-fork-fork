@@ -13,7 +13,7 @@
 //! - **Served by the host.** `index.html` gets `<meta name="pob-host">`,
 //!   which makes the app use the WebSocket instead of its workers.
 
-use crate::http::{Request, Response, read_request, reason, write_response};
+use crate::http::{Request, Response, finish, read_request, reason, write_response};
 use crate::ui::Msg;
 use crate::ws::{self, Message, Out};
 use std::io::{BufReader, Read, Write};
@@ -109,21 +109,24 @@ impl Web {
         }
     }
 
-    fn connection(&self, stream: TcpStream) {
+    fn connection(&self, mut stream: TcpStream) {
         let n = self.active.fetch_add(1, Ordering::SeqCst);
         let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(300)));
         if n < MAX_CONNECTIONS {
             let _ = self.exchange(stream);
         } else {
-            let mut s = stream;
-            let _ = write_response(&mut s, &Response::text(503, "too many connections"), true);
+            let r = Response::text(503, "too many connections");
+            let _ = write_response(&mut stream, &r, true);
+            finish(&stream);
         }
         self.active.fetch_sub(1, Ordering::SeqCst);
     }
 
+    // Answers go out on the socket itself, not on a `try_clone` of it: on
+    // Windows, closing a socket with a duplicate now and then reset the
+    // connection, and the client lost its answer
     fn exchange(&self, stream: TcpStream) -> std::io::Result<()> {
-        let mut writer = stream.try_clone()?;
         let mut reader = BufReader::new(stream);
         loop {
             let req = match read_request(&mut reader) {
@@ -132,24 +135,27 @@ impl Web {
                 Err(e) => {
                     let status = e.to_string().parse().unwrap_or(400);
                     if matches!(status, 400 | 413 | 431) {
-                        let _ = write_response(
-                            &mut writer,
-                            &Response::text(status, reason(status)),
-                            true,
-                        );
+                        let r = Response::text(status, reason(status));
+                        let _ = write_response(reader.get_mut(), &r, true);
+                        finish(reader.get_ref());
                     }
                     return Ok(());
                 }
             };
             if req.path == WS_PATH {
                 return match self.upgrade(&req) {
-                    Ok(key) => self.websocket(reader, writer, &key),
-                    Err(r) => write_response(&mut writer, &r, true),
+                    Ok(key) => self.websocket(reader, &key),
+                    Err(r) => {
+                        write_response(reader.get_mut(), &r, true)?;
+                        finish(reader.get_ref());
+                        Ok(())
+                    }
                 };
             }
             let r = self.handle(&req);
-            write_response(&mut writer, &r, req.close)?;
+            write_response(reader.get_mut(), &r, req.close)?;
             if req.close {
+                finish(reader.get_ref());
                 return Ok(());
             }
         }
@@ -196,23 +202,19 @@ impl Web {
         }
     }
 
-    fn websocket(
-        &self,
-        mut reader: BufReader<TcpStream>,
-        mut writer: TcpStream,
-        key: &str,
-    ) -> std::io::Result<()> {
+    fn websocket(&self, mut reader: BufReader<TcpStream>, key: &str) -> std::io::Result<()> {
+        // The frames go out in the order the engine thread sends them, on a
+        // thread of their own; it shuts the socket down at the end
+        let mut w = reader.get_ref().try_clone()?;
         write!(
-            writer,
+            w,
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
             ws::accept_key(key)
         )?;
-        writer.flush()?;
+        w.flush()?;
         reader.get_ref().set_read_timeout(None)?;
         let client = self.next.fetch_add(1, Ordering::SeqCst);
         let (out, frames) = mpsc::channel::<Out>();
-        // The frames go out in the order the engine thread sends them
-        let mut w = writer.try_clone()?;
         let sender = std::thread::spawn(move || {
             for f in frames {
                 let close = f == Out::Close;
