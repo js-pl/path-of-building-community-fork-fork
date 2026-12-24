@@ -23,6 +23,9 @@ See `docs/design.md` before making architectural decisions.
     Windows, a named pipe, behind the one platform layer `host::local`), the agent API as MCP on stdio and over HTTP with tokens,
     and, without `--headless`, the web app with its WebSocket for the
     engine API and change events), see `docs/agent.md`
+  - `online` (the host's requests to other machines: the HTTPS client,
+    GGG's documented API with its rate limits, currency prices; off until
+    the user turns it on), see `docs/agent.md`
   - `proxy` (`pob-proxy`, the default agent container's way out: an HTTPS
     allowlist and the route to the host's MCP endpoint; std only, its
     manifest self-contained so it builds alone in the image)

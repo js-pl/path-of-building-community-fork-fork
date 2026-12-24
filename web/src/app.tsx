@@ -16,6 +16,7 @@ import { PopupView } from "./ui/Popup";
 import { HistoryTab, VersionName } from "./ui/HistoryTab";
 import { AgentsTab } from "./ui/AgentsTab";
 import { OptionsDialog } from "./ui/OptionsDialog";
+import { PricesDialog } from "./ui/PricesDialog";
 import { BuildPicker } from "./ui/BuildPicker";
 import { reportContext } from "./ui/context";
 import { typing } from "./ui/keys";
@@ -77,6 +78,7 @@ export function App() {
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [tab, !!state]);
   const [options, setOptions] = useState(false);
+  const [prices, setPrices] = useState(false);
   const [busy, setBusy] = useState(false);
   // Only a slow edit shows the busy bar, so quick ones never flicker
   const [showBusy, setShowBusy] = useState(false);
@@ -144,7 +146,7 @@ export function App() {
       setUnkept(engine.hosted!.historyError);
       if (e.event === "history") return setRev((r) => r + 1);
       // Only the version's name: the build is the same
-      if (e.event === "commit") return;
+      if (e.event === "commit" || e.event === "prices") return;
       if (e.event === "change" && e.build !== engine.hosted?.build) return;
       if (e.event === "change" && e.source === "outside") setNotice(`This build was ${e.label}.`);
       void refresh().catch((err) => setError(String(err instanceof Error ? err.message : err)));
@@ -254,9 +256,14 @@ export function App() {
           ))}
         </nav>
         {engine.hosted ? (
-          <button class="ghost options-button" onClick={() => setOptions(true)}>
-            Options
-          </button>
+          <div class="options-button">
+            <button class="ghost" onClick={() => setPrices(true)}>
+              Prices
+            </button>
+            <button class="ghost" onClick={() => setOptions(true)}>
+              Options
+            </button>
+          </div>
         ) : null}
         <div class={"busy-bar" + (showBusy ? " shown" : "")} aria-hidden={!showBusy} />
       </header>
@@ -308,6 +315,15 @@ export function App() {
         {tab === "Agents" ? <AgentsTab {...props} /> : null}
       </main>
       {state.popups.length ? <PopupView key={`${state.popups.length} ${state.popups[0].title}`} popup={state.popups[0]} act={act} /> : null}
+      {prices ? (
+        <PricesDialog
+          onClose={() => setPrices(false)}
+          onOptions={() => {
+            setPrices(false);
+            setOptions(true);
+          }}
+        />
+      ) : null}
       {options ? <OptionsDialog onClose={() => setOptions(false)} /> : null}
     </div>
   );

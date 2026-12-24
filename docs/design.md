@@ -542,5 +542,6 @@ each optimisation's numbers are in `docs/progress.md`.
   and passive tree art, as PoB and pob.cool do. It stays unofficial and
   non-commercial, shows a GGG disclaimer and complies with takedown requests.
 - The site and packages do not use the Path of Building name as their own.
-- GGG API access: registered OAuth app, identifiable User-Agent, documented
-  endpoints only, respect rate limits, never `POESESSID`.
+- GGG API access: identifiable User-Agent with the user's contact, documented
+  endpoints only, respect rate limits, never `POESESSID`; off until the user
+  turns it on, and only from the host ([agent.md](agent.md#online-gggs-api)).

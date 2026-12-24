@@ -7,6 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const V1: &str = "<PathOfBuilding>\n\t<Build level=\"1\"/>\n</PathOfBuilding>\n";
@@ -146,19 +147,21 @@ fn a_refusal_or_a_missing_place_is_an_error() {
     }
 }
 
-/// A server that takes connections and says nothing. Tells when the first
-/// is closed.
-fn silent() -> (String, std::sync::mpsc::Receiver<()>) {
+/// A server that takes connections and says nothing. Tells when one is made
+/// and when it is closed.
+fn silent() -> (String, mpsc::Receiver<()>, mpsc::Receiver<()>) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/builds.git", l.local_addr().unwrap());
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (opened, open) = mpsc::channel();
+    let (tx, closed) = mpsc::channel();
     std::thread::spawn(move || {
         for c in l.incoming() {
+            let _ = opened.send(());
             let _ = c.unwrap().read_to_end(&mut Vec::new());
             let _ = tx.send(());
         }
     });
-    (url, rx)
+    (url, open, closed)
 }
 
 #[test]
@@ -167,19 +170,28 @@ fn a_silent_server_is_given_up_on() {
     let a = build(&root, "a", V1);
     // Not through a proxy
     run(a.dir(), &["config", "http.proxy", ""]);
-    let (url, closed) = silent();
-    let start = Instant::now();
-    let e = a.back_up(&url, "RF", &ask(2)).unwrap_err().to_string();
-    assert!(e.contains("in time"), "{e}");
-    assert!(start.elapsed() < Duration::from_secs(20));
+    let (url, open, closed) = silent();
+    // On a slow machine the time can be up before git connects, which leaves
+    // nothing to close: then once more with longer
+    let connected = [2, 10, 40].into_iter().any(|limit| {
+        let start = Instant::now();
+        let e = a.back_up(&url, "RF", &ask(limit)).unwrap_err().to_string();
+        assert!(e.contains("in time"), "{e}");
+        assert!(start.elapsed() < Duration::from_secs(limit + 18));
+        open.recv_timeout(Duration::from_secs(1)).is_ok()
+    });
+    assert!(connected, "git never connected");
     // What git started ended with it
     closed.recv_timeout(Duration::from_secs(20)).unwrap();
 
     let cancel = AtomicBool::new(false);
     std::thread::scope(|s| {
-        s.spawn(|| {
-            std::thread::sleep(Duration::from_millis(500));
-            cancel.store(true, Ordering::Relaxed);
+        let stop = &cancel;
+        s.spawn(move || {
+            // Cancelled in any case, or the other thread would wait on
+            let connected = open.recv_timeout(Duration::from_secs(60));
+            stop.store(true, Ordering::Relaxed);
+            connected.unwrap();
         });
         let ask = Ask {
             user: true,

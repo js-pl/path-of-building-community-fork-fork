@@ -1850,8 +1850,36 @@ label.inline {
   margin-top: 14px;
 }
 .options-button {
+  display: flex;
   margin-left: auto;
   align-self: center;
+}
+/* The currency prices */
+.prices-head {
+  display: flex;
+  gap: 8px;
+}
+.prices-head > * {
+  flex: 1;
+  min-width: 0;
+}
+.prices-table {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.prices-table table {
+  width: 100%;
+}
+.prices-table :is(td, th) {
+  text-align: right;
+  padding: 2px 6px;
+}
+.prices-table :is(td, th):first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.prices-table .thin {
+  opacity: 0.65;
 }
 
 /* The trade dialog, in the Options dialog's rows */
