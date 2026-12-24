@@ -289,9 +289,24 @@ impl ConfigData {
 pub struct ConfigState {
     pub enemy_level: Option<f64>,
     pub damage_type_locked: bool,
+    /// Whether the boss skill preset chose the damage type (its control
+    /// shows it)
+    pub damage_type_set: bool,
     /// The options whose placeholder the options' functions set, in
     /// order (their controls show it)
     pub placeholders_set: Vec<String>,
+}
+
+impl ConfigState {
+    /// The state the next build of the mods starts with: the damage type's
+    /// control stays locked, also over a change of the config set, until a
+    /// boss skill preset of "None" sets it to Average
+    pub fn next(&self) -> ConfigState {
+        ConfigState {
+            damage_type_locked: self.damage_type_locked,
+            ..Default::default()
+        }
+    }
 }
 
 /// A block of custom modifier lines
@@ -4595,6 +4610,7 @@ fn preset_boss_skills(val: &Val, o: &mut Out) {
         if o.state.damage_type_locked {
             o.input
                 .insert("enemyDamageType".into(), Val::Str("Average".into()));
+            o.state.damage_type_set = true;
         }
         o.state.damage_type_locked = false;
         return;
@@ -4645,6 +4661,7 @@ fn preset_boss_skills(val: &Val, o: &mut Out) {
     if let Some(t) = &boss.damage_type {
         o.input
             .insert("enemyDamageType".into(), Val::Str(t.as_str().into()));
+        o.state.damage_type_set = true;
     }
     o.state.damage_type_locked = true;
     match (uber, boss.uber_speed, boss.speed) {

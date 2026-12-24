@@ -294,6 +294,13 @@ of them, so each difference is one between the translation and LuaJIT):
     entries keep the order they were gathered in, so one index names
     either mod; against the oracle such entries are not hovered (the lists
     themselves compare with ties sorted);
+  - a scourge or corruption implicit chosen in the corruption popup
+    (gen-0040, +(28-31) against +(32-35) to Dexterity in the nightly):
+    explained, upstream's `pairs` order. The popup sorts by name, then
+    level, and the upper two scourge tiers are both of level 68, so which
+    comes first, and which mod an index picks, differs between runs; against
+    the oracle such an entry is not chosen (`corruption_tied`), the other
+    tiers are;
   - a shared item set dragged back into the build: explained, upstream's
     `pairs` order. `ItemSetListControl:ReceiveDrag` adds the set's items in
     `pairs` order of their slot names, so their ids, and with them every
