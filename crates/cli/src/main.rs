@@ -555,6 +555,7 @@ fn host_cmd(args: &[String]) {
         web,
         tokens,
         settings_path,
+        &settings.online,
         &backup,
     );
 }
@@ -686,6 +687,7 @@ fn serve_host(
     web: Option<WebApp>,
     tokens: PathBuf,
     settings: PathBuf,
+    online: &settings::OnlineSettings,
     backup: &str,
 ) {
     let listener = host::local::listen(&socket).unwrap_or_else(|e| die(e));
@@ -715,6 +717,12 @@ fn serve_host(
     h.settings = Some(settings);
     if let Err(e) = h.set_backup(backup) {
         eprintln!("pob host: no backup: {e}");
+    }
+    if let Some(d) = host::data_dir() {
+        h.set_prices_dir(d.join("prices"));
+    }
+    if let Err(e) = h.set_online(online) {
+        eprintln!("pob host: no currency prices: {e}");
     }
     stop_on_signal(msgs.clone());
     if let Some(w) = web {

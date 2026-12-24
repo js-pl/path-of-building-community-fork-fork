@@ -1,20 +1,24 @@
 // The Options dialog, laid out like upstream's Options popup
 // (main:OpenOptionsPopup): sections under a header, each option a label
-// right-aligned before its control, Save and Cancel below. Its one section
-// so far is the build history's git settings (crates/settings), shown
-// only when the app is served by the host, which keeps the history.
+// right-aligned before its control, Save and Cancel below. Its sections so
+// far are the build history's git settings and what the host may ask GGG's
+// API for (crates/settings), shown only when the app is served by the host,
+// which does both.
 
 import { useEffect, useState } from "preact/hooks";
 import { engine } from "../app";
 import { Dialog } from "./Dialog";
 
-type HistorySettings = {
+type Settings = {
   file: string;
   enabled: boolean;
   git: string;
   gitConfig: string;
   // The repository the versions are pushed to; empty for none
   backup: string;
+  // Whether to ask GGG for currency prices, and the contact it wants
+  prices: boolean;
+  contact: string;
   // What git the settings give: its path and version, "off", or why none
   found: { ok?: string; error?: string };
   // Whether the running host keeps a history
@@ -23,24 +27,28 @@ type HistorySettings = {
 
 export function OptionsDialog({ onClose }: { onClose: () => void }) {
   const host = engine.hosted;
-  const [saved, setSaved] = useState<HistorySettings | null>(null);
+  const [saved, setSaved] = useState<Settings | null>(null);
   const [enabled, setEnabled] = useState(true);
   const [git, setGit] = useState("");
   const [gitConfig, setGitConfig] = useState("");
   const [backup, setBackup] = useState("");
+  const [prices, setPrices] = useState(false);
+  const [contact, setContact] = useState("");
   // How trying the address above went; `null` while it isn't known
   const [tried, setTried] = useState<{ error: string | null } | "running" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const show = (s: HistorySettings) => {
+  const show = (s: Settings) => {
     setSaved(s);
     setEnabled(s.enabled);
     setGit(s.git);
     setGitConfig(s.gitConfig);
     setBackup(s.backup);
+    setPrices(s.prices);
+    setContact(s.contact);
   };
   useEffect(() => {
-    host?.host<HistorySettings>("settings").then(show, (e) => setError(String(e.message ?? e)));
+    host?.host<Settings>("settings").then(show, (e) => setError(String(e.message ?? e)));
   }, []);
   useEffect(() => host?.onEvent((e) => e.event === "backupTry" && setTried({ error: e.error })), []);
   const tryBackup = () => {
@@ -49,7 +57,7 @@ export function OptionsDialog({ onClose }: { onClose: () => void }) {
   };
   const save = async () => {
     try {
-      show(await host!.host<HistorySettings>("setSettings", { enabled, git, gitConfig, backup }));
+      show(await host!.host<Settings>("setSettings", { enabled, git, gitConfig, backup, prices, contact }));
       setError(null);
       onClose();
     } catch (e) {
@@ -57,7 +65,8 @@ export function OptionsDialog({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const changed = saved && (saved.enabled !== enabled || saved.git !== git || saved.gitConfig !== gitConfig || saved.backup !== backup);
+  const now = { enabled, git, gitConfig, backup, prices, contact };
+  const changed = saved && (Object.keys(now) as (keyof typeof now)[]).some((k) => saved[k] !== now[k]);
   return (
     <Dialog title="Options" class="options" onClose={onClose}>
       {host ? (
@@ -113,6 +122,20 @@ export function OptionsDialog({ onClose }: { onClose: () => void }) {
             </span>
             {tried && tried !== "running" && tried.error ? <pre class="error backup-error">{tried.error}</pre> : null}
           </div>
+          <div class="options-section">Online</div>
+          <label class="option-row">
+            <span>Currency prices:</span>
+            <input type="checkbox" checked={prices} onChange={(e) => setPrices((e.target as HTMLInputElement).checked)} />
+          </label>
+          <label class="option-row">
+            <span>Your contact for GGG:</span>
+            <input type="text" value={contact} placeholder="an email address or link" onInput={(e) => setContact((e.target as HTMLInputElement).value)} />
+          </label>
+          <p class="muted option-note">
+            Prices come from Grinding Gear Games' public API, asked once an hour at most and only when you or an agent look at them. GGG wants to
+            know whom to reach about the requests, so your contact is sent to it with each one; without it nothing is asked for. Agents see the
+            prices, never the contact.
+          </p>
         </section>
       ) : (
         <p class="muted">No options here yet.</p>

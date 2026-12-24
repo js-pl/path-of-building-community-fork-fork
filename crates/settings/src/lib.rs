@@ -10,6 +10,10 @@
 //!     "gitConfig": "",
 //!     "backup": ""
 //!   },
+//!   "online": {
+//!     "prices": false,
+//!     "contact": ""
+//!   },
 //!   "agent": {
 //!     "engine": "auto",
 //!     "allow": [],
@@ -55,6 +59,14 @@ pub const KEYS: &[(&str, &str)] = &[
     (
         "history.backup",
         "a private repository your builds' versions are pushed to; empty for none",
+    ),
+    (
+        "online.prices",
+        "ask GGG's public API for currency prices, once an hour at most (true or false)",
+    ),
+    (
+        "online.contact",
+        "your email address or a link, sent to GGG with every request, as it asks for",
     ),
     (
         "agent.engine",
@@ -117,6 +129,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub history: HistorySettings,
+    pub online: OnlineSettings,
     pub agent: AgentSettings,
     /// Sections this version doesn't know, kept
     #[serde(flatten)]
@@ -151,6 +164,21 @@ impl Default for HistorySettings {
             other: Map::new(),
         }
     }
+}
+
+/// What the host may ask GGG's API for (`crates/online`): nothing until the
+/// user says so and gives a contact
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OnlineSettings {
+    /// Currency prices
+    pub prices: bool,
+    /// Who GGG can reach about the requests; empty for nobody, which turns
+    /// everything here off
+    pub contact: String,
+    /// Keys this version doesn't know, kept
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 impl HistorySettings {
@@ -371,6 +399,8 @@ impl Settings {
             "history.git" => h.git.clone(),
             "history.gitConfig" => h.git_config.clone(),
             "history.backup" => h.backup.clone(),
+            "online.prices" => self.online.prices.to_string(),
+            "online.contact" => self.online.contact.clone(),
             "agent.engine" => a.engine.clone(),
             "agent.allow" => a.allow.join(" "),
             "agent.memory" => a.memory.clone(),
@@ -398,6 +428,14 @@ impl Settings {
                         .map_err(|e| Error::Invalid(e.to_string()))?;
                 }
                 h.backup = value.to_string();
+            }
+            "online.prices" => self.online.prices = switch(key, value)?,
+            "online.contact" => {
+                let value = value.trim();
+                if !value.is_empty() {
+                    online::ggg::check_contact(value).map_err(Error::Invalid)?;
+                }
+                self.online.contact = value.to_string();
             }
             "agent.engine" => {
                 let name = if lower.is_empty() { "auto" } else { &lower };

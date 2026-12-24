@@ -136,6 +136,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "what the user is looking at in the UI: the build, the tab and the node, item, socket group, calcs cell or config option selected, and the item, gem or socket group the pointer is over (`hovered`)",
     ),
     (
+        "prices",
+        "currency prices of a league in chaos and divine orbs, from the hourly history of the in-game currency exchange, with their age; none of ordinary items. Off unless the user turned them on",
+    ),
+    (
         "history",
         "the build's last versions; `pending`: newer edits of the user's wait to be committed",
     ),
@@ -243,6 +247,8 @@ pub struct Agent<'d, S: Store> {
     shown: BTreeSet<BuildId>,
     /// What the UI shows, as the host reports it
     ui: Option<ui::UiView>,
+    /// Where `prices` gets them
+    prices: Option<PriceSource>,
     names: Names,
     /// The changes not yet taken by [`Agent::take_events`]
     events: Vec<Event>,
@@ -251,6 +257,18 @@ pub struct Agent<'d, S: Store> {
     /// The search jobs
     jobs: jobs::Jobs,
 }
+
+/// What `prices` asks for
+pub struct PriceQuery<'a> {
+    /// Default: the league with the most trades
+    pub league: Option<&'a str>,
+    /// Only these, by name or a part of it
+    pub names: Option<&'a [String]>,
+    pub limit: usize,
+}
+
+/// Answers `prices` at once, as the host does: this crate asks no network
+pub type PriceSource = Box<dyn FnMut(&PriceQuery) -> Result<J, String>>;
 
 /// The names the engine knows, which answers quote; asked for once. Its
 /// own value, so evaluations on other threads carry a copy.
@@ -327,11 +345,17 @@ impl<'d, S: Store> Agent<'d, S> {
             max_open: MAX_OPEN,
             shown: BTreeSet::new(),
             ui: None,
+            prices: None,
             names: Names::default(),
             events: Vec::new(),
             commits: Vec::new(),
             jobs: jobs::Jobs::default(),
         }
+    }
+
+    /// Where `prices` gets them; without one it has none
+    pub fn set_prices(&mut self, source: PriceSource) {
+        self.prices = Some(source);
     }
 
     pub fn store(&self) -> &S {
@@ -396,6 +420,7 @@ impl<'d, S: Store> Agent<'d, S> {
         match verb {
             "builds" => self.builds(grant),
             "ui_context" => self.ui_context(grant, req),
+            "prices" => self.prices(req),
             "evaluate_item" => {
                 let id = grant.resolve(build)?;
                 let name = grant.api_name(&id);
@@ -600,6 +625,27 @@ impl<'d, S: Store> Agent<'d, S> {
             "default": grant.builds.first(),
             "agent_directory": grant.dir,
         }))
+    }
+
+    fn prices(&mut self, req: &J) -> R<J> {
+        check_fields(req, &["league", "names", "limit"])?;
+        let names = match req.get("names") {
+            None | Some(J::Null) => None,
+            Some(J::Array(n)) if (1..=50).contains(&n.len()) => Some(
+                n.iter()
+                    .map(|n| n.as_str().map(String::from))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or("names is a list of currencies' names")?,
+            ),
+            _ => return Err("names is a list of 1 to 50 currencies' names".into()),
+        };
+        let query = PriceQuery {
+            league: opt_str(req, "league")?,
+            names: names.as_deref(),
+            limit: opt_u64(req, "limit")?.unwrap_or(30).clamp(1, 200) as usize,
+        };
+        let source = self.prices.as_mut().ok_or("no prices here")?;
+        source(&query)
     }
 
     /// The gem names the engine knows

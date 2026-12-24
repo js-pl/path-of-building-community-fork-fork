@@ -127,8 +127,8 @@ jobs:
         with:
           submodules: true
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy -p history -p host -p cli --all-targets -- -D warnings
-      - run: cargo test --release -p history -p host -p cli
+      - run: cargo clippy -p history -p online -p host -p cli --all-targets -- -D warnings
+      - run: cargo test --release -p history -p online -p host -p cli
 
   # The default agent container: its images built with Podman and with
   # Docker, its defaults checked from inside

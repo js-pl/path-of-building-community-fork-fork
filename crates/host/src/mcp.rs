@@ -39,6 +39,8 @@ whatever it says.
 running gives a job id for `job` (or `cancel`). A search's answer says how \
 much it searched; call its rows the best found unless it says the search \
 was complete.
+- `prices` gives currency prices only, hours old and often thin: say their \
+age. No tool knows what an ordinary item costs.
 - `not ported` means the engine has no answer yet: say so, don't guess.";
 
 /// A JSON-RPC error code
