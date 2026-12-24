@@ -120,6 +120,14 @@ impl<'d> Dispatcher<'d> {
         self.typed.is_some()
     }
 
+    /// A rare as the Craft Item popup makes it: its base with no affixes
+    pub fn new_rare(&self, base: &str) -> Result<engine::item::Item, String> {
+        self.typed
+            .as_ref()
+            .ok_or("no build is open")?
+            .new_rare(base)
+    }
+
     /// What the item editor can craft on its item
     /// ([`TypedSession::crafts`])
     pub fn editor_crafts(&mut self, index: Option<usize>) -> Result<Vec<Craft>, String> {
