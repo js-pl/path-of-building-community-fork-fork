@@ -200,6 +200,10 @@ try {
     await page.locator(".history-tab .versions tr").first().waitFor();
     await page.screenshot({ path: join(process.env.SHOTS, "history.png") });
   }
+  // The host gone: the page says so
+  host.kill();
+  await page.getByText("The connection to pob host closed.").waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Reconnect" }).waitFor();
   console.log("ok: the UI and an agent on one build on the host");
 } finally {
   await browser.close();

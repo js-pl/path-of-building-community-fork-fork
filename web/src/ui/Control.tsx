@@ -3,6 +3,7 @@
 
 import type { Control } from "../engine/types";
 import { ColorText, stripColors } from "./ColorText";
+import { Check, Select, Text } from "./Field";
 
 export type SetControl = (path: string, change: { sel?: number; text?: string; state?: boolean; click?: boolean; val?: number }) => void;
 
@@ -13,13 +14,13 @@ export function ControlView({ path, c, set, label }: { path: string; c?: Control
   let input;
   if (c.class === "DropDownControl") {
     input = (
-      <select disabled={disabled} title={title} value={String(c.sel ?? 1)} onChange={(e) => set(path, { sel: Number((e.target as HTMLSelectElement).value) })}>
+      <Select disabled={disabled} title={title} value={String(c.sel ?? 1)} onPick={(v) => set(path, { sel: Number(v) })}>
         {(c.list ?? []).map((l, i) => (
           <option key={i} value={String(i + 1)}>
             {stripColors(l).replace(/\s{2,}/g, " - ")}
           </option>
         ))}
-      </select>
+      </Select>
     );
   } else if ((c.class === "EditControl" || c.class === "ResizableEditControl") && c.multiline) {
     input = (
@@ -34,17 +35,10 @@ export function ControlView({ path, c, set, label }: { path: string; c?: Control
     );
   } else if (c.class === "EditControl" || c.class === "ResizableEditControl") {
     input = (
-      <input
-        type="text"
-        disabled={disabled}
-        title={title}
-        value={c.text ?? ""}
-        placeholder={c.placeholder ?? ""}
-        onChange={(e) => set(path, { text: (e.target as HTMLInputElement).value })}
-      />
+      <Text disabled={disabled} title={title} value={c.text ?? ""} placeholder={c.placeholder ?? ""} onPick={(v) => set(path, { text: v })} />
     );
   } else if (c.class === "CheckBoxControl") {
-    input = <input type="checkbox" disabled={disabled} title={title} checked={!!c.state} onChange={(e) => set(path, { state: (e.target as HTMLInputElement).checked })} />;
+    input = <Check disabled={disabled} title={title} value={!!c.state} onPick={(v) => set(path, { state: v })} />;
   } else if (c.class === "SliderControl") {
     input = (
       <input

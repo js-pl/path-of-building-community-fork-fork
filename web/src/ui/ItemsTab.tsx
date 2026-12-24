@@ -12,11 +12,16 @@ import type { DisplayItem, Item, Items, TooltipLine } from "../engine/types";
 import { ColorText } from "./ColorText";
 import { ControlView } from "./Control";
 import { listKeys, rowTab } from "./keys";
+import { Answer, Select } from "./Field";
+import { CopyButton, Empty, Loading, useLoad } from "./load";
 import { TooltipView } from "./Tooltip";
 import { isNotPorted } from "../engine/client";
 import { NotPorted, notPortedTitle } from "./NotPorted";
 
 type Template = { name: string; type: string; base?: string; raw: string };
+
+// Rows of the unique and rare lists shown at once
+const DB_SHOWN = 200;
 
 const rarityColor: Record<string, string> = {
   NORMAL: "#c8c8c8",
@@ -27,17 +32,14 @@ const rarityColor: Record<string, string> = {
 };
 
 export function ItemsTab({ act, rev, setControl }: TabProps) {
-  const [items, setItems] = useState<Items | null>(null);
+  const loaded = useLoad(() => engine.call<Items>("items"), [rev]);
+  const items = loaded.data;
   const [selected, setSelected] = useState<number | null>(null);
   const [tip, setTip] = useState<TooltipLine[] | null>(null);
   const [text, setText] = useState("");
   const [display, setDisplay] = useState<DisplayItem | null>(null);
   const [db, setDb] = useState<{ kind: string; list: Template[] | null } | null>(null);
   const [dbSearch, setDbSearch] = useState("");
-
-  useEffect(() => {
-    engine.call<Items>("items").then(setItems);
-  }, [rev]);
 
   useEffect(() => reportContext({ selection: selected === null ? null : { item: selected } }), [selected]);
   useEffect(() => {
@@ -61,7 +63,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
 
   const byId = useMemo(() => new Map((items?.items ?? []).map((i) => [i.id, i])), [items]);
 
-  if (!items) return <p>Loading...</p>;
+  if (!items) return <Loading what="items" from={loaded} />;
 
   const openDb = async (kind: string) => {
     if (db?.kind === kind) return setDb(null);
@@ -73,142 +75,154 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
     }
   };
   const q = dbSearch.trim().toLowerCase();
-  const dbList = db?.list ? db.list.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.base ?? "").toLowerCase().includes(q)).slice(0, 200) : [];
+  const dbList = db?.list ? db.list.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.base ?? "").toLowerCase().includes(q)).slice(0, DB_SHOWN) : [];
 
   return (
-    <div class="items-tab">
-      <div class="slots">
-        {items.itemSets.length > 1 ? (
-          <select value={String(items.activeItemSet)} onChange={(e) => act("selectItemSet", { id: Number((e.target as HTMLSelectElement).value) })}>
-            {items.itemSets.map((s) => (
-              <option key={s.id} value={String(s.id)}>
-                {s.title}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        <table>
-          <tbody>
-            {items.slots
-              .filter((s) => s.shown)
-              .map((s) => (
-                <tr key={s.name}>
-                  <th>{s.label}</th>
-                  <td>
-                    <select
-                      value={String(s.item ?? 0)}
-                      onChange={(e) => act("equipItem", { slot: s.name, id: Number((e.target as HTMLSelectElement).value) })}
-                      onFocus={() => s.item && setSelected(s.item)}
-                    >
-                      <option value="0">None</option>
-                      {s.candidates.map((id) => (
-                        <option key={id} value={String(id)}>
-                          {byId.get(id)?.name ?? id}
+    <Answer.Provider value={items}>
+      <div class="items-tab">
+        <div class="slots">
+          {items.itemSets.length > 1 ? (
+            <Select aria-label="Item set" value={String(items.activeItemSet)} onPick={(v) => act("selectItemSet", { id: Number(v) })}>
+              {items.itemSets.map((s) => (
+                <option key={s.id} value={String(s.id)}>
+                  {s.title}
+                </option>
+              ))}
+            </Select>
+          ) : null}
+          <table>
+            <tbody>
+              {items.slots
+                .filter((s) => s.shown)
+                .map((s) => (
+                  <tr key={s.name}>
+                    <th>{s.label}</th>
+                    <td>
+                      <Select
+                        aria-label={s.label}
+                        value={String(s.item ?? 0)}
+                        style={{ color: rarityColor[byId.get(s.item ?? 0)?.rarity ?? ""] }}
+                        onPick={(v) => act("equipItem", { slot: s.name, id: Number(v) })}
+                        onFocus={() => s.item && setSelected(s.item)}
+                      >
+                        <option value="0" style={{ color: "var(--muted)" }}>
+                          None
                         </option>
-                      ))}
-                    </select>
-                  </td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
-      </div>
-      <div class="item-list">
-        <h3>All items</h3>
-        <ul onKeyDown={listKeys}>
-          {items.items.map((i, n) => (
-            <li key={i.id} class={selected === i.id ? "selected" : ""}>
-              <button
-                class="row"
-                aria-pressed={selected === i.id}
-                tabIndex={rowTab(n, items.items.findIndex((x) => x.id === selected))}
-                onClick={() => setSelected(i.id)}
-                style={{ color: rarityColor[i.rarity] }}
-              >
-                {i.name}
-              </button>
-            </li>
-          ))}
-        </ul>
-        {selected !== null && byId.get(selected) ? (
-          <ItemActions
-            item={byId.get(selected)!}
-            onEdit={(it) => act("setDisplayItem", { id: it.id })}
-            onDelete={async (it) => {
-              await act("deleteItem", { id: it.id });
-              setSelected(null);
-            }}
-          />
-        ) : null}
-        {tip ? <TooltipView lines={tip} /> : null}
-      </div>
-      <div class="item-editor">
-        <div class="buttons">
-          <button onClick={() => act("craftItem")} disabled={!engine.ported("craftItem")} title={engine.ported("craftItem") ? undefined : notPortedTitle}>
-            Craft item...
-          </button>
-          <button onClick={() => openDb("unique")} disabled={!engine.ported("itemDb")} title={engine.ported("itemDb") ? undefined : notPortedTitle}>
-            Uniques...
-          </button>
-          <button onClick={() => openDb("rare")} disabled={!engine.ported("itemDb")} title={engine.ported("itemDb") ? undefined : notPortedTitle}>
-            Rare templates...
-          </button>
+                        {s.candidates.map((id) => (
+                          <option key={id} value={String(id)} style={{ color: rarityColor[byId.get(id)?.rarity ?? ""] }}>
+                            {byId.get(id)?.name ?? id}
+                          </option>
+                        ))}
+                      </Select>
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
         </div>
-        {db && !db.list ? <NotPorted what={db.kind === "rare" ? "rare templates" : "uniques"} /> : null}
-        {db?.list ? (
-          <div class="item-db">
-            <input type="search" data-search ref={dbInput} placeholder={`Search ${db.kind === "rare" ? "rare templates" : "uniques"}`} value={dbSearch} onInput={(e) => setDbSearch((e.target as HTMLInputElement).value)} />
-            <ul onKeyDown={listKeys}>
-              {dbList.map((t, i) => (
-                <li key={i}>
-                  <button
-                    class="row"
-                    tabIndex={rowTab(i, 0)}
-                    onClick={async () => {
-                      setDb(null);
-                      await act("setDisplayItem", { text: t.raw });
-                    }}
-                  >
-                    <ColorText text={t.name} /> <span class="base">{t.base}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+        <div class="item-list">
+          <h3>All items</h3>
+          <ul onKeyDown={listKeys}>
+            {items.items.map((i, n) => (
+              <li key={i.id} class={selected === i.id ? "selected" : ""}>
+                <button
+                  class="row"
+                  aria-pressed={selected === i.id}
+                  tabIndex={rowTab(n, items.items.findIndex((x) => x.id === selected))}
+                  onClick={() => setSelected(i.id)}
+                  style={{ color: rarityColor[i.rarity] }}
+                >
+                  {i.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {items.items.length ? null : <Empty>No items yet. Craft one, take a unique, or paste one copied in game.</Empty>}
+          {selected !== null && byId.get(selected) ? (
+            <ItemActions
+              item={byId.get(selected)!}
+              onEdit={(it) => act("setDisplayItem", { id: it.id })}
+              onDelete={async (it) => {
+                await act("deleteItem", { id: it.id });
+                setSelected(null);
+              }}
+            />
+          ) : null}
+          {tip ? <TooltipView lines={tip} /> : null}
+        </div>
+        <div class="item-editor">
+          <div class="buttons">
+            <button onClick={() => act("craftItem")} disabled={!engine.ported("craftItem")} title={engine.ported("craftItem") ? undefined : notPortedTitle}>
+              Craft item...
+            </button>
+            <button onClick={() => openDb("unique")} disabled={!engine.ported("itemDb")} title={engine.ported("itemDb") ? undefined : notPortedTitle}>
+              Uniques...
+            </button>
+            <button onClick={() => openDb("rare")} disabled={!engine.ported("itemDb")} title={engine.ported("itemDb") ? undefined : notPortedTitle}>
+              Rare templates...
+            </button>
           </div>
-        ) : null}
-        {display?.item ? (
-          <div class="display-item">
-            <h3>{display.existing ? "Editing item" : "New item"}</h3>
-            <div class="buttons">
-              <button onClick={() => act("saveDisplayItem")}>{display.existing ? "Save changes" : "Add to build"}</button>
-              <button onClick={() => navigator.clipboard?.writeText(display.item!.raw)}>Copy text</button>
-              <button onClick={() => act("setDisplayItem")}>Close</button>
+          {db && !db.list ? <NotPorted what={db.kind === "rare" ? "rare templates" : "uniques"} /> : null}
+          {db?.list ? (
+            <div class="item-db">
+              <input type="search" data-search ref={dbInput} placeholder={`Search ${db.kind === "rare" ? "rare templates" : "uniques"}`} value={dbSearch} onInput={(e) => setDbSearch((e.target as HTMLInputElement).value)} />
+              <ul onKeyDown={listKeys}>
+                {dbList.map((t, i) => (
+                  <li key={i}>
+                    <button
+                      class="row"
+                      tabIndex={rowTab(i, 0)}
+                      onClick={async () => {
+                        setDb(null);
+                        await act("setDisplayItem", { text: t.raw });
+                      }}
+                    >
+                      <ColorText text={t.name} /> <span class="base">{t.base}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {dbList.length ? null : <Empty>Nothing matches “{dbSearch}”.</Empty>}
+              {dbList.length === DB_SHOWN ? <Empty>The first {DB_SHOWN}; search to narrow them down.</Empty> : null}
             </div>
-            <div class="display-controls">
-              {(display.controls ?? []).map((c) => (
-                <ControlView key={c.path} path={c.path!} c={c} set={setControl} />
-              ))}
+          ) : null}
+          {display?.item ? (
+            <div class="display-item">
+              <h3>{display.existing ? "Editing item" : "New item"}</h3>
+              <div class="buttons">
+                <button onClick={() => act("saveDisplayItem")}>{display.existing ? "Save changes" : "Add to build"}</button>
+                <CopyButton label="Copy text" text={() => display.item!.raw} />
+                <button onClick={() => act("setDisplayItem")}>Close</button>
+              </div>
+              <div class="display-controls">
+                <Answer.Provider value={display}>
+                  {(display.controls ?? []).map((c) => (
+                    <ControlView key={c.path} path={c.path!} c={c} set={setControl} />
+                  ))}
+                </Answer.Provider>
+              </div>
+              {display.lines ? <TooltipView lines={display.lines} /> : null}
             </div>
-            {display.lines ? <TooltipView lines={display.lines} /> : null}
-          </div>
-        ) : (
-          <>
-            <p>Paste an item copied in game (Ctrl+C), or write one.</p>
-            <textarea rows={12} value={text} onInput={(e) => setText((e.target as HTMLTextAreaElement).value)} />
-            <div class="buttons">
-              <button
-                onClick={async () => {
-                  await act("setDisplayItem", { text });
-                  setText("");
-                }}
-              >
-                Open in editor
-              </button>
-            </div>
-          </>
-        )}
+          ) : (
+            <>
+              <p>Paste an item copied in game (Ctrl+C), or write one.</p>
+              <textarea rows={12} aria-label="Item text" value={text} onInput={(e) => setText((e.target as HTMLTextAreaElement).value)} />
+              <div class="buttons">
+                <button
+                  disabled={!text.trim()}
+                  onClick={async () => {
+                    await act("setDisplayItem", { text });
+                    setText("");
+                  }}
+                >
+                  Open in editor
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
-    </div>
+    </Answer.Provider>
   );
 }
 
@@ -216,7 +230,7 @@ function ItemActions({ item, onEdit, onDelete }: { item: Item; onEdit: (i: Item)
   return (
     <div class="buttons">
       <button onClick={() => onEdit(item)}>Edit</button>
-      <button onClick={() => navigator.clipboard?.writeText(item.raw)}>Copy</button>
+      <CopyButton label="Copy" text={() => item.raw} />
       <button onClick={() => onDelete(item)}>Delete</button>
     </div>
   );
