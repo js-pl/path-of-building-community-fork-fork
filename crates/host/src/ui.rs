@@ -491,7 +491,7 @@ impl<'d> Host<'d> {
                 json!({
                     "build": ui_name(&build),
                     "enabled": store.has_history(),
-                    "pending": store.is_pending(&build),
+                    "pending": store.pending(&build),
                     "error": store.failing(&build),
                     "versions": versions,
                 })

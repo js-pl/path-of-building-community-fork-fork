@@ -421,7 +421,11 @@ impl Store for FsStore {
         self.save(id, xml, step)
     }
 
-    fn user_edit(&mut self, id: &BuildId, xml: &str, label: &str) -> Result<()> {
+    fn pending(&self, id: &BuildId) -> bool {
+        self.recorders.get(id).is_some_and(Recorder::is_pending)
+    }
+
+    fn user_edit(&mut self, id: &BuildId, xml: &str, area: &str, label: &str) -> Result<()> {
         let file = self.dir(id)?.join(BUILD_FILE);
         if !file.exists() {
             return Err(format!("no build {}", id.name));
@@ -435,7 +439,7 @@ impl Store for FsStore {
         // The file is saved at once; its commit waits for the user's next
         // edits (`Recorder`)
         self.write(id, xml)?;
-        self.recorder(id)?.user_edit(xml, label);
+        self.recorder(id)?.user_edit(xml, area, label);
         Ok(())
     }
 
@@ -644,11 +648,6 @@ impl FsStore {
         Ok(old)
     }
 
-    /// Whether the user's edits of a build wait to be committed
-    pub fn is_pending(&self, id: &BuildId) -> bool {
-        self.recorders.get(id).is_some_and(Recorder::is_pending)
-    }
-
     /// Commits a build's waiting edits now and forgets its recorder (its
     /// directory is moved, say). When that fails nothing is lost: the edits
     /// are in the build's file, and a version only we still have is copied
@@ -708,7 +707,7 @@ impl FsStore {
         }
         self.write(id, xml)?;
         let rec = self.recorder(id)?;
-        rec.user_edit(xml, label);
+        rec.user_edit(xml, "", label);
         rec.flush().map(|_| ()).map_err(|e| e.to_string())
     }
 

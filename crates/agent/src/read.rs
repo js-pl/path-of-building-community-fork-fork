@@ -113,7 +113,11 @@ impl<'d, S: Store> Agent<'d, S> {
                         J::Object(o)
                     })
                     .collect();
-                Ok(json!({ "build": name, "versions": versions }))
+                Ok(json!({
+                    "build": name,
+                    "pending": self.store.pending(id),
+                    "versions": versions,
+                }))
             }
             "changes_since" => {
                 check_fields(req, &["build", "version"])?;

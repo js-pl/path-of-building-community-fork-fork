@@ -134,7 +134,7 @@ export function HistoryTab({ act, rev }: TabProps) {
           <>
             <p class="muted">
               Every version of the build, kept in its git repository. Your edits are committed together after 10 seconds without
-              another, and before an agent's step.{history?.pending ? " Your latest edits wait to be committed." : ""}
+              another, when you go on in another area, and before an agent's step.{history?.pending ? " Your latest edits wait to be committed." : ""}
             </p>
             {history && !history.error && !history.versions.length ? <Empty>No versions yet: the first is kept with your first edit.</Empty> : null}
             <table class="versions">

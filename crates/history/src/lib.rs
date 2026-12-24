@@ -22,7 +22,7 @@ mod git;
 mod recorder;
 
 pub use git::{GIT_ENV, Git, GitOptions};
-pub use recorder::{QUIET, Recorder};
+pub use recorder::{LONGEST, QUIET, Recorder};
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -55,6 +55,8 @@ pub enum Error {
     /// An argument we refuse: a version that isn't one, a remote that
     /// reads as an option
     Invalid(String),
+    /// What had to be committed first, before an agent's step, can't be
+    Earlier(&'static str, Box<Error>),
 }
 
 impl fmt::Display for Error {
@@ -68,6 +70,9 @@ impl fmt::Display for Error {
             } => write!(f, "{command}: {status}: {stderr}"),
             Error::Io { what, source } => write!(f, "{what}: {source}"),
             Error::Invalid(e) => f.write_str(e),
+            Error::Earlier(what, e) => {
+                write!(f, "{what} must be committed first, which failed: {e}")
+            }
         }
     }
 }

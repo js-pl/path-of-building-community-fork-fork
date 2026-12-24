@@ -408,9 +408,13 @@ and records nothing, and the UI says so.
   with trailers for its source and stat change (`Source: agent`,
   `Full DPS: +3.1%`).
 - **The user's own edits** are coalesced: committed after 10 seconds
-  without a change, before any agent step (so the agent's commits stay
-  separate), and on close. A crash loses at most those seconds of the
-  user's clicks.
+  without a change or 2 minutes of steady ones, when the user goes on in
+  another area (from the tree to the gems), before any agent step (so the
+  agent's commits stay separate), and on close. Until then the agents'
+  `history` says `"pending": true`: the build is newer than its last
+  version. When they can't be committed, the agent's step is refused, and
+  the message says that the user's edits are the cause. The file is saved
+  at once, so a crash loses no edit, only the steps between them.
 - **Changes made outside PoB**, by another program or before a crash, get
   a commit of their own (`Source: outside`), so an agent's commit never
   holds them ([history.md](history.md)).
@@ -713,7 +717,7 @@ step and commit, taken by `apply` and `eval`.
   socket, MCP and the WebSocket alike. A command outside
   `session::dispatch::READ_ONLY` whose `saveXml` differs is one undo step
   by the user (`Source: user`): `build.xml` is written at once and the
-  commit goes through `Recorder::user_edit`, coalesced (10 s), and
+  commit goes through `Recorder::user_edit`, coalesced (above), and
   before the next agent step. Labels are the command's (`allocate #36634
   (3 points)`, `build.characterLevel: 90`) with the stat change; free
   text never goes in a label, which agents read. `undo` in the UI undoes

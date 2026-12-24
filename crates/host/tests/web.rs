@@ -5,7 +5,7 @@
 //! and the history has the user's coalesced edits and the agent's steps
 //! apart.
 
-use agent::Grant;
+use agent::{Grant, Store};
 use history::Git;
 use host::FsStore;
 use host::control::Call;
@@ -711,7 +711,7 @@ fn several_open_builds() {
         client: 2,
         text: json!({ "id": 3, "req": { "cmd": "control", "path": "build.characterLevel", "text": "75" } }).to_string(),
     });
-    assert!(h.agent.store().is_pending(&agent::BuildId::user("Other")));
+    assert!(h.agent.store().pending(&agent::BuildId::user("Other")));
     h.handle(Msg::Close { client: 2 });
     agent_call_h(&mut h, &grant, json!({ "verb": "summary", "build": "RF" }));
     assert_eq!(h.agent.open_builds(), [agent::BuildId::user("RF")]);

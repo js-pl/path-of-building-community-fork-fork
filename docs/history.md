@@ -44,7 +44,13 @@ and why: [history-review.md](history-review.md).
   build makes no commit.
 - **When** (`Recorder`): an agent's step is committed before the call
   returns; the user's edits are coalesced, committed once 10 seconds pass
-  without another, before any agent step, and on close or drop.
+  without another or 2 minutes of steady editing, when an edit is in
+  another area of the build, before any agent step, and on close or drop.
+  The area (`Tree`, `Skills`, `Items`, `Config`, `Notes`, `Party`, `Calcs`
+  or `Build`) is read off the XML before and after (`agent::area`); an
+  edit of several areas at once, such as another loadout, is `Build`. The
+  subject counts them ("Tree: 12 changes") and the body lists the steps.
+  While commits fail, all areas share one group, so memory stays bounded.
 - **How a commit is made.** From git's objects (`hash-object`, `mktree`,
   `commit-tree`), then `update-ref` moves `main` if it is still where it
   was read (`BuildRepo::record`). Git's index and the branch the user has
