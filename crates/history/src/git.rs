@@ -21,6 +21,7 @@ const INHERITED: &[&str] = &[
     "GIT_COMMON_DIR",
     "GIT_NAMESPACE",
     "GIT_PREFIX",
+    "GIT_CEILING_DIRECTORIES",
 ];
 
 /// How to find git, as the user set it (the `history` section of the
@@ -144,6 +145,15 @@ impl Git {
         &self.version
     }
 
+    /// Whether it is at least this version
+    pub(crate) fn at_least(&self, major: u32, minor: u32) -> bool {
+        let mut numbers = self
+            .version
+            .split(|c: char| !c.is_ascii_digit())
+            .filter_map(|n| n.parse().ok());
+        (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)) >= (major, minor)
+    }
+
     /// Runs git in `dir` with `args`, `input` on its stdin; its stdout on
     /// success
     pub(crate) fn run<S: AsRef<OsStr>>(
@@ -157,17 +167,6 @@ impl Git {
             Ok(out.stdout)
         } else {
             Err(failed(args, &out))
-        }
-    }
-
-    /// Runs git in `dir` with `args` for its exit code: `Ok(true)` on 0,
-    /// `Ok(false)` on 1, an error otherwise (`git diff --quiet`)
-    pub(crate) fn test<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S]) -> Result<bool, Error> {
-        let out = self.output(dir, args, None)?;
-        match out.status.code() {
-            Some(0) => Ok(true),
-            Some(1) => Ok(false),
-            _ => Err(failed(args, &out)),
         }
     }
 
@@ -189,6 +188,13 @@ impl Git {
             "commit.gpgsign=false",
             "log.showSignature=false",
             "i18n.logOutputEncoding=UTF-8",
+            "i18n.commitEncoding=UTF-8",
+            // On the disk before a commit is done, against a power cut
+            if self.at_least(2, 36) {
+                "core.fsync=objects,reference"
+            } else {
+                "core.fsyncObjectFiles=true"
+            },
         ] {
             cmd.arg("-c").arg(setting);
         }
@@ -203,6 +209,19 @@ impl Git {
             // and the repository's config still apply
             cmd.env("GIT_CONFIG_GLOBAL", config);
         }
+        // A damaged repository must not make git look for one around it,
+        // which the builds directory may be in
+        if let Some(parent) = std::path::absolute(dir)
+            .ok()
+            .as_deref()
+            .and_then(Path::parent)
+        {
+            cmd.env("GIT_CEILING_DIRECTORIES", parent);
+        }
+        // New repositories as every git reads them, whatever the user's
+        // defaults
+        cmd.env("GIT_DEFAULT_HASH", "sha1");
+        cmd.env("GIT_DEFAULT_REF_FORMAT", "files");
         // Never wait for a password on a terminal nobody sees
         cmd.env("GIT_TERMINAL_PROMPT", "0");
         cmd.stdin(if input.is_some() {
@@ -219,10 +238,15 @@ impl Git {
         if let Some(input) = input {
             use std::io::Write;
             let mut stdin = child.stdin.take().expect("stdin is piped");
-            stdin.write_all(input).map_err(|e| Error::Io {
-                what: "writing to git".into(),
-                source: e,
-            })?;
+            // A git that failed already reads no more: its error says why
+            if let Err(e) = stdin.write_all(input)
+                && e.kind() != std::io::ErrorKind::BrokenPipe
+            {
+                return Err(Error::Io {
+                    what: "writing to git".into(),
+                    source: e,
+                });
+            }
         }
         child.wait_with_output().map_err(|e| Error::Io {
             what: format!("running {}", self.program.display()),
