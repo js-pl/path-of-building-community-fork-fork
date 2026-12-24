@@ -1464,7 +1464,11 @@ changes as `apply` takes them.
 - **Repair.** Up to 6 candidates that break a constraint and that no
   feasible candidate dominates each get up to 4 fixes: single moves that
   hold a constraint it breaks better than the build does, cheapest in
-  points first. The fixed candidates are evaluated exactly; one that
+  points first; and up to 4 bench crafts on the items it wears, whatever
+  the generators: those the misc calculator, on that candidate, finds to
+  leave the least broken. A craft fixes what the engine's output tells (a
+  stat, capped resistances, an immunity), not requirements, warnings or
+  keystones. The fixed candidates are evaluated exactly; one that
   holds every constraint is a candidate like the others, marked
   `repaired`.
 - **The answer.** `front`: the candidates that hold the constraints and
@@ -1552,7 +1556,6 @@ changes as `apply` takes them.
   and the last few that finished. Cancel stops one (`cancel_job`), and the
   agent waiting for it gets the best found, status `cancelled`. Who began
   a job is told to the UI only, not to other connections (`job`).
-- Not yet: repairs by crafts.
 
 ### Answers sized for an LLM
 

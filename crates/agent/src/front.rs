@@ -6,28 +6,33 @@
 //! pool), evaluates each new combination exactly as a whole build, and
 //! keeps the best of them by non-dominated sorting. A candidate that
 //! breaks a constraint but would be on the front is first repaired: the
-//! cheapest single move that holds that constraint better is added, and
-//! the result evaluated exactly, before it's dropped.
+//! cheapest single move that holds that constraint better is added,
+//! or the bench craft on its items that does, and the result evaluated
+//! exactly, before it's dropped.
 //!
 //! Both run as jobs ([`crate::jobs`]) on a copy of the build at its
 //! version, within a time budget. Every number of an answer is an exact
 //! evaluation; what is the best *found* is said so, and an answer claims
 //! an exact front only when the search left nothing out.
 
+use crate::craft::item_of;
 use crate::eval::{
     Budget, EXACT, Effort, Evaluator, Outcome, SKIPPED, Stat, limit, row, stats_of, value_json,
 };
-use crate::generate::{GENERATORS, Move, NOT_YET, generate};
+use crate::generate::{GENERATORS, Move, NOT_YET, Options, equipped, generate};
 use crate::goal::{Constraint, Objective, broken};
 use crate::jobs::{Job, Reply, Start, seconds_of, wait_of};
 use crate::search::options;
 use crate::{Agent, Grant, Names, R, Store, check_fields, cmd, opt_u64};
-use engine::calculator::CalcOutput;
+use engine::calc_override::Override;
+use engine::calculator::{CalcOutput, MiscCalculator};
+use engine::item::Item;
 use engine::mod_weights::StatWeight;
+use engine::parallel::{self, Threads};
 use serde_json::{Map, Value as J, json};
 use session::Dispatcher;
 use session::typed::TypedData;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The fields `front` and `dominating` take
 pub(crate) const FIELDS: &[&str] = &[
@@ -613,6 +618,119 @@ impl Search<'_> {
     }
 }
 
+/// The bench crafts of each item met so far, by its text
+type Crafted = HashMap<String, Vec<(String, Item)>>;
+
+/// The bench crafts that bring a candidate nearest to what it breaks, best
+/// first, at most [`FIXES`]; and how many were tried. They are estimated by
+/// the misc calculator on the candidate itself, as what they add depends on
+/// what it lacks: a resistance adds nothing to a build that is capped.
+fn bench_fixes(
+    search: &mut Search,
+    c: usize,
+    opts: &Options,
+    made: &mut Crafted,
+) -> R<(Vec<Move>, usize)> {
+    let cand = search.all[c].clone();
+    let base = search.base.clone().ok_or("the build can't be evaluated")?;
+    let by_output: Vec<&Constraint> = search
+        .constraints
+        .iter()
+        .filter(|k| k.of_output())
+        .collect();
+    let short = |k: &Constraint, o: &Outcome| (-k.margin(&base, o)).max(0.0);
+    let before: Vec<f64> = by_output.iter().map(|k| short(k, &cand.out)).collect();
+    // A craft can't make up for what the output doesn't tell
+    if cand.breaks.len() > before.iter().filter(|b| **b > 0.0).count() {
+        return Ok((Vec::new(), 0));
+    }
+    let mut s = Dispatcher::typed(search.data);
+    cmd(
+        &mut s,
+        json!({ "cmd": "loadXml", "xml": search.xml, "name": "copy" }),
+    )?;
+    for &m in &cand.moves {
+        for change in &search.moves[m].changes {
+            search.names.change(&mut s, change)?;
+        }
+    }
+    let mut tried: Vec<(Move, Override)> = Vec::new();
+    for (slot, id) in equipped(&mut s, opts)? {
+        // Its own craft is not replaced
+        let crafted = cand.moves.iter().any(|&m| {
+            let change = &search.moves[m].changes[0];
+            change["verb"] == "craft" && change["source"] == "bench" && change["slot"] == slot
+        });
+        if crafted {
+            continue;
+        }
+        let text = item_of(&s, id)?.build_raw();
+        if !made.contains_key(&text) {
+            let crafts = crate::craft_mods::bench(&s, id)?;
+            let crafts = crafts.into_iter().map(|(c, item)| (c.id, item)).collect();
+            made.insert(text.clone(), crafts);
+        }
+        for (id, item) in &made[&text] {
+            let change = json!({ "verb": "craft", "slot": slot, "source": "bench", "mod": id });
+            let ovr = Override {
+                rep_item: Some((slot.clone(), Some(item.clone()))),
+                ..Override::default()
+            };
+            tried.push((Move::new(change, None), ovr));
+        }
+    }
+    let build = s.typed_build().ok_or("no build is open")?;
+    let calc_data = search.data.calc_data();
+    let calc = MiscCalculator::new(build, &calc_data)?;
+    let full_dps = by_output.iter().any(|k| k.full_dps())
+        || search
+            .axes
+            .iter()
+            .any(|a| matches!(a, Axis::Stat(s, _) if s.key == "FullDPS"));
+    let overrides: Vec<&Override> = tried.iter().map(|(_, o)| o).collect();
+    // What is left broken, a constraint broken anew counting as a whole
+    // one, and the objectives' score
+    let results: Vec<Option<(f64, f64)>> = parallel::map(overrides, Threads::available(), |ovr| {
+        let out = Outcome {
+            out: calc.calculate(ovr, full_dps).ok()?,
+            ..cand.out.clone()
+        };
+        let left = by_output
+            .iter()
+            .zip(&before)
+            .map(|(k, b)| match short(k, &out) {
+                n if n <= 0.0 => 0.0,
+                n if *b > 0.0 && b.is_finite() => n / b,
+                _ => 1.0,
+            })
+            .sum();
+        let values: Vec<f64> = search
+            .axes
+            .iter()
+            .map(|a| a.value(&base, &out, 0))
+            .collect();
+        Some((left, order_score(search.axes, &search.base_values, &values)))
+    });
+    let broken = before.iter().filter(|b| **b > 0.0).count() as f64;
+    let mut order: Vec<(f64, f64, usize)> = results
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, r)| r.map(|(left, score)| (left, score, i)))
+        .filter(|r| r.0 < broken - 1e-9)
+        .collect();
+    order.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then(b.1.total_cmp(&a.1))
+            .then(a.2.cmp(&b.2))
+    });
+    let fixes = order
+        .into_iter()
+        .take(FIXES)
+        .map(|(_, _, i)| tried[i].0.clone())
+        .collect();
+    Ok((fixes, tried.len()))
+}
+
 /// A `front` or `dominating` search on a copy of the build, as a job
 #[allow(clippy::too_many_arguments)]
 fn run(
@@ -781,6 +899,8 @@ fn run(
             .collect();
         search.sort(&mut broken_ones);
         let mut sets = Vec::new();
+        let mut crafts_tried = 0;
+        let mut crafted = Crafted::new();
         for &c in broken_ones.iter().take(REPAIRS) {
             let cand = &search.all[c];
             let which: Vec<&Constraint> = spec
@@ -817,10 +937,47 @@ fn run(
                 set.sort();
                 sets.push((set, Some(m)));
             }
+            if budget.stopped() {
+                break;
+            }
+            // And the bench's, which need no generator
+            let (fixes, tried) = match bench_fixes(&mut search, c, &spec.opts, &mut crafted) {
+                Ok(f) => f,
+                Err(e) => {
+                    if search.errors.len() < 5 {
+                        search
+                            .errors
+                            .push(json!({ "error": format!("no crafts to repair with: {e}") }));
+                    }
+                    continue;
+                }
+            };
+            crafts_tried += tried;
+            for m in fixes {
+                let at = match search.moves.iter().position(|x| x.changes == m.changes) {
+                    Some(i) => i,
+                    None => {
+                        search.touched.push(self::touched(&m));
+                        search.moves.push(m);
+                        search.moves.len() - 1
+                    }
+                };
+                let mut set = search.all[c].moves.clone();
+                if set.contains(&at) {
+                    continue;
+                }
+                // After an item the set puts on, which it is crafted on
+                let on_new = search.conflicts(&set, at);
+                set.push(at);
+                if !on_new {
+                    set.sort();
+                }
+                sets.push((set, Some(at)));
+            }
         }
         let made = search.evaluate(sets);
         repaired = made.iter().filter(|&&i| search.all[i].feasible()).count();
-        rounds.push(json!({ "repairs": made.len(), "feasible": repaired }));
+        rounds.push(json!({ "repairs": made.len(), "feasible": repaired, "crafts_estimated": crafts_tried }));
     }
     let stopped = budget.why();
     if let Some(why) = stopped {
@@ -880,13 +1037,16 @@ fn run(
             m.insert("points".into(), json!(a - b));
         }
         if let Some(r) = c.repair {
+            // The label of its own change among the set's
+            let at: usize = c
+                .moves
+                .iter()
+                .take_while(|&&m| m != r)
+                .map(|&m| search.moves[m].changes.len())
+                .sum();
+            let to = at + search.moves[r].changes.len();
             let label = crate::text::clean(
-                &search
-                    .all
-                    .iter()
-                    .find(|x| x.moves == vec![r])
-                    .map(|x| x.out.label())
-                    .unwrap_or_default(),
+                &c.out.labels.get(at..to).unwrap_or_default().join("; "),
                 crate::text::LINE_CAP,
                 false,
             );
@@ -936,6 +1096,13 @@ fn run(
                 " Every combination was evaluated"
             }
         ),
+    };
+    let claim = if repaired > 0 {
+        format!(
+            "{claim}. Candidates that broke a constraint were repaired by one more move or a bench craft; the rows of those say so"
+        )
+    } else {
+        claim
     };
     let mut out = Map::new();
     out.insert("build".into(), json!(name));

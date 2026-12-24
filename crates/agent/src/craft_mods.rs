@@ -362,25 +362,30 @@ pub(crate) fn worthwhile(s: &Dispatcher, id: f64, corrupt: bool) -> R<Vec<(Craft
     if corrupt {
         offered.retain(|c| c.source == "corrupted");
     } else {
-        // The bench's go on the item without the mod they replace
-        let mut bare = editor(s, id)?;
-        remove_bench(&mut bare)?;
-        let bench = bare.editor_crafts(None)?;
-        let room = Room::of(
-            bare.editor_item().ok_or("the editor lost the item")?,
-            &bench,
-        );
         offered
             .retain(|c| matches!(c.source, "exarch" | "eater") || c.source == "enchant" && c.used);
-        let bench: Vec<Craft> = bench
-            .into_iter()
-            .filter(|c| c.source == "bench" && room.takes(c))
-            .collect();
-        let mut out = made(&bare, highest(bench))?;
+        let mut out = bench(s, id)?;
         out.extend(made(&as_is, highest(offered))?);
         return Ok(out);
     }
     made(&as_is, highest(offered))
+}
+
+/// The bench's of [`worthwhile`], which depend on nothing but the item
+pub(crate) fn bench(s: &Dispatcher, id: f64) -> R<Vec<(Craft, Item)>> {
+    if fixed(item_of(s, id)?).is_some() {
+        return Ok(Vec::new());
+    }
+    // They go on the item without the mod they replace
+    let mut bare = editor(s, id)?;
+    remove_bench(&mut bare)?;
+    let mut offered = bare.editor_crafts(None)?;
+    let room = Room::of(
+        bare.editor_item().ok_or("the editor lost the item")?,
+        &offered,
+    );
+    offered.retain(|c| c.source == "bench" && room.takes(c));
+    made(&bare, highest(offered))
 }
 
 fn made(e: &Dispatcher, crafts: Vec<Craft>) -> R<Vec<(Craft, Item)>> {
