@@ -302,6 +302,14 @@ fn history(dir: &Path, args: &[String]) {
         Ok(None) => die("the history is off: pob settings history.enabled true"),
         Err(e) => die(format!("{e} (pob settings history.git <path>)")),
     };
+    // A host that has the build open would write over what this writes
+    let _lock = matches!(args[0].as_str(), "commit" | "restore").then(|| {
+        host::lock::BuildsLock::take_for(dir).unwrap_or_else(|e| {
+            die(format!(
+                "{e}: use its History tab or `pob ctl`, or stop it first"
+            ))
+        })
+    });
     let repo = BuildRepo::open(git, dir).unwrap_or_else(|e| die(e));
     let version = |rev: &str| repo.resolve(rev).unwrap_or_else(|e| die(e));
     let done = |v: Option<history::Version>| match v {
@@ -448,6 +456,10 @@ fn host_cmd(args: &[String]) {
         .or_else(host::default_builds)
         .unwrap_or_else(|| die(format!("no data directory; set {}", host::BUILDS_ENV)));
     let socket = socket_path(&flags);
+    // Before anything else is opened or written; held until the host ends
+    std::fs::create_dir_all(&builds).unwrap_or_else(|e| die(format!("{}: {e}", builds.display())));
+    let _lock =
+        host::lock::BuildsLock::take(&builds).unwrap_or_else(|e| die(format!("pob host: {e}")));
     let http = http_endpoint(&flags);
     let (settings_path, settings) = load_settings();
     let git = match settings.history.git() {
@@ -460,7 +472,6 @@ fn host_cmd(args: &[String]) {
     if git.is_none() {
         eprintln!("pob host: no history: builds are saved, their versions aren't");
     }
-    std::fs::create_dir_all(&builds).unwrap_or_else(|e| die(format!("{}: {e}", builds.display())));
     let web = if flag(&flags, "--headless").is_some() {
         None
     } else {

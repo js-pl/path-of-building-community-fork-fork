@@ -44,6 +44,12 @@ and why: [history-review.md](history-review.md).
   without another, before any agent step, and on close or drop.
 - **The history only grows.** Nothing resets, rebases or force-pushes.
   `restore` commits the old version on top, so a restore can be undone too.
+- **One writer.** `pob host` locks `host.lock` in its builds directory
+  (`host::lock`, an operating system lock, gone with its process even
+  after a crash), so a second host on it stops with a message, whatever
+  its socket. `pob history <dir> commit` and `restore` take the same lock
+  and refuse while a host has the directory. Two PCs on one synced folder
+  aren't covered by it.
 - **Backup.** `push(remote)` pushes `main` to a URL, a path or a remote's
   name, never forced. Off unless the caller asks for it.
 

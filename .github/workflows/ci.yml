@@ -117,7 +117,7 @@ jobs:
           name: tests
       - run: cargo nextest run --profile ci --archive-file tests.tar.zst --workspace-remap . -E '${{ matrix.filter }}'
 
-  # The host, `pob ctl` and `pob mcp` on Windows: the same tests as on Linux,
+  # The history, the host, `pob ctl` and `pob mcp` on Windows: the same tests as on Linux,
   # over the named pipe. Git's own defaults here check upstream's files out
   # with CRLF (`* text=auto`), as on a user's machine
   windows:
@@ -127,8 +127,8 @@ jobs:
         with:
           submodules: true
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy -p host -p cli --all-targets -- -D warnings
-      - run: cargo test --release -p host -p cli
+      - run: cargo clippy -p history -p host -p cli --all-targets -- -D warnings
+      - run: cargo test --release -p history -p host -p cli
 
   # The default agent container: its images built with Podman, its
   # defaults checked from inside
