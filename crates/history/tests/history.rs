@@ -300,3 +300,193 @@ fn a_gitconfig_of_its_own_replaces_the_global_one() {
     };
     assert!(Git::from_options(&missing).is_err());
 }
+
+/// Runs git as the user would, on their own
+fn user_git(r: &BuildRepo, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(r.dir())
+        .args(["-c", "user.name=u", "-c", "user.email=u@localhost"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn labels(r: &BuildRepo) -> Vec<String> {
+    r.log(100).unwrap().into_iter().map(|e| e.label).collect()
+}
+
+#[test]
+fn a_lock_a_killed_git_left_stops_nothing() {
+    let r = repo("index-lock");
+    r.commit(V1, &Message::user("One")).unwrap();
+    let lock = r.dir().join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    r.commit(V2, &Message::user("Two")).unwrap().unwrap();
+    assert_eq!(labels(&r), ["Two", "One"]);
+    std::fs::remove_file(&lock).unwrap();
+    r.commit(V3, &Message::user("Three")).unwrap().unwrap();
+    // The index is up to date again for the user's tools
+    assert_eq!(user_git(&r, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_commit_that_fails_leaves_the_file() {
+    let r = repo("fails");
+    r.commit(V1, &Message::user("One")).unwrap();
+    // The branch can't move
+    let lock = r.dir().join(".git/refs/heads/main.lock");
+    std::fs::write(&lock, "").unwrap();
+    assert!(r.commit(V2, &Message::user("Two")).is_err());
+    assert_eq!(std::fs::read_to_string(r.file()).unwrap(), V1);
+    assert!(!r.dir().join("build.xml.tmp").exists());
+    // The user's edits keep waiting, and are committed once it works
+    let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::ZERO);
+    rec.user_edit(V2, "Two");
+    assert!(rec.tick().is_err());
+    assert!(rec.is_pending());
+    std::fs::remove_file(&lock).unwrap();
+    rec.flush().unwrap().unwrap();
+    assert_eq!(labels(&r), ["Two", "One"]);
+}
+
+#[test]
+fn a_history_that_cant_be_read_is_an_error() {
+    let damage: [(&str, fn(&BuildRepo)); 5] = [
+        ("an empty .git", |r| {
+            std::fs::remove_dir_all(r.dir().join(".git")).unwrap();
+            std::fs::create_dir(r.dir().join(".git")).unwrap();
+        }),
+        ("the newest commit empty", |r| {
+            let v = r.head().unwrap().unwrap();
+            let (a, b) = v.as_str().split_at(2);
+            let object = r.dir().join(".git/objects").join(a).join(b);
+            // Git makes its objects read-only
+            std::fs::remove_file(&object).unwrap();
+            std::fs::write(&object, "").unwrap();
+        }),
+        ("the newest commit gone", |r| {
+            let v = r.head().unwrap().unwrap();
+            let (a, b) = v.as_str().split_at(2);
+            std::fs::remove_file(r.dir().join(".git/objects").join(a).join(b)).unwrap();
+        }),
+        ("the branch's file empty", |r| {
+            std::fs::write(r.dir().join(".git/refs/heads/main"), "").unwrap();
+        }),
+        ("the branch renamed", |r| {
+            user_git(r, &["branch", "-m", "main", "mine"]);
+        }),
+    ];
+    for (what, break_it) in damage {
+        let r = repo("damaged");
+        r.commit(V1, &Message::user("One")).unwrap();
+        r.commit(V2, &Message::user("Two")).unwrap();
+        break_it(&r);
+        assert!(r.head().is_err(), "{what}");
+        assert!(r.log(10).is_err(), "{what}");
+        // Nothing new is started over it
+        assert!(r.commit(V3, &Message::user("Three")).is_err(), "{what}");
+        assert_eq!(std::fs::read_to_string(r.file()).unwrap(), V2, "{what}");
+    }
+}
+
+/// A damaged repository inside another one: git must not find that one
+#[test]
+fn a_repository_around_the_builds_is_left_alone() {
+    let root = scratch("around");
+    let outer = BuildRepo::open(git(), &root).unwrap();
+    let before = outer.commit(V1, &Message::user("outer")).unwrap();
+    let inner = BuildRepo::open(git(), root.join("RF")).unwrap();
+    inner.commit(V2, &Message::user("inner")).unwrap();
+    std::fs::remove_dir_all(root.join("RF/.git")).unwrap();
+    std::fs::create_dir(root.join("RF/.git")).unwrap();
+    assert!(inner.head().is_err());
+    assert!(inner.commit(V3, &Message::user("lost")).is_err());
+    assert_eq!(outer.head().unwrap(), before);
+}
+
+#[test]
+fn another_branch_checked_out_changes_nothing() {
+    let r = repo("branch");
+    let one = r.commit(V1, &Message::user("One")).unwrap().unwrap();
+    user_git(&r, &["switch", "-q", "-c", "mine"]);
+    r.commit(V2, &Message::user("Two")).unwrap();
+    assert_eq!(labels(&r), ["Two", "One"]);
+    // `HEAD` in a version is our latest, not theirs
+    assert_eq!(Some(r.resolve("HEAD").unwrap()), r.head().unwrap());
+    assert_eq!(r.resolve("HEAD~1").unwrap(), one);
+    assert_eq!(user_git(&r, &["rev-parse", "mine"]).trim(), one.as_str());
+}
+
+#[test]
+fn what_the_user_staged_or_committed_stays_theirs() {
+    let r = repo("staged");
+    r.commit(V1, &Message::user("One")).unwrap();
+    std::fs::write(r.dir().join("staged.txt"), "a").unwrap();
+    user_git(&r, &["add", "staged.txt"]);
+    let v = r.commit(V2, &Message::user("Two")).unwrap().unwrap();
+    let files = |v: &str| user_git(&r, &["ls-tree", "--name-only", v]);
+    assert_eq!(files(v.as_str()), ".gitattributes\nbuild.xml\n");
+    assert_eq!(user_git(&r, &["status", "--porcelain"]), "A  staged.txt\n");
+    // Committed by them, it stays in the versions after
+    user_git(&r, &["commit", "-q", "-m", "mine"]);
+    let v = r.commit(V3, &Message::user("Three")).unwrap().unwrap();
+    assert_eq!(files(v.as_str()), ".gitattributes\nbuild.xml\nstaged.txt\n");
+    assert_eq!(labels(&r), ["Three", "mine", "Two", "One"]);
+    assert_eq!(user_git(&r, &["status", "--porcelain"]), "");
+}
+
+/// Two writers at once: each version is one of theirs, whole, under its
+/// own label, and none is missing
+#[test]
+fn two_writers_never_mix() {
+    let r = repo("writers");
+    r.commit(V1, &Message::user("start")).unwrap();
+    let each = 12;
+    let made: usize = std::thread::scope(|s| {
+        let write = |who: &'static str| {
+            let r = r.clone();
+            move || {
+                (0..each)
+                    .filter(|n| {
+                        let build = format!("{who} {n}");
+                        r.record(build.as_bytes(), &Message::user(build.clone()))
+                            .is_ok()
+                    })
+                    .count()
+            }
+        };
+        let (a, b) = (s.spawn(write("a")), s.spawn(write("b")));
+        a.join().unwrap() + b.join().unwrap()
+    });
+    let log = r.log(100).unwrap();
+    assert_eq!(log.len(), made + 1);
+    for e in &log[..made] {
+        assert_eq!(r.read(&e.version).unwrap(), e.label);
+    }
+}
+
+#[test]
+fn an_identity_that_is_gone_is_made_again() {
+    let r = repo("identity");
+    let config = r.dir().join("../none.gitconfig");
+    std::fs::write(&config, "[user]\n\tuseConfigOnly = true\n").unwrap();
+    let git = git().with_config(&config).unwrap();
+    r.commit(V1, &Message::user("One")).unwrap();
+    // As in a clone of a backup
+    for key in ["user.name", "user.email"] {
+        let _ = std::process::Command::new("git")
+            .arg("-C")
+            .arg(r.dir())
+            .args(["config", "--local", "--unset", key])
+            .status();
+    }
+    let r = BuildRepo::open(git, r.dir()).unwrap();
+    r.commit(V2, &Message::user("Two")).unwrap().unwrap();
+}
