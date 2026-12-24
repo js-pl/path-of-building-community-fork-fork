@@ -131,6 +131,46 @@ try {
   await page.waitForFunction(() => document.querySelector(".build-picker select")?.value === "RF", null, { timeout: 30_000 });
   console.log("several builds: the picker and a second page");
 
+  // Importing over the build shown asks first and keeps the old build in
+  // the history; importing to a new build leaves this one alone
+  const importTab = page.getByRole("tab", { name: "Import/Export" });
+  const shown = () => page.locator(".build-picker select").inputValue();
+  const xml = readFileSync(join(root, "corpus/generated/gen-0004.xml"), "utf8");
+  await picker.selectOption("try");
+  await page.waitForFunction(() => document.querySelector(".build-picker select")?.value === "try", null, { timeout: 30_000 });
+  await importTab.click();
+  const importMode = page.getByLabel("Import mode");
+  const go = page.getByRole("button", { name: "Import", exact: true });
+  const input = page.locator(".import-tab textarea").first();
+  await input.fill("not a code");
+  await page.getByText("Invalid input").waitFor();
+  assert.ok(await go.isDisabled());
+  await input.fill(xml);
+  await page.getByText("XML is valid").waitFor();
+  assert.equal(await importMode.inputValue(), "this");
+  await go.click();
+  const ask = page.getByRole("dialog", { name: "Build Import" });
+  await ask.getByText("kept in its history").waitFor();
+  await page.keyboard.press("Escape");
+  await ask.waitFor({ state: "detached" });
+  const tryBuild = join(builds, "try/build.xml");
+  const old = readFileSync(tryBuild, "utf8");
+  await go.click();
+  await ask.getByRole("button", { name: "Import" }).click();
+  await page.locator('[role="tab"][aria-selected="true"]', { hasText: "Tree" }).waitFor({ timeout: 30_000 });
+  assert.equal(await shown(), "try");
+  assert.notEqual(readFileSync(tryBuild, "utf8"), old);
+  assert.equal(execFileSync("git", ["-C", join(builds, "try"), "show", "HEAD~1:build.xml"], { encoding: "utf8" }), old);
+  await importTab.click();
+  await input.fill(xml);
+  await page.getByText("XML is valid").waitFor();
+  await importMode.selectOption("new");
+  await go.click();
+  await page.waitForFunction(() => document.querySelector(".build-picker select")?.value === "Imported build", null, { timeout: 30_000 });
+  await picker.selectOption("RF");
+  await page.waitForFunction(() => document.querySelector(".build-picker select")?.value === "RF", null, { timeout: 30_000 });
+  console.log("import: into this build, kept in the history, and to a new one");
+
   // ui_context: the tab and the socket group the page shows
   await page.getByRole("tab", { name: "Skills" }).click();
   let ui;

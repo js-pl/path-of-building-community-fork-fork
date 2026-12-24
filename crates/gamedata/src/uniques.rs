@@ -129,9 +129,8 @@ impl Source {
 
     /// The uniques `Generated.lua` adds when it loads, in its order
     fn generated_uniques(&self) -> Result<Vec<String>> {
-        let path = self.src_dir.join(GENERATED);
-        let src = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut im = self.importer();
+        let src = im.read(GENERATED).map_err(|e| e.to_string())?;
         let names = [
             "megalomaniac",
             "forbiddenShako",
@@ -645,9 +644,7 @@ fn long_strings_after(src: &[u8], start: &str) -> Result<Vec<String>> {
         let body = &rest[open + 2..];
         let close = body.find("]]").ok_or("unclosed long string")?;
         let mut lit = &body[..close];
-        if let Some(l) = lit.strip_prefix("\r\n") {
-            lit = l;
-        } else if let Some(l) = lit.strip_prefix('\n') {
+        if let Some(l) = lit.strip_prefix('\n') {
             lit = l;
         }
         out.push(lit.to_string());

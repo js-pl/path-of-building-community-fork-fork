@@ -1194,6 +1194,8 @@ What the engine and the session answer `not ported: ...` for, by area
   variant is Any, choosing a gem or an imbued support by name
   (`GemSelectControl`), the gem slots' quality and enabled boxes'
   tooltips, the slot after a group's last gem.
+- **The web app:** the import tab's "Import as comparison" is shown but
+  disabled until there is a Compare tab.
 - **Where upstream fails too** (`(upstream fails)`): rebuilding cluster
   subgraphs that shared an id; an enemy level without a monster accuracy.
 
