@@ -323,9 +323,47 @@ impl History {
     }
 }
 
+/// The longest name a new build gets, in characters: with the path before
+/// it and git's objects after it, it has to fit Windows' 260
+pub const MAX_NAME: usize = 64;
+/// ... and in bytes, as file systems count them (255 at most, with room
+/// for a number)
+const MAX_NAME_BYTES: usize = 240;
+
+/// Whether a name is short enough for a new build
+pub fn fits(name: &str) -> bool {
+    name.chars().count() <= MAX_NAME && name.len() <= MAX_NAME_BYTES
+}
+
+/// `name` cut so that it fits with `suffix` after it
+fn with_suffix(name: &str, suffix: &str) -> String {
+    let mut s = name.to_string();
+    while !fits(&format!("{s}{suffix}")) {
+        s.pop();
+    }
+    if s.len() < name.len() {
+        s.truncate(s.trim_end_matches(['.', ' ']).len());
+    }
+    s + suffix
+}
+
+/// `name` as a new directory's ([`dir_name`]), or the first of `name (2)`,
+/// `name (3)`, ... that isn't `taken`
+pub fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let base = dir_name(name);
+    if !taken(&base) {
+        return base;
+    }
+    (2..)
+        .map(|k| with_suffix(&base, &format!(" ({k})")))
+        .find(|n| !taken(n))
+        .expect("a free name")
+}
+
 /// `name` as a directory name that Windows, macOS and Linux all take:
-/// characters Windows forbids become `_`, trailing dots and spaces go, and
-/// device names (`CON`, `COM1`) get a leading `_`
+/// characters Windows forbids become `_`, trailing dots and spaces go,
+/// device names (`CON`, `COM1`) get a leading `_`, and what is longer than
+/// [`MAX_NAME`] is cut
 pub fn dir_name(name: &str) -> String {
     let mut s: String = name
         .chars()
@@ -350,7 +388,7 @@ pub fn dir_name(name: &str) -> String {
     if device {
         s.insert(0, '_');
     }
-    s
+    with_suffix(&s, "")
 }
 
 /// One build's repository: `build.xml` and its history on `main`

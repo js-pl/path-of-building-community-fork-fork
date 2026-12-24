@@ -70,6 +70,8 @@ impl Grant {
 pub fn check_name(name: &str) -> Result<(), String> {
     let bad = name.is_empty()
         || name.chars().count() > 64
+        // What file systems take in one name
+        || name.len() > 240
         || name.starts_with(['.', ' '])
         || name.ends_with(['.', ' '])
         || name

@@ -93,9 +93,17 @@ impl Git {
     }
 
     /// This git reading `config` instead of the user's global gitconfig;
-    /// an error if there is no such file
+    /// an error if there is no such file, or if this git is older than
+    /// 2.32, the first that can
     pub fn with_config(mut self, config: impl Into<PathBuf>) -> Result<Git, Error> {
         let config = config.into();
+        if !self.at_least(2, 32) {
+            // It would be ignored without a word
+            return Err(Error::Invalid(format!(
+                "a gitconfig of its own needs git 2.32 or newer, and this is {}",
+                self.version
+            )));
+        }
         if !config.is_file() {
             return Err(Error::Invalid(format!(
                 "no gitconfig at {}",
@@ -185,6 +193,8 @@ impl Git {
             "core.safecrlf=false",
             "core.fsmonitor=false",
             "core.quotepath=false",
+            // Git for Windows stops at 260 characters otherwise
+            "core.longpaths=true",
             "commit.gpgsign=false",
             "log.showSignature=false",
             "i18n.logOutputEncoding=UTF-8",
@@ -310,5 +320,29 @@ fn failed<S: AsRef<OsStr>>(args: &[S], out: &Output) -> Error {
         command: format!("git {args}"),
         status: out.status.to_string(),
         stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions() {
+        let git = |v: &str| Git {
+            program: "git".into(),
+            version: v.into(),
+            config: None,
+        };
+        assert!(git("git version 2.47.1.windows.1").at_least(2, 36));
+        assert!(git("git version 2.36.0").at_least(2, 36));
+        assert!(git("git version 3.0").at_least(2, 36));
+        assert!(!git("git version 2.9.5 (Apple Git-1)").at_least(2, 36));
+        assert!(!git("git version unknown").at_least(2, 32));
+        // An older git ignores the gitconfig silently, so it is refused
+        let here = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(git("git version 2.32.0").with_config(&here).is_ok());
+        let e = git("git version 2.31.9").with_config(&here).unwrap_err();
+        assert!(e.to_string().contains("2.32"), "{e}");
     }
 }
