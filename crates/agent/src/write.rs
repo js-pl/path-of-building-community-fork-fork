@@ -44,6 +44,8 @@ pub(crate) enum Kind {
     Restore,
     /// A step undone before, applied again, committed at once
     Redo,
+    /// The user's import over the build, committed at once
+    Import,
 }
 
 /// An item's text cap
@@ -211,6 +213,7 @@ impl<'d, S: Store> Agent<'d, S> {
             },
             restore: kind == Kind::Restore,
             redo: kind == Kind::Redo,
+            user: kind == Kind::Import,
             trailers,
         };
         let saved = match who {
@@ -383,6 +386,28 @@ impl<'d, S: Store> Agent<'d, S> {
         })
     }
 
+    /// Replaces a build with an imported one, as a step of the user's: the
+    /// store commits the build as it was first, so the history keeps it
+    pub(crate) fn import_over(&mut self, id: &BuildId, xml: &str) -> R<J> {
+        self.with_open(id, |agent, o| {
+            let before = stats(&mut o.session)?;
+            if let Err(e) = load(&mut o.session, xml, &id.name) {
+                reload(o)?;
+                return Err(e);
+            }
+            agent.finish(
+                Who::User,
+                id,
+                id.name.clone(),
+                o,
+                before,
+                "import".into(),
+                vec![],
+                Kind::Import,
+            )
+        })
+    }
+
     /// `copy`: a build of the grant, as it is now, into the agent directory
     pub(crate) fn copy(&mut self, grant: &Grant, req: &J) -> R<J> {
         check_fields(req, &["build", "name"])?;
@@ -431,6 +456,7 @@ impl<'d, S: Store> Agent<'d, S> {
             agent: grant.connection.clone(),
             restore: false,
             redo: false,
+            user: false,
             trailers: Vec::new(),
         };
         let commit = self.store.create(to, xml, &step)?;
