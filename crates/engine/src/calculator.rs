@@ -160,3 +160,39 @@ impl<'a, 't> MiscCalculator<'a, 't> {
         Ok(out)
     }
 }
+
+/// A calculator apart from the game data it borrows, to keep between
+/// requests: the build as it was, its own calculation and cache
+#[derive(Clone)]
+pub struct KeptCalculator<'t> {
+    build: Build<'t>,
+    base: CalcOutput,
+    cache: Cache,
+    used_full_dps: bool,
+    granted_passives: BTreeSet<u32>,
+}
+
+impl<'t> KeptCalculator<'t> {
+    pub fn new(calc: MiscCalculator<'_, 't>) -> Self {
+        KeptCalculator {
+            build: calc.build,
+            base: calc.base,
+            cache: calc.cache,
+            used_full_dps: calc.used_full_dps,
+            granted_passives: calc.granted_passives,
+        }
+    }
+
+    /// The calculator again, on the same game data
+    pub fn calculator<'a>(&self, data: &'a CalcData<'a>) -> MiscCalculator<'a, 't> {
+        let kept = self.clone();
+        MiscCalculator {
+            build: kept.build,
+            data,
+            base: kept.base,
+            cache: kept.cache,
+            used_full_dps: kept.used_full_dps,
+            granted_passives: kept.granted_passives,
+        }
+    }
+}
