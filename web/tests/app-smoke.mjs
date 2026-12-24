@@ -111,6 +111,43 @@ async function keyboard(page) {
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Search options");
 }
 
+// The tree: Enter in the search shows one match after another with its
+// tooltip, and a node shown is allocated from the keyboard, or with the sheet a tap opens
+async function tree(page, touch) {
+  await page.getByRole("tab", { name: "Tree" }).click();
+  const search = page.getByLabel("Search nodes");
+  await search.fill('keystone "of"');
+  const count = page.locator(".search-count");
+  await page.waitForFunction(() => /^[1-9]\d* found$/.test(document.querySelector(".search-count").textContent.trim()));
+  await search.press("Enter");
+  assert.match(await count.innerText(), /^1 of \d+$/);
+  const tip = page.locator(touch ? ".node-sheet" : ".floating");
+  await tip.locator(".tooltip").waitFor();
+  assert.ok(!(await tip.innerText()).includes("Tip:"));
+  const box = await tip.boundingBox();
+  const size = page.viewportSize();
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= size.width && box.y + box.height <= size.height, JSON.stringify(box));
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `tree-${touch ? "phone" : "desk"}.png`) });
+  const points = page.locator(".points");
+  const before = await points.textContent();
+  const canvas = page.locator(".tree-canvas");
+  if (touch) {
+    // Closed, a tap on the node shows it again and allocates nothing
+    const b = await canvas.boundingBox();
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 4];
+    await tip.getByRole("button", { name: "Close" }).tap();
+    await tip.waitFor({ state: "detached" });
+    await page.touchscreen.tap(x, y);
+    await tip.waitFor();
+    assert.equal(await points.textContent(), before);
+    await tip.getByRole("button", { name: "Allocate" }).tap();
+  } else {
+    await canvas.focus();
+    await page.keyboard.press("Enter");
+  }
+  await page.waitForFunction((t) => document.querySelector(".points").textContent !== t, before, { timeout: 30_000 });
+}
+
 const browser = await chromium.launch();
 try {
   await Promise.all([
@@ -118,6 +155,7 @@ try {
       const page = await open(browser, { viewport: { width: 1440, height: 900 } });
       await layout(page, 1440);
       await keyboard(page);
+      await tree(page, false);
     })(),
     (async () => {
       const page = await open(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -127,6 +165,8 @@ try {
       assert.equal(await level.isVisible(), false);
       await page.getByRole("button", { name: /Life/ }).click();
       await level.waitFor();
+      await page.getByRole("button", { name: /Life/ }).click();
+      await tree(page, true);
     })(),
   ]);
   console.log("ok: every tab fits at desktop and phone width, and the keyboard works them");
