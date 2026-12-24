@@ -153,6 +153,9 @@ fn ui_client(port: u16, key: String, msgs: mpsc::Sender<Msg>, xml: String, build
     assert!(body.contains(HOST_META), "{body}");
     assert_eq!(get(port, "/main.js", &cookie).2, "1");
     assert_eq!(get(port, "/../x", &cookie).0, 404);
+    // Build codes are downloaded for the page only, from known sites only
+    assert_eq!(get(port, "/download?https://pobb.in/pob/x", "").0, 403);
+    assert_eq!(get(port, "/download?https://127.0.0.1/x", &cookie).0, 400);
 
     // The WebSocket wants the host's own origin and the key
     let own = format!("http://127.0.0.1:{port}");
@@ -1039,5 +1042,81 @@ fn moving_builds_whose_history_fails() {
     assert!(builds.join("agents/a (2)/two/build.xml").is_file());
     let a = host_req(&mut h, &out, "putBack", json!({ "name": "../RF" }));
     assert!(a["error"].is_string(), "{a}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every answer arrives whole, however soon the connection closes after it:
+/// a server that closes a connection the wrong way loses some on Windows
+#[test]
+fn answers_arrive_before_the_connection_closes() {
+    let dir = temp("close");
+    std::fs::write(dir.join("main.js"), "1").unwrap();
+    let (msgs, _inbox) = mpsc::channel();
+    let (listener, port) = host::web::listen("127.0.0.1:0").unwrap();
+    let key = host::web::new_key().unwrap();
+    let web = Web::new(dir.clone(), key.clone(), port, msgs);
+    std::thread::spawn(move || web.serve(listener));
+    let cookie = format!("Cookie: pob_key={key}\r\n");
+    let lost: Vec<String> = std::thread::scope(|s| {
+        let clients: Vec<_> = (0..4)
+            .map(|_| {
+                s.spawn(|| {
+                    let ask = |i: usize| -> std::io::Result<()> {
+                        let mut s = TcpStream::connect(("127.0.0.1", port))?;
+                        let (cookie, status) = [("", "403"), (&*cookie, "200")][i % 2];
+                        write!(
+                            s,
+                            "GET /main.js HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{cookie}Connection: close\r\n\r\n"
+                        )?;
+                        let mut out = String::new();
+                        s.read_to_string(&mut out)?;
+                        assert!(out.starts_with(&format!("HTTP/1.1 {status}")), "{out}");
+                        Ok(())
+                    };
+                    (0..500)
+                        .filter_map(|i| ask(i).err().map(|e| format!("request {i}: {e}")))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        clients
+            .into_iter()
+            .flat_map(|c| c.join().unwrap())
+            .collect()
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        lost.is_empty(),
+        "{} of 2000 lost: {:?}",
+        lost.len(),
+        &lost[..lost.len().min(5)]
+    );
+}
+
+/// A request refused before its body was read is answered all the same: a
+/// socket closed with input unread is reset, on every system
+#[test]
+fn a_refused_body_gets_its_answer() {
+    let dir = temp("refused");
+    let (msgs, _inbox) = mpsc::channel();
+    let (listener, port) = host::web::listen("127.0.0.1:0").unwrap();
+    let web = Web::new(dir.clone(), "k".into(), port, msgs);
+    std::thread::spawn(move || web.serve(listener));
+    let (listener, at) = host::http::listen("127.0.0.1:0").unwrap();
+    let (calls, _inbox) = mpsc::channel();
+    let tokens = host::tokens::Tokens::new(&dir);
+    let mcp = host::http::Http::new(tokens, calls, Default::default());
+    std::thread::spawn(move || mcp.serve(listener, None));
+    for port in [port, at.port()] {
+        for _ in 0..20 {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let size = host::control::MAX_LINE + 1;
+            write!(s, "POST /mcp HTTP/1.1\r\nContent-Length: {size}\r\n\r\n").unwrap();
+            s.write_all(&[b' '; 100_000]).unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).unwrap();
+            assert!(out.starts_with("HTTP/1.1 413"), "{out}");
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

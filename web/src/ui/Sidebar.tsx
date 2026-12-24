@@ -1,16 +1,17 @@
 import type { TabProps } from "../app";
 import { useState } from "preact/hooks";
-import type { StatRow } from "../engine/types";
+import type { Control, StatRow } from "../engine/types";
 import { ColorText, stripColors } from "./ColorText";
-import { ControlView } from "./Control";
-import { Answer } from "./Field";
+import { ControlView, type SetControl } from "./Control";
+import { Answer, Select } from "./Field";
+import { LOADOUTS } from "./loadouts";
 
 const order: [string, string?][] = [
   ["build.characterLevel", "Level"],
   ["build.classDrop", "Class"],
   ["build.ascendDrop", "Ascendancy"],
   ["build.secondaryAscendDrop", "Bloodline"],
-  ["build.buildLoadouts", "Loadout"],
+  ["build.buildLoadouts"],
   ["build.mainSocketGroup", "Main skill"],
   ["build.mainSkill"],
   ["build.mainSkillPart", "Skill part"],
@@ -31,6 +32,45 @@ function summaryOf(stats: StatRow[]): [string, string][] {
     const label = names.find((n) => byLabel.get(n));
     return label ? [[label.replace("Effective Hit Pool", "EHP").replace("Total ", ""), byLabel.get(label)!] as [string, string]] : [];
   });
+}
+
+const DUPLICATE = "build.duplicateLoadout";
+
+// Upstream's loadouts drop-down lists its heading first, and a line, Manage,
+// Sync and Help last. Its heading is chosen while the open sets are of no
+// loadout. Duplicate, of the open loadout, is ours
+function LoadoutPicker({ c, duplicate, set }: { c?: Control; duplicate?: Control; set: SetControl }) {
+  if (!c?.shown) return null;
+  const names = (c.list ?? []).map((l) => stripColors(l).trim());
+  const line = names.length - 4;
+  const option = (label: string, i: number) => (
+    <option key={i} value={String(i + 1)}>
+      {label}
+    </option>
+  );
+  const entries = names.map((l, i) => option(l, i));
+  return (
+    <div class="loadout-picker">
+      <label class="control">
+        <span class="control-label">Loadout</span>
+        <Select value={String(c.sel ?? 1)} onPick={(v) => (v === DUPLICATE ? set(DUPLICATE, { click: true }) : set(LOADOUTS, { sel: Number(v) }))}>
+          <option value="1" disabled>
+            None
+          </option>
+          {entries.slice(1, line)}
+          <optgroup label="More">
+            <option value={DUPLICATE} disabled={!duplicate?.enabled}>
+              Duplicate...
+            </option>
+            {entries.slice(line + 1)}
+          </optgroup>
+        </Select>
+      </label>
+      <button title="Make, copy, rename, delete and order loadouts" onClick={() => set(LOADOUTS, { sel: line + 2 })}>
+        Manage...
+      </button>
+    </div>
+  );
 }
 
 export function Sidebar({ state, setControl }: TabProps) {
@@ -54,9 +94,13 @@ export function Sidebar({ state, setControl }: TabProps) {
         </div>
         <div class="sidebar-controls">
           <Answer.Provider value={state}>
-            {order.map(([path, label]) => (
-              <ControlView key={path} path={path} c={state.controls[path]} set={setControl} label={label} />
-            ))}
+            {order.map(([path, label]) =>
+              path === LOADOUTS ? (
+                <LoadoutPicker key={path} c={state.controls[path]} duplicate={state.controls[DUPLICATE]} set={setControl} />
+              ) : (
+                <ControlView key={path} path={path} c={state.controls[path]} set={setControl} label={label} />
+              ),
+            )}
           </Answer.Provider>
         </div>
         <table class="stats">

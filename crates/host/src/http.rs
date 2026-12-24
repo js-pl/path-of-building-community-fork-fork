@@ -186,6 +186,7 @@ pub fn reason(status: u16) -> &'static str {
         415 => "Unsupported Media Type",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
+        502 => "Bad Gateway",
         503 => "Service Unavailable",
         _ => "",
     }
@@ -299,6 +300,26 @@ pub fn write_response(w: &mut impl Write, r: &Response, close: bool) -> std::io:
     w.write_all(head.as_bytes())?;
     w.write_all(&r.body)?;
     w.flush()
+}
+
+/// Ends a connection after its last answer: says that no more is sent, then
+/// waits, for a second at most, until the client closes too. A socket closed
+/// with input unread (a refused body) is reset, and the client can lose the
+/// answer with it.
+pub fn finish(s: &TcpStream) {
+    if s.shutdown(std::net::Shutdown::Write).is_err() {
+        return;
+    }
+    let end = Instant::now() + Duration::from_secs(1);
+    let mut rest = [0; 8192];
+    let mut from = s;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        // No time left is no valid timeout, and ends the wait
+        if s.set_read_timeout(Some(left)).is_err() || !matches!(from.read(&mut rest), Ok(1..)) {
+            return;
+        }
+    }
 }
 
 /// An answer sent as an SSE stream, begun with its first message: a
@@ -415,26 +436,26 @@ impl Http {
         }
     }
 
-    fn connection(&self, stream: TcpStream, tls: Option<Arc<rustls::ServerConfig>>) {
+    fn connection(&self, mut stream: TcpStream, tls: Option<Arc<rustls::ServerConfig>>) {
         let n = self.active.fetch_add(1, Ordering::SeqCst);
         let _ = stream.set_read_timeout(Some(IDLE));
         let _ = stream.set_nodelay(true);
         if n >= MAX_CONNECTIONS {
-            let mut s = stream;
             let r = Response::text(503, "too many connections");
             if tls.is_none() {
-                let _ = write_response(&mut s, &r, true);
+                let _ = write_response(&mut stream, &r, true);
             }
         } else {
             match tls {
                 Some(cfg) => {
                     if let Ok(c) = rustls::ServerConnection::new(cfg) {
-                        self.exchange(rustls::StreamOwned::new(c, stream));
+                        self.exchange(rustls::StreamOwned::new(c, &mut stream));
                     }
                 }
-                None => self.exchange(stream),
+                None => self.exchange(&mut stream),
             }
         }
+        finish(&stream);
         self.active.fetch_sub(1, Ordering::SeqCst);
     }
 

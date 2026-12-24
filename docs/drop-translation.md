@@ -277,7 +277,9 @@ of them, so each difference is one between the translation and LuaJIT):
     (the oracle gives the comparison in two of four runs). The two slots
     disable each other, and `calcs.initEnv` breaks the cycle from the slot
     `pairs(itemDisablers)` gives first; against the oracle the weapon
-    slots' comparisons of such tooltips are left out. `calculator.rs` puts
+    slots' comparisons of such tooltips are left out, and so are the ring
+    slots' for Thief's Torment ("Can't use other Rings") in both of them
+    (gen-0010; Ring 1 in 9 of 12 runs, Ring 2 in the others). `calculator.rs` puts
     such a weapon into both slots too (The Goddess Scorned in gen-0004)
     and accepts either copy's survival, no other result;
   - Destructive Aspiration's "Minion Attack and Cast Speed" nodes
@@ -294,6 +296,13 @@ of them, so each difference is one between the translation and LuaJIT):
     entries keep the order they were gathered in, so one index names
     either mod; against the oracle such entries are not hovered (the lists
     themselves compare with ties sorted);
+  - a scourge or corruption implicit chosen in the corruption popup
+    (gen-0040, +(28-31) against +(32-35) to Dexterity in the nightly):
+    explained, upstream's `pairs` order. The popup sorts by name, then
+    level, and the upper two scourge tiers are both of level 68, so which
+    comes first, and which mod an index picks, differs between runs; against
+    the oracle such an entry is not chosen (`corruption_tied`), the other
+    tiers are;
   - a shared item set dragged back into the build: explained, upstream's
     `pairs` order. `ItemSetListControl:ReceiveDrag` adds the set's items in
     `pairs` order of their slot names, so their ids, and with them every
@@ -345,6 +354,12 @@ of them, so each difference is one between the translation and LuaJIT):
     as x86's `maxsd`; `math.min` alike), where the Lua runtime and the
     engine's `m_max` kept the left one, as PUC Lua does. Both now follow
     LuaJIT, a NaN or a -0 on either side giving the right operand;
+  - the Compare tab's calcs tooltip naming "Explosive Trap" or "Explosive
+    Trap of Shrapnel" as a mod's source (gen-0004 and gen-0016 with 15
+    steps): explained, upstream's `pairs` order. The transfigured skill's
+    `baseMods` are the other's table, and `Data.lua` gives its mods the
+    source of whichever skill `pairs(data.skills)` visits last; both names
+    count as "Explosive Trap" there;
   - a Calcs cell's list of debuffs (`Maim, Assassin's Mark, Frostbite`) in
     another order: explained with the party's curses above.
 

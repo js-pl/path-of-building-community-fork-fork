@@ -1221,11 +1221,14 @@ fn podman_out(podman: &Path, args: &[String]) -> Result<String, String> {
     }
 }
 
-/// Copies bytes both ways between a connection and the host's endpoint
-fn forward_to(
+/// Copies bytes both ways between a connection and the host's endpoint;
+/// `end` shuts the connection's writing side down once the endpoint closed,
+/// which dropping one of its two handles does not
+fn forward_to<S: std::io::Read + std::io::Write + Send + 'static>(
     endpoint: std::net::SocketAddr,
-    mut a: impl std::io::Read + std::io::Write + Send + 'static,
-    a2: impl std::io::Read + std::io::Write + Send + 'static,
+    mut a: S,
+    a2: S,
+    end: impl FnOnce(&S),
 ) {
     let Ok(mut b) = std::net::TcpStream::connect(endpoint) else {
         return;
@@ -1237,7 +1240,7 @@ fn forward_to(
         let _ = b2.shutdown(std::net::Shutdown::Write);
     });
     let _ = std::io::copy(&mut b, &mut a);
-    drop(a);
+    end(&a);
     let _ = t.join();
 }
 
@@ -1265,7 +1268,9 @@ fn start_forwarder(
                 for c in l.incoming().flatten() {
                     std::thread::spawn(move || {
                         if let Ok(c2) = c.try_clone() {
-                            forward_to(endpoint, c, c2);
+                            forward_to(endpoint, c, c2, |c| {
+                                let _ = c.shutdown(std::net::Shutdown::Write);
+                            });
                         }
                     });
                 }
@@ -1284,7 +1289,9 @@ fn start_forwarder(
                 for c in l.incoming().flatten() {
                     std::thread::spawn(move || {
                         if let Ok(c2) = c.try_clone() {
-                            forward_to(endpoint, c, c2);
+                            forward_to(endpoint, c, c2, |c| {
+                                let _ = c.shutdown(std::net::Shutdown::Write);
+                            });
                         }
                     });
                 }

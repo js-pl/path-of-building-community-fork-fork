@@ -172,7 +172,11 @@ export type DisplayItem = { item?: Item; existing?: boolean; lines?: TooltipLine
 
 // The Compare tab: `p` is the open build's side, `c` the other build's
 
-export type Compare = { name: string; builds: string[]; active?: number; controls?: Record<string, Control> };
+// `loadout`: the build compared with is another loadout of the open one
+export type Compare = { name: string; builds: string[]; active?: number; controls?: Record<string, Control>; loadout?: { mine: string; theirs: string } };
+
+// What bringing each part of a loadout over to the open one would change
+export type BringOverPlan = { from: string; to: string; parts: { part: string; can: boolean; notes: string[] }[] };
 
 // Label, both values and, where they differ, the difference; or a gap
 export type CompareSummary = { stats: (string[] | { gap: true })[] };
