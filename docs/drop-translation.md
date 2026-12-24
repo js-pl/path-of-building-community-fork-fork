@@ -317,6 +317,15 @@ of them, so each difference is one between the translation and LuaJIT):
     gen-0020's General's Cry, 0 on one oracle run); against the oracle the
     candidates of builds with a mirage are compared without their DPS, and
     mirage candidates (General's Cry, Mirage Archer) are left out;
+  - the gem dropdown's DPS of Chain Hook, Cleave of Rage and General's Cry
+    (gen-0001, the build's own DPS on every fresh oracle): explained,
+    upstream keeps state from earlier calculations. `GemSelectControl`
+    only calculates an active gem with `hasGlobalEffect`, which upstream
+    sets when a calculation first looks a stat of the skill up in
+    `data.skillStatMap`; ours has the flags from the load. The `power`
+    phase has the oracle calculate every such skill once first
+    (`calculate_global_skills`), so they compare as the others do
+    (General's Cry is left out as a mirage, above);
   - Bonespire's Intimidating Cry without cost, after a Tempest Shield
     trigger variant in the same oracle process: upstream keeps state from
     the builds loaded before (like the shared-state alignments of the

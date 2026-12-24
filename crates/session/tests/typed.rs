@@ -1,5 +1,6 @@
 //! The typed engine's commands give the oracle's JSON, for
-//! every corpus build. `SESSION_FILTER=<substring>[,<substring>…]` limits the builds.
+//! every corpus build. `SESSION_FILTER=<substring>[,<substring>…]` limits the builds,
+//! `SESSION_ALL=1` runs the phases that take every nth build on all of them.
 
 use serde_json::{Value as J, json};
 use session::typed::{TypedData, TypedSession};
@@ -24,6 +25,16 @@ fn corpus() -> Vec<(String, PathBuf)> {
     let mut out = corpus_files();
     out.retain(|(id, _)| filter.split(',').any(|f| id.contains(f)));
     out
+}
+
+/// The step of a phase that takes every `n`th build: 1 with `SESSION_ALL`,
+/// as the nightly sets it, for every build
+fn every(n: usize) -> usize {
+    if std::env::var("SESSION_ALL").is_ok() {
+        1
+    } else {
+        n
+    }
 }
 
 /// Every build file of the corpus
@@ -571,21 +582,83 @@ fn typed_session_matches_oracle() {
     report_fallbacks(phase);
 }
 
+/// Loads builds with every active skill that has a global effect, one per
+/// socket group, once for each kind of weapons, as a skill the weapons cannot
+/// use is not calculated. Upstream sets a skill's `hasGlobalEffect` when a
+/// calculation first looks a stat of it up in `data.skillStatMap`, and
+/// `GemSelectControl` gives a gem without it the build's DPS instead of
+/// calculating it: on the oracle, its list then no longer depends on what
+/// the process calculated before (the typed engine has the flags from the
+/// load, `vaal_global_effect_matches_after_the_first_calculation`)
+fn calculate_global_skills(d: &mut Dispatcher) {
+    let mut groups = String::new();
+    for g in data().game.skills.gems() {
+        let e = &g.granted_effect;
+        if e.has_global_effect && !e.support && !e.unsupported {
+            groups += &format!(
+                "<Skill enabled=\"true\" mainActiveSkill=\"1\"><Gem gemId=\"{}\" variantId=\"{}\" skillId=\"{}\" level=\"20\" quality=\"20\" enabled=\"true\" enableGlobal1=\"true\" enableGlobal2=\"true\" count=\"1\"/></Skill>",
+                g.game_id, g.variant_id, e.id
+            );
+        }
+    }
+    for (main, off) in [
+        ("Rusted Hatchet", "Rusted Sword"),
+        ("Rusted Hatchet", "Splintered Tower Shield"),
+        ("Rusted Sword", "Splintered Tower Shield"),
+        ("Driftwood Club", "Splintered Tower Shield"),
+        ("Driftwood Sceptre", "Splintered Tower Shield"),
+        ("Nailed Fist", "Nailed Fist"),
+        ("Glass Shank", "Glass Shank"),
+        ("Driftwood Wand", "Driftwood Wand"),
+        ("Crude Bow", ""),
+        ("Gnarled Branch", ""),
+    ] {
+        let (mut items, mut slots) = (String::new(), String::new());
+        for (i, base) in [main, off]
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| !b.is_empty())
+        {
+            let i = i + 1;
+            items += &format!("<Item id=\"{i}\">Rarity: NORMAL\n{base}\n</Item>");
+            slots += &format!("<Slot name=\"Weapon {i}\" itemId=\"{i}\"/>");
+        }
+        let xml = format!(
+            "<PathOfBuilding><Build level=\"100\" targetVersion=\"3_0\" mainSocketGroup=\"1\" className=\"Scion\"/><Skills>{groups}</Skills><Items activeItemSet=\"1\">{items}<ItemSet id=\"1\">{slots}</ItemSet></Items></PathOfBuilding>"
+        );
+        let load = json!({"cmd": "loadXml", "xml": xml}).to_string();
+        let r = answer(d.reference_request(&load), "global skills");
+        assert!(r.get("error").is_none(), "global skills: {r}");
+        let items = answer(d.reference_request(r#"{"cmd":"items"}"#), "items");
+        let slots = items["ok"]["slots"].as_array().unwrap();
+        let held = |name: &str| {
+            slots
+                .iter()
+                .any(|s| s["name"] == name && s["item"].is_u64())
+        };
+        assert!(
+            held("Weapon 1") && held("Weapon 2") != off.is_empty(),
+            "{main} and {off} are not equipped"
+        );
+    }
+}
+
 /// The Skills tab's gem dropdown sorted by DPS (`gemList` of a group's
 /// gem slot: `GemSelectControl`'s list, each gem's DPS in the slot) and the
 /// Items tab's item databases (`controls` of `items.uniqueDB` sorted by a
 /// stat and searched, its inputs, `items.rareDB` searched) give the
-/// oracle's, on every eighth corpus build
+/// oracle's, on every eighth corpus build ([`every`])
 /// Power stats the anoint popup is sorted by per build, and its rows
 /// hovered after each
 const ANOINT_SORTS: usize = 4;
 const ANOINT_ROWS: usize = 3;
 
 fn power_sorts_match(d: &mut Dispatcher) {
+    calculate_global_skills(d);
     let (mut failures, mut compared, mut items_compared) = (Vec::new(), 0, 0);
     let mut anoints_compared = 0;
     let (mut t_typed, mut t_tr) = (Duration::ZERO, Duration::ZERO);
-    let builds: Vec<_> = corpus().into_iter().step_by(8).collect();
+    let builds: Vec<_> = corpus().into_iter().step_by(every(8)).collect();
     for (n, (id, path)) in mine(builds).into_iter().enumerate() {
         at_build(d, &id);
         let xml = std::fs::read_to_string(&path).unwrap();
@@ -895,7 +968,7 @@ fn overlays_match(data: &'static TypedData, d: &mut Dispatcher) {
             };
             let (on, off): (Vec<u32>, Vec<u32>) = radius.iter().partition(|n| alloc.contains(n));
             nodes.extend(on);
-            nodes.extend(off.into_iter().step_by(8));
+            nodes.extend(off.into_iter().step_by(every(8)));
         }
         nodes.sort_unstable();
         nodes.dedup();
@@ -1106,7 +1179,7 @@ fn overlays_match(data: &'static TypedData, d: &mut Dispatcher) {
 fn spec_versions_match(d: &mut Dispatcher, failures: &mut Vec<String>) {
     let builds: Vec<(String, String)> = mine(corpus())
         .into_iter()
-        .step_by(8)
+        .step_by(every(8))
         .map(|(id, path)| (id, std::fs::read_to_string(&path).unwrap()))
         .collect();
     for (id, xml) in builds {
@@ -3837,7 +3910,7 @@ fn commands_match(data: &'static TypedData, d: &mut Dispatcher) {
     // The character level's auto mode, on every tenth build
     let auto: Vec<(String, String)> = builds
         .iter()
-        .step_by(10)
+        .step_by(every(10))
         .filter_map(|(id, xml)| {
             let at = xml.find("characterLevelAutoMode=\"")?;
             let end = at + xml[at..].find("\" ")? + 1;
@@ -3854,8 +3927,8 @@ fn commands_match(data: &'static TypedData, d: &mut Dispatcher) {
     // build from the fifth
     let urls: Vec<(String, String)> = builds
         .iter()
-        .skip(4)
-        .step_by(10)
+        .skip(every(5) - 1)
+        .step_by(every(10))
         .map(|(id, xml)| (format!("{id}-url"), specs_as_urls(xml)))
         .collect();
     builds.extend(urls);
@@ -4193,12 +4266,12 @@ const PARTY_GROUPS: [&[&[&str]]; 8] = [
 /// socket groups added that give them buffs to export, and each corpus
 /// build with another's exported buffs imported as party members' give
 /// the oracle's sidebar, outputs, Calcs tab and file.
-/// `PARTY_STEP=<n>` takes every nth build (default 2)
+/// `PARTY_STEP=<n>` takes every nth build (default 2, see [`every`])
 fn party_match(data: &'static TypedData, d: &mut Dispatcher) {
     let step: usize = std::env::var("PARTY_STEP")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(2);
+        .unwrap_or(every(2));
     let builds: Vec<(String, String)> = mine(corpus())
         .into_iter()
         .step_by(step)
@@ -4299,7 +4372,7 @@ fn party_match(data: &'static TypedData, d: &mut Dispatcher) {
         );
     }
     // Party members' stats and every link's mods, written by hand
-    for (k, (id, xml)) in builds.iter().enumerate().step_by(4) {
+    for (k, (id, xml)) in builds.iter().enumerate().step_by(every(4)) {
         let mut buffs = exports[(k + 2) % n].clone();
         buffs.retain(|(name, _)| name != "PartyMemberStats" && name != "Link Skills");
         buffs.push(("PartyMemberStats".into(), PARTY_STATS.into()));
@@ -4534,7 +4607,7 @@ fn tree_controls_match(d: &mut Dispatcher) {
         "treeHeatMapStatSelect",
         "powerReport",
     ];
-    for (id, path) in mine(corpus()).into_iter().step_by(4) {
+    for (id, path) in mine(corpus()).into_iter().step_by(every(4)) {
         let id = format!("{id}-tree-controls");
         at_build(d, &id);
         let xml = std::fs::read_to_string(&path).unwrap();

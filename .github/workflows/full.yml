@@ -2,8 +2,9 @@ name: Full variants
 # The variants CI samples, in full: every trigger variant (TRIGGERS_FULL,
 # against the live oracle),
 # every node and cluster notable's power (POWER_FULL, the session test's
-# nodepower phase) and longer edit
-# sequences in the session test (SESSION_STEPS). Nightly, by hand, and on
+# nodepower phase), and in the session test longer edit sequences
+# (SESSION_STEPS) and every corpus build in the phases that take every nth
+# (SESSION_ALL). Nightly, by hand, and on
 # pull requests that change this workflow.
 on:
   schedule:
@@ -63,6 +64,8 @@ jobs:
       TRIGGERS_FULL: "1"
       POWER_FULL: "1"
       SESSION_STEPS: "15"
+      # Every corpus build in the phases CI samples
+      SESSION_ALL: "1"
       # Smaller shards: the edit phases take 2.5 times as long
       SESSION_SHARDS: "6"
       TEST_SHARD_PARTITION: ${{ matrix.shards }}
