@@ -940,3 +940,51 @@ fn cleaning_up_from_the_control_socket() {
     client.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Every answer arrives whole, however soon the connection closes after it:
+/// a server that closes a connection the wrong way loses some on Windows
+#[test]
+fn answers_arrive_before_the_connection_closes() {
+    let dir = temp("close");
+    std::fs::write(dir.join("main.js"), "1").unwrap();
+    let (msgs, _inbox) = mpsc::channel();
+    let (listener, port) = host::web::listen("127.0.0.1:0").unwrap();
+    let key = host::web::new_key().unwrap();
+    let web = Web::new(dir.clone(), key.clone(), port, msgs);
+    std::thread::spawn(move || web.serve(listener));
+    let cookie = format!("Cookie: pob_key={key}\r\n");
+    let lost: Vec<String> = std::thread::scope(|s| {
+        let clients: Vec<_> = (0..4)
+            .map(|_| {
+                s.spawn(|| {
+                    let ask = |i: usize| -> std::io::Result<()> {
+                        let mut s = TcpStream::connect(("127.0.0.1", port))?;
+                        let (cookie, status) = [("", "403"), (&*cookie, "200")][i % 2];
+                        write!(
+                            s,
+                            "GET /main.js HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{cookie}Connection: close\r\n\r\n"
+                        )?;
+                        let mut out = String::new();
+                        s.read_to_string(&mut out)?;
+                        assert!(out.starts_with(&format!("HTTP/1.1 {status}")), "{out}");
+                        Ok(())
+                    };
+                    (0..500)
+                        .filter_map(|i| ask(i).err().map(|e| format!("request {i}: {e}")))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        clients
+            .into_iter()
+            .flat_map(|c| c.join().unwrap())
+            .collect()
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        lost.is_empty(),
+        "{} of 2000 lost: {:?}",
+        lost.len(),
+        &lost[..lost.len().min(5)]
+    );
+}
