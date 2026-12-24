@@ -14,7 +14,7 @@ import { ControlView } from "./Control";
 import { listKeys, rowTab } from "./keys";
 import { Answer, Select } from "./Field";
 import { CopyButton, Empty, Loading, useLoad } from "./load";
-import { TooltipView } from "./Tooltip";
+import { TooltipView, useTips } from "./Tooltip";
 import { isNotPorted } from "../engine/client";
 import { NotPorted, notPortedTitle } from "./NotPorted";
 
@@ -37,6 +37,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
   const [selected, setSelected] = useState<number | null>(null);
   const [tip, setTip] = useState<TooltipLine[] | null>(null);
   const [text, setText] = useState("");
+  const tips = useTips(rev);
   const [display, setDisplay] = useState<DisplayItem | null>(null);
   const [db, setDb] = useState<{ kind: string; list: Template[] | null } | null>(null);
   const [dbSearch, setDbSearch] = useState("");
@@ -60,6 +61,8 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
   // An opened list is for searching
   const dbInput = useRef<HTMLInputElement>(null);
   useEffect(() => dbInput.current?.focus(), [db?.kind]);
+
+  const itemTip = (id: number, slot?: string) => () => engine.call<{ lines: TooltipLine[] }>("itemTooltip", { id, slot }).then((t) => t.lines);
 
   const byId = useMemo(() => new Map((items?.items ?? []).map((i) => [i.id, i])), [items]);
 
@@ -95,7 +98,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
               {items.slots
                 .filter((s) => s.shown)
                 .map((s) => (
-                  <tr key={s.name}>
+                  <tr key={s.name} {...(s.item ? tips.on(`${s.name}:${s.item}`, itemTip(s.item, s.name)) : {})}>
                     <th>{s.label}</th>
                     <td>
                       <Select
@@ -131,6 +134,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
                   tabIndex={rowTab(n, items.items.findIndex((x) => x.id === selected))}
                   onClick={() => setSelected(i.id)}
                   style={{ color: rarityColor[i.rarity] }}
+                  {...(selected === i.id ? {} : tips.on(`${i.id}`, itemTip(i.id)))}
                 >
                   {i.name}
                 </button>
@@ -172,6 +176,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
                     <button
                       class="row"
                       tabIndex={rowTab(i, 0)}
+                      {...tips.on(t.raw, () => engine.call<{ lines: TooltipLine[] }>("previewItem", { text: t.raw }).then((p) => p.lines))}
                       onClick={async () => {
                         setDb(null);
                         await act("setDisplayItem", { text: t.raw });
@@ -221,6 +226,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
             </>
           )}
         </div>
+        {tips.view}
       </div>
     </Answer.Provider>
   );
