@@ -9,11 +9,17 @@
 //! Every agent step is committed with `Recorder::agent_step` before the
 //! store returns. Without git the files are still written, and there is
 //! no history. Nothing here deletes a build or rewrites its history.
+//!
+//! Other programs may write a build's file too. It is compared with what
+//! was last saved when a build is opened, while it is open and before
+//! every save, and what they wrote is committed as a version of its own
+//! (`Source: outside`) before anything goes over it.
 
-use agent::store::{BuildId, Entry, Owner, Result, Step, Store};
+use agent::store::{BuildId, Entry, Outside, Owner, Result, Step, Store};
 use history::{BUILD_FILE, BuildRepo, Git, Message, Recorder, Source};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The directory of the agents' builds in the builds directory; no user's
 /// build has this name
@@ -27,11 +33,48 @@ pub fn reserved(name: &str) -> bool {
     name == AGENTS_DIR || name == TRASH_DIR
 }
 
+/// How long a file that doesn't look like a whole build is left alone, as
+/// another program may still be writing it
+const UNFINISHED: Duration = Duration::from_secs(2);
+
+/// Labels of the versions other programs made
+const FOUND_OPENING: &str = "changed outside PoB, found when it was opened";
+const FOUND_RUNNING: &str = "changed outside PoB";
+
 pub struct FsStore {
     root: PathBuf,
     git: Option<Git>,
     recorders: HashMap<BuildId, Recorder>,
-    quiet: Option<std::time::Duration>,
+    /// The builds' files as last read or written
+    files: HashMap<BuildId, Known>,
+    /// Outside versions a save went on top of, until they are told
+    overtaken: HashMap<BuildId, (Option<String>, String)>,
+    quiet: Option<Duration>,
+}
+
+/// A build's file as last read or written
+struct Known {
+    bytes: Vec<u8>,
+    stat: Option<Stat>,
+    /// Since when it is seen half written
+    unfinished: Option<(Stat, Instant)>,
+}
+
+/// Tells most changes of a file without reading it
+type Stat = (SystemTime, u64);
+
+fn stat(file: &Path) -> Option<Stat> {
+    let m = std::fs::metadata(file).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// A file's bytes; `None` when there is no such file
+fn read_file(file: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(file) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", file.display())),
+    }
 }
 
 impl FsStore {
@@ -41,6 +84,8 @@ impl FsStore {
             root: root.into(),
             git,
             recorders: HashMap::new(),
+            files: HashMap::new(),
+            overtaken: HashMap::new(),
             quiet: None,
         }
     }
@@ -111,41 +156,178 @@ impl FsStore {
         };
         let mut message = Message::new(source, step.label.clone());
         message.trailers = step.trailers.clone();
-        let file = self.dir(id)?.join(BUILD_FILE);
-        let rec = self.recorder(id)?;
-        if rec.is_enabled() {
-            // A build that has no history yet is committed as it was found
-            // first, so the first step can be undone from it
-            let new = rec
-                .repo()
-                .is_some_and(|r| r.head().ok().flatten().is_none());
-            if new && let Ok(found) = std::fs::read_to_string(&file) {
-                let label = if step.user {
+        self.found_before_saving(id)?;
+        if self.git.is_some() {
+            self.as_found(
+                id,
+                if step.user {
                     "as found before the import"
                 } else {
                     "as found before the first agent step"
-                };
-                rec.user_edit(found, label);
-            }
-            // Writes build.xml and commits it
-            return rec
+                },
+            )?;
+            // Commits it, then writes build.xml
+            let version = self
+                .recorder(id)?
                 .agent_step(xml, &message)
-                .map(|v| v.map(|v| v.as_str().to_string()))
-                .map_err(|e| e.to_string());
+                .map_err(|e| e.to_string())?;
+            self.saved(id, xml)?;
+            return Ok(version.map(|v| v.as_str().to_string()));
         }
         self.write(id, xml)?;
         Ok(None)
     }
 
+    /// A build that has no history yet is committed as it was found first,
+    /// so the first step can be undone from it
+    fn as_found(&mut self, id: &BuildId, label: &str) -> Result<()> {
+        let Some(found) = self.files.get(id).map(|k| k.bytes.clone()) else {
+            return Ok(());
+        };
+        let rec = self.recorder(id)?;
+        if !rec.is_pending()
+            && rec
+                .repo()
+                .is_some_and(|r| r.head().ok().flatten().is_none())
+        {
+            rec.found(found, Message::user(label));
+            // Now: only this process has it once the file changes
+            if let Err(e) = rec.flush() {
+                eprintln!("pob host: {}: the history: {e}", id.name);
+            }
+        }
+        self.keep_held(id)
+    }
+
+    /// Copies what the file holds aside when it is a version found whose
+    /// commit fails, as the next save goes over it
+    fn keep_held(&mut self, id: &BuildId) -> Result<()> {
+        if let (Some(r), Some(k)) = (self.recorders.get(id), self.files.get(id))
+            && r.holds_found(&k.bytes)
+        {
+            self.set_aside(id, &k.bytes)?;
+        }
+        Ok(())
+    }
+
+    /// Reads a build's file and, when another program changed it since it
+    /// was last read or written, commits what it holds as a version of its
+    /// own, after the user's edits that wait. `Some` when a build known
+    /// before changed; the bytes are then in `files`.
+    ///
+    /// A commit that fails is tried again before the next one; until then
+    /// the version waits in memory ([`Recorder::holds_found`]).
+    fn look(&mut self, id: &BuildId) -> Result<Option<Found>> {
+        let file = self.dir(id)?.join(BUILD_FILE);
+        // Before reading: a change in between is seen the next time
+        let now = stat(&file);
+        let Some(bytes) = read_file(&file)? else {
+            return Ok(None);
+        };
+        let known = self.files.get(id);
+        if let Some(k) = known
+            && k.bytes == bytes
+        {
+            self.know(id, bytes, now);
+            return Ok(None);
+        }
+        let before = known.map(|k| k.bytes.clone());
+        let mut found = Found::default();
+        let has_repo = self.dir(id)?.join(".git").exists();
+        // Without a history yet, a build opened is committed as found by
+        // the first save
+        if self.git.is_some() && (has_repo || before.is_some()) {
+            let rec = self.recorder(id)?;
+            found.waiting = rec.has_edits();
+            let empty = rec
+                .repo()
+                .is_some_and(|r| r.head().ok().flatten().is_none());
+            if empty && !rec.is_pending() {
+                match &before {
+                    Some(b) => rec.found(b.clone(), Message::user("as found")),
+                    None => rec.found(bytes.clone(), Message::user("as found")),
+                }
+            }
+            if !empty || before.is_some() {
+                let label = match before {
+                    Some(_) => FOUND_RUNNING,
+                    None => FOUND_OPENING,
+                };
+                rec.found(bytes.clone(), Message::new(Source::Outside, label));
+            }
+            match rec.flush() {
+                Ok(v) => found.commit = v.map(|v| v.as_str().to_string()),
+                Err(e) => eprintln!("pob host: {}: the history: {e}", id.name),
+            }
+        }
+        self.know(id, bytes, now);
+        Ok(before.map(|_| found))
+    }
+
+    fn know(&mut self, id: &BuildId, bytes: impl Into<Vec<u8>>, stat: Option<Stat>) {
+        let known = Known {
+            bytes: bytes.into(),
+            stat,
+            unfinished: None,
+        };
+        self.files.insert(id.clone(), known);
+    }
+
+    /// The build's file holds `xml` now, written by us
+    fn saved(&mut self, id: &BuildId, xml: &str) -> Result<()> {
+        let at = stat(&self.dir(id)?.join(BUILD_FILE));
+        self.know(id, xml, at);
+        Ok(())
+    }
+
+    /// The look before every save: what is found then is overtaken by it
+    fn found_before_saving(&mut self, id: &BuildId) -> Result<()> {
+        if let Some(found) = self.look(id)? {
+            let kept = self.keep_outside(id)?;
+            self.overtaken.insert(id.clone(), (found.commit, kept));
+        }
+        // One told before may still wait for its commit
+        self.keep_held(id)
+    }
+
     /// Writes a build's file, whole, moved into place
-    fn write(&self, id: &BuildId, xml: &str) -> Result<()> {
+    fn write(&mut self, id: &BuildId, xml: &str) -> Result<()> {
         let dir = self.dir(id)?;
         let file = dir.join(BUILD_FILE);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let tmp = dir.join(format!("{BUILD_FILE}.tmp"));
         std::fs::write(&tmp, xml).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))
+        std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
+        self.saved(id, xml)
     }
+
+    /// Copies what a build's file holds beside it, as `outside-<n>.xml`,
+    /// for a version the history can't take; the copy's name
+    fn set_aside(&self, id: &BuildId, bytes: &[u8]) -> Result<String> {
+        let dir = self.dir(id)?;
+        for n in 1.. {
+            let name = format!("outside-{n}.xml");
+            let path = dir.join(&name);
+            match read_file(&path)? {
+                Some(b) if b == bytes => return Ok(name),
+                Some(_) => {}
+                None => {
+                    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                    return Ok(name);
+                }
+            }
+        }
+        unreachable!()
+    }
+}
+
+/// What a look at a build's file found
+#[derive(Default)]
+struct Found {
+    /// Its version in the history, if one was made
+    commit: Option<String>,
+    /// Whether the user's edits still waited to be committed
+    waiting: bool,
 }
 
 impl Store for FsStore {
@@ -194,18 +376,10 @@ impl Store for FsStore {
         if !file.exists() {
             return Err(format!("no build {}", id.name));
         }
-        let rec = self.recorder(id)?;
-        if rec.is_enabled()
-            && !rec.is_pending()
-            && rec
-                .repo()
-                .is_some_and(|r| r.head().ok().flatten().is_none())
-            && let Ok(found) = std::fs::read_to_string(&file)
-        {
-            // As it was found, so the user's first edit can be undone from
-            // the history too
-            rec.user_edit(found, "as found before the first edit");
-            rec.flush().map_err(|e| e.to_string())?;
+        self.found_before_saving(id)?;
+        if self.git.is_some() {
+            // So the user's first edit can be undone from the history too
+            self.as_found(id, "as found before the first edit")?;
         }
         // The file is saved at once; its commit waits for the user's next
         // edits (`Recorder`)
@@ -244,6 +418,64 @@ impl Store for FsStore {
         repo.read(&v).map_err(|e| e.to_string())
     }
 
+    fn open(&mut self, id: &BuildId) -> Result<Option<String>> {
+        // As if it were never seen: compared with the history
+        self.files.remove(id);
+        self.look(id)?;
+        self.read(id)
+    }
+
+    fn outside(&mut self, id: &BuildId) -> Result<Option<Outside>> {
+        let file = self.dir(id)?.join(BUILD_FILE);
+        let now = stat(&file);
+        let Some(known) = self.files.get_mut(id) else {
+            return Ok(None);
+        };
+        let Some(at) = now else { return Ok(None) };
+        if known.stat == now {
+            return Ok(None);
+        }
+        if !read_file(&file)?.is_some_and(|b| looks_whole(&b)) {
+            // Another program may still be writing it
+            match known.unfinished {
+                Some((s, since)) if s == at && since.elapsed() >= UNFINISHED => {}
+                Some((s, _)) if s == at => return Ok(None),
+                _ => {
+                    known.unfinished = Some((at, Instant::now()));
+                    return Ok(None);
+                }
+            }
+        }
+        let Some(found) = self.look(id)? else {
+            return Ok(None);
+        };
+        let known = &self.files[id];
+        Ok(Some(Outside {
+            xml: String::from_utf8(known.bytes.clone()).ok(),
+            commit: found.commit,
+            waiting: found.waiting,
+        }))
+    }
+
+    fn keep_outside(&mut self, id: &BuildId) -> Result<String> {
+        let Some(known) = self.files.get(id) else {
+            return Ok("in the history".into());
+        };
+        let in_history = self
+            .recorders
+            .get(id)
+            .is_some_and(|r| r.is_enabled() && !r.holds_found(&known.bytes));
+        if in_history {
+            return Ok("in the history".into());
+        }
+        let name = self.set_aside(id, &known.bytes)?;
+        Ok(format!("in {name} beside the build's file"))
+    }
+
+    fn overtaken(&mut self, id: &BuildId) -> Option<(Option<String>, String)> {
+        self.overtaken.remove(id)
+    }
+
     fn closed(&mut self, id: &BuildId) {
         if let Err(e) = self.release(id) {
             eprintln!("pob host: {}: the history: {e}", id.name);
@@ -274,6 +506,8 @@ impl FsStore {
     /// Commits a build's waiting edits now and forgets its recorder (its
     /// directory is moved, say)
     pub fn release(&mut self, id: &BuildId) -> Result<()> {
+        self.files.remove(id);
+        self.overtaken.remove(id);
         match self.recorders.remove(id) {
             Some(r) => r.close().map(|_| ()).map_err(|e| e.to_string()),
             None => Ok(()),
@@ -282,7 +516,7 @@ impl FsStore {
 
     /// Waits `quiet` before committing the user's edits of builds opened
     /// from now on (tests)
-    pub fn set_quiet(&mut self, quiet: std::time::Duration) {
+    pub fn set_quiet(&mut self, quiet: Duration) {
         self.quiet = Some(quiet);
     }
 
@@ -388,6 +622,11 @@ impl FsStore {
     pub fn build_repo(&mut self, id: &BuildId) -> Result<Option<BuildRepo>> {
         self.repo(id)
     }
+}
+
+/// Whether a build's file ends as one does; one being written doesn't
+fn looks_whole(bytes: &[u8]) -> bool {
+    bytes.trim_ascii_end().ends_with(b"</PathOfBuilding>")
 }
 
 /// The bytes under a directory

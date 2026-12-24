@@ -1,4 +1,5 @@
-//! One host per builds directory: what `pob` does on one a host has
+//! `pob history` beside others that write a build: a host that has the
+//! builds directory, another program
 
 use host::local;
 use host::lock::BuildsLock;
@@ -70,5 +71,39 @@ fn a_second_host_and_history_commands_are_refused() {
     drop(held);
     let o = history(&rf, &["commit", v2]);
     assert!(o.status.success(), "{}", err(&o));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn history_commands_keep_what_another_program_wrote() {
+    if history::Git::find().is_none() {
+        eprintln!("no git: skipped");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("pob-cli-found-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let rf = dir.join("RF");
+    std::fs::create_dir_all(&dir).unwrap();
+    let xml = dir.join("new.xml");
+    let (xml, file) = (xml.to_str().unwrap(), rf.join("build.xml"));
+    let commit = |text: &str| {
+        std::fs::write(xml, text).unwrap();
+        assert!(history(&rf, &["commit", xml]).status.success());
+    };
+    commit("<PathOfBuilding>1</PathOfBuilding>");
+    std::fs::write(&file, "<PathOfBuilding>theirs</PathOfBuilding>").unwrap();
+    commit("<PathOfBuilding>2</PathOfBuilding>");
+    std::fs::write(&file, "<PathOfBuilding>theirs too</PathOfBuilding>").unwrap();
+    // The version `HEAD~2` names before anything is added: the first
+    assert!(history(&rf, &["restore", "HEAD~2"]).status.success());
+    let held: Vec<String> = (0..5)
+        .map(|n| history(&rf, &["show", &format!("HEAD~{n}")]).stdout)
+        .map(|o| String::from_utf8(o).unwrap())
+        .map(|x| {
+            x.replace("<PathOfBuilding>", "")
+                .replace("</PathOfBuilding>", "")
+        })
+        .collect();
+    assert_eq!(held, ["1", "theirs too", "2", "theirs", "1"]);
     let _ = std::fs::remove_dir_all(&dir);
 }

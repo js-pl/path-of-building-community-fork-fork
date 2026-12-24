@@ -156,11 +156,14 @@ impl<'d> Host<'d> {
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
             self.agent.poll();
+            // What other programs wrote to the open builds
+            self.agent.look_outside();
             for (id, r) in self.agent.store_mut().tick() {
                 if let Err(e) = r {
                     eprintln!("pob host: {}: the history: {e}", ui_name(&id));
                 }
             }
+            self.broadcast();
         }
         self.agent.store_mut().close();
     }

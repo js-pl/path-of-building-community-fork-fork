@@ -15,6 +15,8 @@ const MAX_LABELS: usize = 30;
 ///
 /// - an agent's step is committed before [`Recorder::agent_step`] returns,
 ///   so a crash never loses it;
+/// - what another program wrote to the build's file is committed as its own
+///   version ([`Recorder::found`]), in the order things happened;
 /// - the user's edits are held and committed together once [`QUIET`]
 ///   passes without another ([`Recorder::tick`]), before any agent step
 ///   (so the agent's commits stay its own), and on [`Recorder::close`] or
@@ -26,14 +28,42 @@ const MAX_LABELS: usize = 30;
 pub struct Recorder {
     repo: Option<BuildRepo>,
     quiet: Duration,
-    pending: Option<Pending>,
+    /// What waits to be committed, oldest first
+    pending: Vec<Pending>,
 }
 
 #[derive(Debug)]
 struct Pending {
-    xml: String,
-    labels: Vec<String>,
-    last: Instant,
+    build: Vec<u8>,
+    what: What,
+}
+
+#[derive(Debug)]
+enum What {
+    /// The user's edits, coalesced: their labels, and when the last was made
+    Edits { labels: Vec<String>, last: Instant },
+    /// A version of its own, due at once
+    Found(Message),
+}
+
+impl Pending {
+    fn message(&self) -> Message {
+        let labels = match &self.what {
+            What::Found(m) => return m.clone(),
+            What::Edits { labels, .. } => labels,
+        };
+        if let [one] = labels.as_slice() {
+            return Message::user(one.clone());
+        }
+        let mut message = Message::user(format!("{} edits", labels.len()));
+        message.body = labels.iter().take(MAX_LABELS).cloned().collect();
+        if labels.len() > MAX_LABELS {
+            message
+                .body
+                .push(format!("and {} more", labels.len() - MAX_LABELS));
+        }
+        message
+    }
 }
 
 impl Recorder {
@@ -42,7 +72,7 @@ impl Recorder {
         Recorder {
             repo,
             quiet: QUIET,
-            pending: None,
+            pending: Vec::new(),
         }
     }
 
@@ -61,33 +91,77 @@ impl Recorder {
         self.repo.as_ref()
     }
 
-    /// The user changed the build to `xml`; `label` is the undo step's.
-    /// Runs no git: the edit is committed later, with the ones after it.
+    /// The user changed the build to `xml`, which the caller saved in the
+    /// build's file; `label` is the undo step's. Runs no git: the edit is
+    /// committed later, with the ones after it.
     pub fn user_edit(&mut self, xml: impl Into<String>, label: impl Into<String>) {
         if self.repo.is_none() {
             return;
         }
-        let label = label.into();
-        let p = self.pending.get_or_insert_with(|| Pending {
-            xml: String::new(),
-            labels: Vec::new(),
-            last: Instant::now(),
-        });
-        p.xml = xml.into();
-        if p.labels.last() != Some(&label) {
-            p.labels.push(label);
+        let (build, label) = (xml.into().into_bytes(), label.into());
+        if let Some(Pending {
+            build: b,
+            what: What::Edits { labels, last },
+        }) = self.pending.last_mut()
+        {
+            *b = build;
+            if labels.last() != Some(&label) {
+                labels.push(label);
+            }
+            *last = Instant::now();
+            return;
         }
-        p.last = Instant::now();
+        self.pending.push(Pending {
+            build,
+            what: What::Edits {
+                labels: vec![label],
+                last: Instant::now(),
+            },
+        });
+    }
+
+    /// The build's file was found to be `build`, which nobody recorded:
+    /// a version of its own, after what waits already and before whatever
+    /// comes next. [`Recorder::flush`] commits it.
+    pub fn found(&mut self, build: impl Into<Vec<u8>>, message: Message) {
+        if self.repo.is_some() {
+            self.pending.push(Pending {
+                build: build.into(),
+                what: What::Found(message),
+            });
+        }
+    }
+
+    /// Whether anything waits to be committed
+    pub fn is_pending(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     /// Whether the user's edits wait to be committed
-    pub fn is_pending(&self) -> bool {
-        self.pending.is_some()
+    pub fn has_edits(&self) -> bool {
+        self.pending
+            .iter()
+            .any(|p| matches!(p.what, What::Edits { .. }))
     }
 
-    /// When [`Recorder::tick`] commits the edits waiting, if any wait
+    /// Whether `build` waits to be committed as a version found
+    /// ([`Recorder::found`]): only this process has it, should the file
+    /// change
+    pub fn holds_found(&self, build: &[u8]) -> bool {
+        self.pending
+            .iter()
+            .any(|p| matches!(p.what, What::Found(_)) && p.build == build)
+    }
+
+    /// When [`Recorder::tick`] commits what waits, if anything does
     pub fn due(&self) -> Option<Instant> {
-        self.pending.as_ref().map(|p| p.last + self.quiet)
+        self.pending
+            .iter()
+            .map(|p| match &p.what {
+                What::Edits { last, .. } => *last + self.quiet,
+                What::Found(_) => Instant::now(),
+            })
+            .min()
     }
 
     /// Commits the user's edits if [`QUIET`] passed since the last one;
@@ -99,31 +173,20 @@ impl Recorder {
         }
     }
 
-    /// Commits the user's edits waiting, now
+    /// Commits what waits, now, in order; the last version made. What
+    /// can't be committed keeps waiting, so the next flush tries again.
     pub fn flush(&mut self) -> Result<Option<Version>> {
-        let (Some(repo), Some(p)) = (&self.repo, self.pending.take()) else {
+        let Some(repo) = &self.repo else {
             return Ok(None);
         };
-        let mut message = match p.labels.as_slice() {
-            [one] => Message::user(one.clone()),
-            labels => Message::user(format!("{} edits", labels.len())),
-        };
-        if p.labels.len() > 1 {
-            message.body = p.labels.iter().take(MAX_LABELS).cloned().collect();
-            if p.labels.len() > MAX_LABELS {
-                message
-                    .body
-                    .push(format!("and {} more", p.labels.len() - MAX_LABELS));
+        let mut made = None;
+        while let Some(p) = self.pending.first() {
+            if let Some(v) = repo.record(&p.build, &p.message())? {
+                made = Some(v);
             }
+            self.pending.remove(0);
         }
-        match repo.commit(&p.xml, &message) {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                // Kept, so the next flush tries again
-                self.pending = Some(p);
-                Err(e)
-            }
-        }
+        Ok(made)
     }
 
     /// An agent changed the build to `xml`: the user's edits waiting are

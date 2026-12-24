@@ -411,6 +411,9 @@ and records nothing, and the UI says so.
   without a change, before any agent step (so the agent's commits stay
   separate), and on close. A crash loses at most those seconds of the
   user's clicks.
+- **Changes made outside PoB**, by another program or before a crash, get
+  a commit of their own (`Source: outside`), so an agent's commit never
+  holds them ([history.md](history.md)).
 - **The history only grows.** The host never resets, rebases or
   force-pushes. Restoring a version is a new commit on top, so a restore
   can be undone too.
@@ -721,8 +724,9 @@ step and commit, taken by `apply` and `eval`.
   (`compareImport`) puts the build beside this one for the Compare tab:
   no change of the build, so no step, and not saved with it.
 - **Change events.** `{"event": "change", "build", "version", "label",
-  "source", "commit"}`, `source` being `user` or `agent <connection>`,
-  sent to every client after each message the engine thread handles, so
+  "source", "commit"}`, `source` being `user`, `agent <connection>` or
+  `outside` (another program changed the build's file; the UI shows a
+  notice), sent to every client after each message the engine thread handles, so
   they come in version order and after the answer to the request that
   made them (the answer carries the build's `version`, so a client skips
   its own). They are the entries of `changes_since`. The UI re-renders on

@@ -1,0 +1,419 @@
+//! Builds changed by something other than the running host: another
+//! program, an earlier run that crashed, a run without a history. None of
+//! their versions may go missing, and none is an agent's.
+
+use agent::{BuildId, Grant, Step, Store};
+use history::Git;
+use host::FsStore;
+use host::ui::{Host, Msg};
+use serde_json::{Value as J, json};
+use session::typed::TypedData;
+use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, mpsc};
+use std::time::Duration;
+
+fn data() -> &'static TypedData {
+    static DATA: OnceLock<TypedData> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let src =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../upstream/PathOfBuilding/src");
+        TypedData::from_source(&src).unwrap()
+    })
+}
+
+/// A builds directory with the build `RF`
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let d = std::env::temp_dir().join(format!("pob-outside-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("RF")).unwrap();
+        let xml = std::fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/generated/gen-0003.xml"),
+        )
+        .unwrap();
+        std::fs::write(d.join("RF/build.xml"), xml).unwrap();
+        Dir(d)
+    }
+
+    fn file(&self) -> PathBuf {
+        self.0.join("RF/build.xml")
+    }
+
+    fn xml(&self) -> String {
+        std::fs::read_to_string(self.file()).unwrap()
+    }
+
+    /// Another program sets the level in the file; the file it writes
+    fn set_level(&self, level: u32) -> String {
+        let xml = self.xml();
+        let at = xml.find("<Build ").unwrap();
+        let at = at + xml[at..].find(" level=\"").unwrap() + 8;
+        let end = at + xml[at..].find('"').unwrap();
+        let new = format!("{}{level}{}", &xml[..at], &xml[end..]);
+        std::fs::write(self.file(), &new).unwrap();
+        new
+    }
+
+    /// The history, oldest first: who made a version and what it holds
+    fn versions(&self) -> Vec<(String, String)> {
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .arg("-C")
+                .arg(self.0.join("RF"))
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{args:?}: {o:?}");
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        };
+        git(&[
+            "log",
+            "--reverse",
+            "--format=%H|%(trailers:key=Source,valueonly,separator=%x2c)",
+        ])
+        .lines()
+        .map(|l| {
+            let (v, source) = l.split_once('|').unwrap();
+            (
+                source.to_string(),
+                git(&["cat-file", "blob", &format!("{v}:build.xml")]),
+            )
+        })
+        .collect()
+    }
+
+    fn sources(&self) -> Vec<String> {
+        self.versions().into_iter().map(|(s, _)| s).collect()
+    }
+
+    fn holds(&self, xml: &str) -> bool {
+        self.versions().iter().any(|(_, x)| x == xml)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A host on the directory with one web app client showing `RF`
+struct Run {
+    h: Host<'static>,
+    out: mpsc::Receiver<host::ws::Out>,
+}
+
+impl Run {
+    fn new(dir: &Dir, git: Option<Git>) -> Run {
+        let mut store = FsStore::new(&dir.0, git);
+        // The user's edits wait until something else commits them
+        store.set_quiet(Duration::from_secs(3600));
+        let mut h = Host::new(data(), store);
+        h.default_build = Some("RF".into());
+        let (tx, out) = mpsc::channel();
+        h.handle(Msg::Open { client: 1, out: tx });
+        Run { h, out }
+    }
+
+    fn agent(&mut self, req: J) -> J {
+        let grant = Grant::new("claude", "claude-1").with_build("RF");
+        let (reply, answer) = mpsc::channel();
+        self.h.handle(Msg::Agent(host::control::Call {
+            grant,
+            line: req.to_string(),
+            reply,
+            progress: false,
+        }));
+        serde_json::from_str(&answer.recv().unwrap()).unwrap()
+    }
+
+    /// The user sets the level in the web app
+    fn user_level(&mut self, level: u32) {
+        let text = json!({ "id": 1, "req": { "cmd": "control", "path": "build.characterLevel", "text": level.to_string() } });
+        self.h.handle(Msg::Ui {
+            client: 1,
+            text: text.to_string(),
+        });
+    }
+
+    /// What the host does between messages
+    fn look(&mut self) {
+        self.h.agent.look_outside();
+        self.h.handle(Msg::Stop);
+    }
+
+    fn level(&mut self) -> J {
+        let r = self.agent(json!({ "verb": "summary" }));
+        assert!(r.get("ok").is_some(), "{r}");
+        r["ok"]["level"].clone()
+    }
+
+    /// The outside changes the client was told of
+    fn told(&mut self) -> Vec<String> {
+        let mut v = Vec::new();
+        while let Ok(o) = self.out.try_recv() {
+            if let host::ws::Out::Text(t) = o {
+                let m: J = serde_json::from_str(&t).unwrap();
+                if m["event"] == "change" && m["source"] == "outside" {
+                    v.push(m["label"].as_str().unwrap().to_string());
+                }
+            }
+        }
+        v
+    }
+}
+
+fn git() -> Option<Git> {
+    let g = Git::find();
+    if g.is_none() {
+        eprintln!("no git: skipped");
+    }
+    g
+}
+
+fn step() -> Step {
+    Step {
+        label: "a step".into(),
+        agent: "t".into(),
+        restore: false,
+        redo: false,
+        user: false,
+        trailers: vec![],
+    }
+}
+
+#[test]
+fn edited_while_the_host_was_stopped() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("stopped");
+    let mut r = Run::new(&dir, Some(git.clone()));
+    r.agent(json!({ "verb": "set_level", "level": 60 }));
+    r.h.agent.store_mut().close();
+    drop(r);
+    let theirs = dir.set_level(61);
+
+    let mut r = Run::new(&dir, Some(git));
+    assert_eq!(r.level(), 61);
+    r.agent(json!({ "verb": "set_level", "level": 62 }));
+    assert_eq!(
+        dir.sources(),
+        ["user", "agent claude", "outside", "agent claude"]
+    );
+    assert_eq!(dir.versions()[2].1, theirs);
+}
+
+#[test]
+fn edited_while_the_host_runs() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("running");
+    let mut r = Run::new(&dir, Some(git));
+    let a = r.agent(json!({ "verb": "set_level", "level": 60 }));
+    let version = a["ok"]["version"].clone();
+    r.told();
+    let theirs = dir.set_level(61);
+    // An edit planned on the build before it is refused
+    let a = r.agent(json!({ "verb": "set_level", "level": 70, "expect": version }));
+    assert!(
+        a["error"].as_str().unwrap().contains("the build changed"),
+        "{a}"
+    );
+    assert_eq!(r.told(), ["changed outside PoB"]);
+    assert_eq!(r.level(), 61);
+    r.agent(json!({ "verb": "set_level", "level": 62 }));
+    assert_eq!(
+        dir.sources(),
+        ["user", "agent claude", "outside", "agent claude"]
+    );
+    assert_eq!(dir.versions()[2].1, theirs);
+    // It is a step to undo as any other
+    r.agent(json!({ "verb": "undo" }));
+    assert_eq!(r.level(), 61);
+    r.agent(json!({ "verb": "undo" }));
+    assert_eq!(r.level(), 60);
+}
+
+#[test]
+fn edited_while_the_users_edits_wait() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("waiting");
+    let mut r = Run::new(&dir, Some(git));
+    r.user_level(60);
+    let ours = dir.xml();
+    r.told();
+    let theirs = dir.set_level(61);
+    r.look();
+    // Theirs is kept, ours stays the build
+    assert_eq!(dir.versions()[1].1, ours);
+    assert_eq!(dir.versions()[2].1, theirs);
+    assert_eq!(dir.xml(), ours);
+    assert_eq!(r.level(), 60);
+    let told = r.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("that version is in the history"),
+        "{told:?}"
+    );
+    r.h.agent.store_mut().close();
+    assert_eq!(dir.sources(), ["user", "user", "outside", "user"]);
+    assert_eq!(dir.versions()[3].1, ours);
+}
+
+#[test]
+fn a_crash_with_the_users_edits_waiting() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("crash");
+    let mut r = Run::new(&dir, Some(git.clone()));
+    r.user_level(60);
+    let ours = dir.xml();
+    // Nothing is flushed, as when the process is killed
+    std::mem::forget(r);
+
+    let mut r = Run::new(&dir, Some(git));
+    r.agent(json!({ "verb": "set_level", "level": 62 }));
+    assert_eq!(dir.sources(), ["user", "outside", "agent claude"]);
+    assert_eq!(dir.versions()[1].1, ours);
+}
+
+#[test]
+fn a_file_that_is_no_build() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("broken");
+    let mut r = Run::new(&dir, Some(git));
+    r.agent(json!({ "verb": "set_level", "level": 60 }));
+    r.told();
+    let broken = "<Other></Other>\n</PathOfBuilding>";
+    std::fs::write(dir.file(), broken).unwrap();
+    r.look();
+    let told = r.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("can't be loaded"), "{told:?}");
+    assert_eq!(r.level(), 60);
+    // Half a file is given time to be finished ...
+    let half = "<PathOfBuilding><Build lev";
+    std::fs::write(dir.file(), half).unwrap();
+    r.look();
+    assert_eq!(r.told(), Vec::<String>::new());
+    // ... unless something is about to go over it
+    r.agent(json!({ "verb": "set_level", "level": 62 }));
+    assert_eq!(r.told().len(), 1);
+    assert_eq!(r.level(), 62);
+    let v = dir.versions();
+    assert_eq!(v[2], ("outside".into(), broken.into()));
+    assert_eq!(v[3], ("outside".into(), half.into()));
+    assert_eq!(v[4].0, "agent claude");
+    // Not even text
+    std::fs::write(dir.file(), b"\xff\xfe</PathOfBuilding>").unwrap();
+    r.agent(json!({ "verb": "set_level", "level": 63 }));
+    assert_eq!(dir.sources()[5..], ["outside", "agent claude"]);
+}
+
+#[test]
+fn without_a_history_nothing_is_overwritten_unseen() {
+    let dir = Dir::new("off");
+    let mut r = Run::new(&dir, None);
+    r.user_level(60);
+    dir.set_level(61);
+    assert_eq!(r.level(), 61);
+    let broken = "no build </PathOfBuilding>";
+    std::fs::write(dir.file(), broken).unwrap();
+    r.look();
+    let told = r.told();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told[1].contains("outside-1.xml"), "{told:?}");
+    r.user_level(62);
+    assert_eq!(r.level(), 62);
+    assert_eq!(
+        std::fs::read_to_string(dir.0.join("RF/outside-1.xml")).unwrap(),
+        broken
+    );
+}
+
+#[test]
+fn the_history_was_off_for_a_while() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("paused");
+    let mut r = Run::new(&dir, Some(git.clone()));
+    r.agent(json!({ "verb": "set_level", "level": 60 }));
+    drop(r);
+    let mut r = Run::new(&dir, None);
+    r.user_level(61);
+    let between = dir.xml();
+    drop(r);
+    let mut r = Run::new(&dir, Some(git));
+    r.agent(json!({ "verb": "set_level", "level": 62 }));
+    assert_eq!(dir.versions()[2], ("outside".into(), between));
+    assert_eq!(dir.sources()[3], "agent claude");
+}
+
+#[test]
+fn edited_an_instant_before_a_save() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("instant");
+    let id = BuildId::user("RF");
+    let mut store = FsStore::new(&dir.0, Some(git));
+    let xml = store.open(&id).unwrap().unwrap();
+    store.commit(&id, &format!("{xml} "), &step()).unwrap();
+    assert_eq!(store.overtaken(&id), None);
+    // No look in between: the save itself finds it
+    let theirs = dir.set_level(61);
+    store.commit(&id, &format!("{xml}  "), &step()).unwrap();
+    assert!(dir.holds(&theirs));
+    assert_eq!(dir.sources(), ["user", "agent t", "outside", "agent t"]);
+    assert!(store.overtaken(&id).is_some());
+    let theirs = dir.set_level(62);
+    store.user_edit(&id, &xml, "edit").unwrap();
+    assert!(dir.holds(&theirs));
+    assert_eq!(dir.xml(), xml);
+}
+
+#[test]
+fn edited_while_the_build_was_closed() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("closed");
+    let mut r = Run::new(&dir, Some(git));
+    let a = r.agent(json!({ "verb": "set_level", "level": 60 }));
+    let version = a["ok"]["version"].clone();
+    // Idle, and another build opened
+    r.h.handle(Msg::Close { client: 1 });
+    r.h.agent.set_max_open(1);
+    r.agent(json!({ "verb": "copy", "name": "x" }));
+    r.agent(json!({ "verb": "set_level", "build": "agent/x", "level": 5 }));
+    assert_eq!(r.h.agent.open_builds().len(), 1);
+    assert_ne!(r.h.agent.open_builds()[0], BuildId::user("RF"));
+    let theirs = dir.set_level(61);
+    let a = r.agent(json!({ "verb": "set_level", "level": 70, "expect": version }));
+    assert!(a["error"].is_string(), "{a}");
+    assert!(dir.holds(&theirs));
+}
+
+/// The commits an index left behind can't take are made later, and the
+/// other program's file isn't lost meanwhile
+#[test]
+fn a_failing_history_loses_no_outside_version() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("failing");
+    let mut r = Run::new(&dir, Some(git));
+    r.agent(json!({ "verb": "set_level", "level": 60 }));
+    let lock = Path::new(&dir.0).join("RF/.git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    let theirs = dir.set_level(61);
+    r.look();
+    assert_eq!(r.level(), 61);
+    r.user_level(62);
+    assert_eq!(r.level(), 62);
+    if !dir.holds(&theirs) {
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("RF/outside-1.xml")).unwrap(),
+            theirs
+        );
+    }
+    std::fs::remove_file(&lock).unwrap();
+    r.h.agent.store_mut().close();
+    assert_eq!(
+        dir.sources(),
+        ["user", "agent claude", "outside", "user"],
+        "each a version of its own once git works again"
+    );
+}
