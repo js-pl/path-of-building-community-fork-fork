@@ -3,6 +3,7 @@ import { useState } from "preact/hooks";
 import type { StatRow } from "../engine/types";
 import { ColorText, stripColors } from "./ColorText";
 import { ControlView } from "./Control";
+import { Answer } from "./Field";
 
 const order: [string, string?][] = [
   ["build.characterLevel", "Level"],
@@ -50,9 +51,11 @@ export function Sidebar({ state, setControl }: TabProps) {
           <ColorText text={state.pointsText ?? `${state.points.used} points`} />
         </div>
         <div class="sidebar-controls">
-          {order.map(([path, label]) => (
-            <ControlView key={path} path={path} c={state.controls[path]} set={setControl} label={label} />
-          ))}
+          <Answer.Provider value={state}>
+            {order.map(([path, label]) => (
+              <ControlView key={path} path={path} c={state.controls[path]} set={setControl} label={label} />
+            ))}
+          </Answer.Provider>
         </div>
         <table class="stats">
           <tbody>

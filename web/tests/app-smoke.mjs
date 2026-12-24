@@ -148,14 +148,61 @@ async function tree(page, touch) {
   await page.waitForFunction((t) => document.querySelector(".points").textContent !== t, before, { timeout: 30_000 });
 }
 
+// What the app says when there is nothing to show, while the engine works
+// and when it fails
+async function states(page) {
+  await page.getByRole("tab", { name: "Config" }).click();
+  const search = page.getByLabel("Search options");
+  await search.fill("no such option");
+  await page.getByText("No option matches").waitFor();
+  await search.fill("");
+
+  // A pick stays picked while the engine calculates: every value the
+  // drop-down shows from the change on is the new one
+  const seen = await page.evaluate(async () => {
+    const label = [...document.querySelectorAll(".config-section label")].find((l) => l.textContent.startsWith("Bandit quest"));
+    const select = label.querySelector("select");
+    const to = [...select.options].find((o) => o.value !== select.value).value;
+    select.value = to;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const seen = new Set();
+    for (const end = performance.now() + 1500; performance.now() < end; ) {
+      seen.add(select.value === to);
+      await new Promise(requestAnimationFrame);
+    }
+    return [...seen];
+  });
+  assert.deepEqual(seen, [true]);
+
+  // Several edits in a row end on the last one
+  const level = page.getByLabel("Level", { exact: true }).first();
+  for (const l of ["70", "71", "72"]) {
+    await level.fill(l);
+    await level.press("Enter");
+  }
+  await page.waitForFunction(() => !document.querySelector(".busy-bar.shown"));
+  await page.waitForTimeout(1000);
+  assert.equal(await level.inputValue(), "72");
+}
+
+async function noEngine(browser) {
+  const page = await browser.newPage();
+  await page.route("**/engine.wasm", (r) => r.abort());
+  await page.goto(url);
+  await page.getByText("The engine did not start.").waitFor({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Try again" }).waitFor();
+}
+
 const browser = await chromium.launch();
 try {
   await Promise.all([
+    noEngine(browser),
     (async () => {
       const page = await open(browser, { viewport: { width: 1440, height: 900 } });
       await layout(page, 1440);
       await keyboard(page);
       await tree(page, false);
+      await states(page);
     })(),
     (async () => {
       const page = await open(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -169,7 +216,7 @@ try {
       await tree(page, true);
     })(),
   ]);
-  console.log("ok: every tab fits at desktop and phone width, and the keyboard works them");
+  console.log("ok: every tab fits at desktop and phone width, the keyboard works them, and failures show");
 } finally {
   await browser.close();
   server.close();

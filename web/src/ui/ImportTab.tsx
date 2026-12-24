@@ -7,6 +7,7 @@ import type { TabProps } from "../app";
 import { engine } from "../app";
 import type { Engine } from "../engine/client";
 import { type Import, readImport } from "../engine/importCode";
+import { CopyButton, Empty } from "./load";
 import { type Choice, ConfirmDialog } from "./Dialog";
 
 type ImportArgs = (Import & { valid: true })["args"];
@@ -45,7 +46,7 @@ export async function loadFromHash(e: Engine): Promise<boolean> {
 type Mode = "this" | "new";
 type Loaded = { error?: string; note?: string };
 
-export function ImportTab({ act, state, openTab }: TabProps) {
+export function ImportTab({ act, state, rev, openTab }: TabProps) {
   const [input, setInput] = useState("");
   // An opened .xml file takes the place of the pasted text
   const [file, setFile] = useState<{ name: string; text: string } | null>(null);
@@ -59,6 +60,8 @@ export function ImportTab({ act, state, openTab }: TabProps) {
   const [name, setName] = useState(state.name);
 
   useEffect(() => setName(state.name), [state.name]);
+  // A code is of the build as it was
+  useEffect(() => setCode(""), [rev]);
 
   const text = file?.text ?? input;
   useEffect(() => {
@@ -230,24 +233,15 @@ export function ImportTab({ act, state, openTab }: TabProps) {
         <h3>Export</h3>
         <div class="buttons">
           <button onClick={exportCode}>Generate build code</button>
-          <button
-            onClick={async () => {
-              const c = code || (await exportCode());
-              await navigator.clipboard?.writeText(c);
-            }}
-          >
-            Copy code
-          </button>
-          <button
-            onClick={async () => {
-              const c = code || (await exportCode());
-              const url = `${location.origin}${location.pathname}#build=${encodeURIComponent(c)}`;
+          <CopyButton label="Copy code" text={exportCode} />
+          <CopyButton
+            label="Copy link"
+            text={async () => {
+              const url = `${location.origin}${location.pathname}#build=${encodeURIComponent(await exportCode())}`;
               history.replaceState(null, "", url);
-              await navigator.clipboard?.writeText(url);
+              return url;
             }}
-          >
-            Copy link
-          </button>
+          />
           <button onClick={downloadXml}>Download .xml</button>
         </div>
         {code ? <textarea rows={4} readOnly value={code} /> : null}
@@ -255,9 +249,10 @@ export function ImportTab({ act, state, openTab }: TabProps) {
       <section>
         <h3>Builds saved in this browser</h3>
         <div class="buttons">
-          <input type="text" value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+          <input type="text" aria-label="Name" value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
           <button onClick={() => void saveHere()}>Save current build</button>
         </div>
+        {saved.length ? null : <Empty>None yet.</Empty>}
         <ul class="saved">
           {saved.map((s) => (
             <li key={s.name}>

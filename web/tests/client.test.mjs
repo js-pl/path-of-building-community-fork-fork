@@ -106,6 +106,7 @@ test("a page the host served uses its WebSocket", async () => {
   const waiting = e.call("state");
   await tick();
   ws.onclose();
+  assert.deepEqual(events.at(-1), { event: "closed" });
   await assert.rejects(waiting, EngineError);
   await assert.rejects(e.call("state"), EngineError);
 });
