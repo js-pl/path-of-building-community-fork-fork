@@ -123,7 +123,7 @@ impl<'d, S: Store> Agent<'d, S> {
         self.with_open(id, |agent, o| {
             let mut out = Map::new();
             out.insert("build".into(), json!(name));
-            out.insert("version".into(), json!(o.version));
+            out.insert("version".into(), json!(o.version.name()));
             let mut slot = slot.map(String::from);
             if let Some(s) = &slot {
                 let slots = item_slots(&mut o.session)?;

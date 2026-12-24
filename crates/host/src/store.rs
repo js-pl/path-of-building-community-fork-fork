@@ -58,6 +58,8 @@ pub struct FsStore {
     root: PathBuf,
     git: Option<Git>,
     recorders: HashMap<BuildId, Recorder>,
+    /// Commits of builds since closed, not yet taken ([`Store::made`])
+    made: HashMap<BuildId, Vec<(String, u64)>>,
     /// The builds' files as last read or written
     files: HashMap<BuildId, Known>,
     /// Outside versions a save went on top of, until they are told
@@ -115,6 +117,7 @@ impl FsStore {
             root: root.into(),
             git,
             recorders: HashMap::new(),
+            made: HashMap::new(),
             files: HashMap::new(),
             overtaken: HashMap::new(),
             failing: BTreeMap::new(),
@@ -380,6 +383,12 @@ struct Found {
     waiting: bool,
 }
 
+/// Commits as [`Store::made`] gives them
+fn hashed(made: Vec<(history::Version, Vec<u8>)>) -> impl Iterator<Item = (String, u64)> {
+    made.into_iter()
+        .map(|(v, b)| (v.as_str().to_string(), agent::content_hash(&b)))
+}
+
 impl Store for FsStore {
     fn list(&self, owner: &Owner) -> Result<Vec<String>> {
         let dir = self.owner_dir(owner);
@@ -419,6 +428,27 @@ impl Store for FsStore {
             return Err(format!("no build {}", id.name));
         }
         self.save(id, xml, step)
+    }
+
+    fn head(&mut self, id: &BuildId) -> Option<String> {
+        if !self.dir(id).ok()?.join(".git").exists() {
+            return None;
+        }
+        // What the file holds was committed when it was opened, or waits
+        let rec = self.recorder(id).ok()?;
+        if rec.is_pending() {
+            return None;
+        }
+        let v = rec.repo()?.head().ok()??;
+        Some(v.as_str().to_string())
+    }
+
+    fn made(&mut self, id: &BuildId) -> Vec<(String, u64)> {
+        let mut made = self.made.remove(id).unwrap_or_default();
+        if let Some(r) = self.recorders.get_mut(id) {
+            made.extend(hashed(r.take_made()));
+        }
+        made
     }
 
     fn pending(&self, id: &BuildId) -> bool {
@@ -664,6 +694,10 @@ impl FsStore {
             return Ok(());
         };
         let made = r.flush().map(|_| ()).map_err(|e| e.to_string());
+        self.made
+            .entry(id.clone())
+            .or_default()
+            .extend(hashed(r.take_made()));
         if made.is_err() {
             let held: Vec<Vec<u8>> = r.held().map(<[u8]>::to_vec).collect();
             r.forget();

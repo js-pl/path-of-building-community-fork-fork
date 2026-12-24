@@ -101,6 +101,16 @@ pub trait Store {
     fn pending(&self, _id: &BuildId) -> bool {
         false
     }
+    /// The commit that holds the build as it is, if one does
+    fn head(&mut self, _id: &BuildId) -> Option<String> {
+        None
+    }
+    /// The commits made of a build since the last call, oldest first, each
+    /// with its content's [`crate::content_hash`]: the user's edits are
+    /// committed some time after they are made
+    fn made(&mut self, _id: &BuildId) -> Vec<(String, u64)> {
+        Vec::new()
+    }
     /// The last `n` versions, newest first; empty without a history
     fn log(&self, id: &BuildId, n: usize) -> Result<Vec<Entry>>;
     /// The build's XML at a version
@@ -134,6 +144,7 @@ pub trait Store {
 #[derive(Default, Debug)]
 pub struct MemStore {
     pub builds: BTreeMap<BuildId, Vec<(Entry, String)>>,
+    made: BTreeMap<BuildId, Vec<(String, u64)>>,
 }
 
 impl MemStore {
@@ -180,6 +191,8 @@ impl MemStore {
             trailers: step.trailers.clone(),
         };
         list.push((entry, xml.to_string()));
+        let made = (version.clone(), crate::content_hash(xml.as_bytes()));
+        self.made.entry(id.clone()).or_default().push(made);
         Some(version)
     }
 }
@@ -232,6 +245,14 @@ impl Store for MemStore {
         // Committed at once: memory has nothing to coalesce
         self.push_as(id, xml, &step, "user".into());
         Ok(())
+    }
+
+    fn head(&mut self, id: &BuildId) -> Option<String> {
+        self.builds.get(id)?.last().map(|(e, _)| e.version.clone())
+    }
+
+    fn made(&mut self, id: &BuildId) -> Vec<(String, u64)> {
+        self.made.remove(id).unwrap_or_default()
     }
 
     fn log(&self, id: &BuildId, n: usize) -> Result<Vec<Entry>> {

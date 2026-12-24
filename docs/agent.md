@@ -519,8 +519,20 @@ above was silent:
   the commit, the build's new `version` and the stats that changed
   (`Full DPS 2.41M → 2.77M (+14.9%)`); Full DPS, EHP, Life and Energy
   Shield go in the commit's trailers. `expect: <version>` refuses an edit
-  planned on another version. `version` counts the build's changes since
-  the host opened it.
+  planned on another version.
+- **Versions** (`agent::version`) are text: the last commit's id and how
+  many of the user's changes came after it, `1a2b3c4d5e`, then
+  `1a2b3c4d5e+2`. Once those are committed the same version has the
+  commit's id as its name, and the old name still works while the host
+  runs. A name never stands for two states: when edits come to nothing
+  (an edit and its undo) no commit is made and the count goes on. Without
+  a history, and before the first commit, a version is `run4k2p9x.3`, the
+  count with a word of this run's own. So `expect` refuses a version of
+  before a restart unless it is the commit the build is still at.
+  `changes_since` answers for any commit of the history. Inside, versions
+  are counted, which the change events' order goes by. One gap is known:
+  `1a2b3c4d5e+1` of an earlier run whose edits came to nothing can be the
+  name of another change in this one.
 - **Undo** reloads the XML from before the build's last step (byte for
   byte as saved), as a new commit; the last 100 steps are kept in memory,
   older versions through `history` and `restore`, which commits an old
@@ -733,14 +745,18 @@ step and commit, taken by `apply` and `eval`.
   history the dialog warns as upstream does. "Import as comparison"
   (`compareImport`) puts the build beside this one for the Compare tab:
   no change of the build, so no step, and not saved with it.
-- **Change events.** `{"event": "change", "build", "version", "label",
-  "source", "commit"}`, `source` being `user`, `agent <connection>` or
+- **Change events.** `{"event": "change", "build", "version", "name",
+  "label", "source", "commit"}`, `version` counting the changes since the
+  host opened the build and `name` being the version as agents see it, `source` being `user`, `agent <connection>` or
   `outside` (another program changed the build's file; the UI shows a
   notice), sent to every client after each message the engine thread handles, so
   they come in version order and after the answer to the request that
   made them (the answer carries the build's `version`, so a client skips
   its own). They are the entries of `changes_since`. The UI re-renders on
-  a change it didn't make. `{"event": "history", "build", "error"}` says
+  a change it didn't make. `{"event": "commit", "build",
+  "version", "name"}` says that the user's edits were committed, so the
+  version has another name; the top bar shows it and the History tab
+  looks again. `{"event": "history", "build", "error"}` says
   that a build's history began to fail, with git's message, or works again
   (`null`); `hello` and `open` have it as `historyError`. Host requests (`{"id", "host", "args"}`):
   `builds`, `open`, `steps`, `history`, `restore`, `import`, `agents`, `keep`,
@@ -835,7 +851,7 @@ Step 7's second part:
 
 ```
 {"verb": "ui_context"}
-→ {"ui": true, "build": "RF", "tab": "Tree", "version": 4, "clients": 1,
+→ {"ui": true, "build": "RF", "tab": "Tree", "version": "1a2b3c4d5e+2", "clients": 1,
    "reported": "2 s ago", "selection": {"node": "Heart of Thunder #36634",
    "kind": "Notable", "allocated": false}, "untrusted"?: {...}, "names": "..."}
    | {"ui": true, "build": null, "note": "the UI shows a build this connection wasn't granted"}

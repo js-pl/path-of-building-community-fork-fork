@@ -597,7 +597,7 @@ impl<'d, S: Store> Agent<'d, S> {
             }
             let mut answer = json!({
                 "build": name,
-                "version": o.version,
+                "version": o.version.name(),
                 "stats": stats.iter().map(|s| s.label.clone()).collect::<Vec<_>>(),
                 "keys": stats.iter().map(|s| s.key.clone()).collect::<Vec<_>>(),
                 "base": stats.iter().map(|s| value_json(s.value(&base.out))).collect::<Vec<_>>(),

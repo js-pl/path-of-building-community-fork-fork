@@ -13,7 +13,7 @@ import { PartyTab } from "./ui/PartyTab";
 import { CompareTab } from "./ui/CompareTab";
 import { ImportTab, loadFromHash } from "./ui/ImportTab";
 import { PopupView } from "./ui/Popup";
-import { HistoryTab } from "./ui/HistoryTab";
+import { HistoryTab, VersionName } from "./ui/HistoryTab";
 import { AgentsTab } from "./ui/AgentsTab";
 import { OptionsDialog } from "./ui/OptionsDialog";
 import { BuildPicker } from "./ui/BuildPicker";
@@ -143,6 +143,8 @@ export function App() {
       if (e.event === "closed") return setGone(true);
       setUnkept(engine.hosted!.historyError);
       if (e.event === "history") return setRev((r) => r + 1);
+      // Only the version's name: the build is the same
+      if (e.event === "commit") return;
       if (e.event === "change" && e.build !== engine.hosted?.build) return;
       if (e.event === "change" && e.source === "outside") setNotice(`This build was ${e.label}.`);
       void refresh().catch((err) => setError(String(err instanceof Error ? err.message : err)));
@@ -228,6 +230,7 @@ export function App() {
       <header class="topbar">
         <span class="title" title={state.name}>
           {engine.hosted ? <BuildPicker rev={rev} onError={setError} /> : state.name}
+          {engine.hosted?.history ? <VersionName rev={rev} /> : null}
           {/* On the host every edit is saved at once */}
           {state.unsaved && !engine.hosted ? <span class="unsaved" title="Unsaved changes" /> : null}
         </span>

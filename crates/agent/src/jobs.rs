@@ -56,7 +56,7 @@ pub(crate) struct Job {
     /// The connection that started it
     pub by: String,
     /// The build's version it searches
-    pub version: u64,
+    pub version: String,
     pub started: Instant,
     /// Its time budget
     pub seconds: f64,
@@ -180,7 +180,7 @@ pub(crate) struct Start {
     pub build: BuildId,
     pub name: String,
     pub by: String,
-    pub version: u64,
+    pub version: String,
     pub seconds: f64,
     pub wait: f64,
 }

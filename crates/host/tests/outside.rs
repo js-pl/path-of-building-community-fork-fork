@@ -556,6 +556,90 @@ fn the_users_edits_are_committed_by_area() {
 }
 
 #[test]
+fn a_version_is_its_commit_and_the_edits_after_it() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("names");
+    let mut r = Run::new(&dir, Some(git.clone()));
+    let version = |r: &mut Run| {
+        let s = r.agent(json!({ "verb": "summary" }));
+        s["ok"]["version"].as_str().unwrap().to_string()
+    };
+    let level =
+        |level: u32, expect: &str| json!({ "verb": "set_level", "level": level, "expect": expect });
+    let first = r.agent(json!({ "verb": "set_level", "level": 60 }))["ok"].clone();
+    let first = first["version"].as_str().unwrap().to_string();
+    assert_eq!(first.len(), 10);
+    r.user_level(61);
+    r.user_level(62);
+    let waiting = version(&mut r);
+    assert_eq!(waiting, format!("{first}+2"));
+    let e = r.agent(level(70, &first));
+    assert!(e["error"].as_str().unwrap().contains(&waiting), "{e}");
+    // Committed after a while: clients are told of the new name, and a
+    // change planned under the old one is still taken
+    while r.out.try_recv().is_ok() {}
+    r.h.agent.store_mut().close();
+    r.look();
+    let now = version(&mut r);
+    assert!(!now.contains('+') && now != first, "{now}");
+    let mut told = Vec::new();
+    while let Ok(host::ws::Out::Text(t)) = r.out.try_recv() {
+        told.push(serde_json::from_str::<J>(&t).unwrap());
+    }
+    assert_eq!(
+        told,
+        [json!({ "event": "commit", "build": "RF", "version": 3, "name": now })]
+    );
+    let c = r.agent(json!({ "verb": "changes_since", "version": waiting }));
+    assert_eq!(c["ok"]["changes"], json!([]));
+    let a = r.agent(level(63, &waiting));
+    let last = a["ok"]["version"].as_str().unwrap().to_string();
+    r.user_level(64);
+    drop(r);
+
+    // After a restart: an old version is refused, the last one isn't, and
+    // the changes since an old one are known
+    let mut r = Run::new(&dir, Some(git.clone()));
+    let opened = version(&mut r);
+    assert!(!opened.contains('+') && opened != last, "{opened}");
+    for old in [&first, &waiting, &last, &format!("{last}+1")] {
+        let e = r.agent(level(70, old));
+        assert!(
+            e["error"].as_str().unwrap().contains("the build changed"),
+            "{e}"
+        );
+    }
+    r.agent(level(65, &opened))["ok"].as_object().unwrap();
+    let c = r.agent(json!({ "verb": "changes_since", "version": now }));
+    let list = c["ok"]["changes"].as_array().unwrap();
+    let sources: Vec<&str> = list.iter().map(|c| c["source"].as_str().unwrap()).collect();
+    assert_eq!(sources, ["agent claude", "user", "agent claude"], "{c}");
+    assert_eq!(list[0]["version"], last.as_str());
+    assert_eq!(list[1]["version"], opened.as_str());
+    let e = r.agent(json!({ "verb": "changes_since", "version": "0123456789" }));
+    assert!(e["error"].as_str().unwrap().contains("history"), "{e}");
+}
+
+#[test]
+fn without_a_history_a_version_of_an_earlier_run_is_refused() {
+    let dir = Dir::new("names-off");
+    let mut r = Run::new(&dir, None);
+    let a = r.agent(json!({ "verb": "set_level", "level": 60 }));
+    let v = a["ok"]["version"].as_str().unwrap().to_string();
+    assert!(v.starts_with("run") && v.ends_with(".1"), "{v}");
+    let a = r.agent(json!({ "verb": "set_level", "level": 61, "expect": v }));
+    assert!(a.get("ok").is_some(), "{a}");
+    // Another process has another word
+    for old in ["runabcdef.2", "2", &v] {
+        let e = r.agent(json!({ "verb": "set_level", "level": 62, "expect": old }));
+        assert!(
+            e["error"].as_str().unwrap().contains("the build changed"),
+            "{e}"
+        );
+    }
+}
+
+#[test]
 fn a_damaged_history_is_set_aside_on_a_click() {
     let Some(git) = git() else { return };
     let dir = Dir::new("damaged");

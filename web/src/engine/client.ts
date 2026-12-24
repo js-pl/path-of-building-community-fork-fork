@@ -107,16 +107,19 @@ class EngineWorker implements PoolWorker {
   }
 }
 
-// A change to the build, from the host: its new version, the undo step's
+// A change to the build, from the host: its new version, counted and by
+// name (the last commit and the changes after it, `1a2b3c4d5e+2`), the undo step's
 // label and who made it (`user`, `agent <name>`, `outside` for another
 // program that wrote the build's file)
-export type Change = { build: string; version: number; label: string; source: string; commit?: string | null };
+export type Change = { build: string; version: number; name?: string; label: string; source: string; commit?: string | null };
 
 // What the host says on its own: the build a client shows, a change
 export type HostEvent =
   | ({ event: "change" } & Change)
-  | { event: "hello"; build?: string; version?: number; history?: boolean; historyError?: string | null; error?: string }
-  | { event: "open"; build: string; version: number; historyError?: string | null }
+  | { event: "hello"; build?: string; version?: number; name?: string; history?: boolean; historyError?: string | null; error?: string }
+  | { event: "open"; build: string; version: number; name?: string; historyError?: string | null }
+  // Edits made before were committed: the version has another name
+  | { event: "commit"; build: string; version: number; name: string }
   // A build's history began to fail, with git's message, or works again
   | { event: "history"; build: string; error: string | null }
   // The connection is gone, from this end
@@ -134,6 +137,7 @@ export class HostTransport implements Transport {
   // The build shown and its version as this client knows it
   build: string | null = null;
   version = 0;
+  versionName = "";
   history = false;
   // Why the history of the build shown fails, if it does
   historyError: string | null = null;
@@ -155,11 +159,17 @@ export class HostTransport implements Transport {
     this.ws.onmessage = (e: MessageEvent<string>) => this.receive(JSON.parse(e.data));
   }
 
+  private at(version: number, name?: string) {
+    if (version < this.version) return;
+    this.version = version;
+    if (name) this.versionName = name;
+  }
+
   private receive(m: Record<string, unknown>) {
     if (typeof m.id === "number") {
       const cb = this.pending.get(m.id);
       this.pending.delete(m.id);
-      if (typeof m.version === "number") this.version = Math.max(this.version, m.version);
+      if (typeof m.version === "number") this.at(m.version, m.name as string | undefined);
       cb?.(m as Res);
       return;
     }
@@ -167,6 +177,7 @@ export class HostTransport implements Transport {
     if (e.event === "hello" || e.event === "open") {
       this.build = e.build ?? null;
       this.version = e.version ?? 0;
+      this.versionName = e.name ?? "";
       this.historyError = e.historyError ?? null;
       if (e.event === "hello") this.history = !!e.history;
     } else if (e.event === "history") {
@@ -176,15 +187,21 @@ export class HostTransport implements Transport {
       // version. One made outside PoB is found while a request is
       // answered, so it may come before that version and is told anyway
       if (e.version <= this.version && e.source !== "outside") return;
-      this.version = Math.max(this.version, e.version);
+      this.at(e.version, e.name);
+    } else if (e.event === "commit" && e.build === this.build) {
+      this.at(e.version, e.name);
     }
     for (const l of this.listeners) l(e);
   }
 
   // Calls `cb` on the host's events: a change to the build shown that the
-  // client didn't make itself, another build opened, changes elsewhere
-  onEvent(cb: (e: HostEvent) => void) {
+  // client didn't make itself, another build opened, changes elsewhere. The
+  // function it gives ends that
+  onEvent(cb: (e: HostEvent) => void): () => void {
     this.listeners.push(cb);
+    return () => {
+      this.listeners = this.listeners.filter((l) => l !== cb);
+    };
   }
 
   private send<T>(msg: Record<string, unknown>): Promise<T> {

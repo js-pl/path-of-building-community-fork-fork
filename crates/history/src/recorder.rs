@@ -38,6 +38,8 @@ pub struct Recorder {
     longest: Duration,
     /// What waits to be committed, oldest first
     pending: Vec<Pending>,
+    /// The commits made since [`Recorder::take_made`], with their content
+    made: Vec<(Version, Vec<u8>)>,
     /// After a commit that failed: not before
     retry: Option<Instant>,
 }
@@ -116,6 +118,7 @@ impl Recorder {
             quiet: QUIET,
             longest: LONGEST,
             pending: Vec::new(),
+            made: Vec::new(),
             retry: None,
         }
     }
@@ -270,7 +273,8 @@ impl Recorder {
         };
         match repo.record(&p.build, &p.message()) {
             Ok(v) => {
-                self.pending.remove(0);
+                let p = self.pending.remove(0);
+                self.made.extend(v.clone().map(|v| (v, p.build)));
                 self.retry = None;
                 Ok(v)
             }
@@ -292,9 +296,19 @@ impl Recorder {
             return Err(Error::Earlier(whose, Box::new(e)));
         }
         match &self.repo {
-            Some(repo) => repo.commit(xml, message),
+            Some(repo) => {
+                let v = repo.commit(xml, message)?;
+                self.made.extend(v.clone().map(|v| (v, xml.into())));
+                Ok(v)
+            }
             None => Ok(None),
         }
+    }
+
+    /// The commits made since the last call, oldest first, each with the
+    /// build it holds
+    pub fn take_made(&mut self) -> Vec<(Version, Vec<u8>)> {
+        std::mem::take(&mut self.made)
     }
 
     /// Drops what waits; the caller keeps it elsewhere

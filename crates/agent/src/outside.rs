@@ -29,11 +29,13 @@ impl<'d, S: Store> Agent<'d, S> {
     /// Looks at one open build's file. One that can't be read now is left
     /// for the next look, or for the next save to complain about.
     pub(crate) fn look(&mut self, id: &BuildId) {
-        let Ok(Some(found)) = self.store.outside(id) else {
-            return;
-        };
+        let found = self.store.outside(id);
         if let Some(mut o) = self.open.remove(id) {
-            self.take_over(id, &mut o, found);
+            // The user's edits may have been committed before it
+            self.committed(id, &mut o, true);
+            if let Ok(Some(found)) = found {
+                self.take_over(id, &mut o, found);
+            }
             self.open.insert(id.clone(), o);
         }
     }
@@ -64,7 +66,7 @@ impl<'d, S: Store> Agent<'d, S> {
                             o.undo.remove(0);
                         }
                         o.redo.clear();
-                        self.changed_outside(id, o, label, found.commit);
+                        self.changed_outside(id, o, label, found.commit, true);
                     }
                     return;
                 }
@@ -85,28 +87,36 @@ impl<'d, S: Store> Agent<'d, S> {
                 .user_edit(id, &o.xml, "", "kept over a change made outside PoB");
         }
         let label = format!("changed outside PoB, but not loaded ({why}): that version is {kept}");
-        self.changed_outside(id, o, label, found.commit);
+        self.changed_outside(id, o, label, found.commit, false);
     }
 
     /// Notes a change another program made, as `changes_since` and the
-    /// change events give it
+    /// change events give it; `loaded`: the build is now what the program
+    /// wrote
     pub(crate) fn changed_outside(
         &mut self,
         id: &BuildId,
         o: &mut Open<'d>,
         label: String,
         commit: Option<String>,
+        loaded: bool,
     ) {
-        o.version += 1;
+        o.version.change(&o.xml);
+        if let Some(c) = &commit
+            && loaded
+        {
+            o.version.at_commit(c);
+        }
         self.events.push(Event {
             build: id.clone(),
-            version: o.version,
+            version: o.version.count(),
+            name: o.version.name(),
             label: label.clone(),
             source: SOURCE.into(),
             commit: commit.clone(),
         });
         o.changes.push(Change {
-            version: o.version,
+            version: o.version.count(),
             label,
             source: SOURCE.into(),
             commit,

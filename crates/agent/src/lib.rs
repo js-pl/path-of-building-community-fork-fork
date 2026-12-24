@@ -39,15 +39,18 @@ pub mod store;
 pub mod text;
 pub mod ui;
 mod uniques;
+mod version;
 mod write;
 
 pub use grant::{AGENT_PREFIX, Grant, agent_dir_name};
 pub use store::{BuildId, Entry, MemStore, Outside, Owner, Step, Store};
+pub use version::content_hash;
 
 use serde_json::{Value as J, json};
 use session::Dispatcher;
 use session::typed::TypedData;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use version::Versions;
 
 /// A request's cap, in bytes
 pub const MAX_REQUEST: usize = 8 << 20;
@@ -128,7 +131,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "history",
         "the build's last versions; `pending`: newer edits of the user's wait to be committed",
     ),
-    ("changes_since", "the changes after a version"),
+    (
+        "changes_since",
+        "the changes after a version, one of before a restart too",
+    ),
     ("allocate", "allocates nodes with their paths"),
     ("deallocate", "deallocates nodes and what depends on them"),
     ("set_mastery", "a mastery's effect"),
@@ -172,8 +178,7 @@ struct Open<'d> {
     session: Dispatcher<'d>,
     /// The XML last saved
     xml: String,
-    /// Bumped by each change
-    version: u64,
+    version: Versions,
     /// The steps that can be undone, oldest first
     undo: Vec<Undo>,
     /// The steps undone that can be applied again, the last undone last;
@@ -190,7 +195,7 @@ struct Open<'d> {
 struct Parked {
     /// The XML last saved
     xml: String,
-    version: u64,
+    version: Versions,
     changes: Vec<Change>,
 }
 
@@ -230,6 +235,8 @@ pub struct Agent<'d, S: Store> {
     names: Names,
     /// The changes not yet taken by [`Agent::take_events`]
     events: Vec<Event>,
+    /// The commits not yet taken by [`Agent::take_commits`]
+    commits: Vec<Committed>,
     /// The search jobs
     jobs: jobs::Jobs,
 }
@@ -245,15 +252,25 @@ pub(crate) struct Names {
 }
 
 /// A change to a build, for the change events a host sends every client:
-/// the build's new version, the step's label and who made it (`user`,
-/// `agent <connection>`); the same as `changes_since` gives
+/// the build's new version, counted and by name, the step's label and who
+/// made it (`user`, `agent <connection>`); the same as `changes_since` gives
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     pub build: BuildId,
     pub version: u64,
+    pub name: String,
     pub label: String,
     pub source: String,
     pub commit: Option<String>,
+}
+
+/// Changes made before were committed (the user's edits, coalesced), so
+/// the build's version has another name
+#[derive(Clone, Debug, PartialEq)]
+pub struct Committed {
+    pub build: BuildId,
+    pub version: u64,
+    pub name: String,
 }
 
 /// Who makes a step: an agent's connection, or the user in the UI
@@ -301,6 +318,7 @@ impl<'d, S: Store> Agent<'d, S> {
             ui: None,
             names: Names::default(),
             events: Vec::new(),
+            commits: Vec::new(),
             jobs: jobs::Jobs::default(),
         }
     }
@@ -415,23 +433,38 @@ impl<'d, S: Store> Agent<'d, S> {
             )?;
             // As the session writes it, so a change that changes nothing
             // is seen as such
+            let file = xml.clone();
             let xml = cmd(&mut session, json!({ "cmd": "saveXml" }))?["xml"]
                 .as_str()
                 .map(String::from)
                 .unwrap_or(xml);
+            // What was committed before is in `head`
+            self.store.made(id);
+            let head = self.store.head(id);
             let parked = self.parked.remove(id);
             let changed = parked.as_ref().is_some_and(|p| p.xml != xml);
+            let version = match &parked {
+                Some(p) => p.version.clone(),
+                None => {
+                    let mut v = Versions::new(&file);
+                    v.is(&xml);
+                    v
+                }
+            };
             let mut o = Open {
                 session,
                 xml,
-                version: parked.as_ref().map_or(0, |p| p.version),
+                version,
                 undo: Vec::new(),
                 redo: Vec::new(),
                 changes: parked.map(|p| p.changes).unwrap_or_default(),
                 used: self.clock,
             };
             if changed {
-                self.changed_outside(id, &mut o, outside::WHILE_CLOSED.into(), None);
+                self.changed_outside(id, &mut o, outside::WHILE_CLOSED.into(), None, false);
+            }
+            if let Some(h) = head {
+                o.version.at_commit(&h);
             }
             self.open.insert(id.clone(), o);
             self.close_idle(Some(id));
@@ -456,7 +489,9 @@ impl<'d, S: Store> Agent<'d, S> {
             else {
                 break;
             };
-            let o = self.open.remove(&idle).unwrap();
+            let mut o = self.open.remove(&idle).unwrap();
+            self.store.closed(&idle);
+            self.committed(&idle, &mut o, true);
             self.parked.insert(
                 idle.clone(),
                 Parked {
@@ -465,7 +500,6 @@ impl<'d, S: Store> Agent<'d, S> {
                     changes: o.changes,
                 },
             );
-            self.store.closed(&idle);
         }
     }
 
@@ -491,12 +525,36 @@ impl<'d, S: Store> Agent<'d, S> {
         self.open.keys().cloned().collect()
     }
 
+    /// Notes the commits the store made of an open build; `tell` the
+    /// clients of them ([`Agent::take_commits`])
+    fn committed(&mut self, id: &BuildId, o: &mut Open<'d>, tell: bool) {
+        let mut any = false;
+        for (commit, hash) in self.store.made(id) {
+            let Some(at) = o.version.made(&commit, hash) else {
+                continue;
+            };
+            any = true;
+            for c in o.changes.iter_mut().rev() {
+                if c.version <= at && c.commit.is_none() {
+                    c.commit = Some(commit.clone());
+                }
+            }
+        }
+        if any && tell {
+            self.commits.push(Committed {
+                build: id.clone(),
+                version: o.version.count(),
+                name: o.version.name(),
+            });
+        }
+    }
+
     /// A build's version if it was opened, without opening it
-    fn known_version(&self, id: &BuildId) -> Option<u64> {
+    fn known_version(&self, id: &BuildId) -> Option<String> {
         self.open
             .get(id)
-            .map(|o| o.version)
-            .or_else(|| self.parked.get(id).map(|p| p.version))
+            .map(|o| o.version.name())
+            .or_else(|| self.parked.get(id).map(|p| p.version.name()))
     }
 
     fn builds(&mut self, grant: &Grant) -> R<J> {

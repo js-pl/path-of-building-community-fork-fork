@@ -63,7 +63,7 @@ const TRAILER_STATS: &[&str] = &["Full DPS", "EHP", "Life", "Energy Shield"];
 
 impl<'d, S: Store> Agent<'d, S> {
     pub(crate) fn write(&mut self, grant: &Grant, id: &BuildId, verb: &str, req: &J) -> R<J> {
-        let expect = opt_u64(req, "expect")?;
+        let expect = opt_str(req, "expect")?;
         let name = grant.api_name(id);
         match verb {
             "undo" => {
@@ -131,11 +131,11 @@ impl<'d, S: Store> Agent<'d, S> {
         grant: &Grant,
         id: &BuildId,
         name: String,
-        expect: Option<u64>,
+        expect: Option<&str>,
         changes: &[J],
     ) -> R<J> {
         self.with_open(id, |agent, o| {
-            check_version(o, expect)?;
+            o.version.check(expect)?;
             let before = stats(&mut o.session)?;
             let mut labels = Vec::new();
             let mut done = Vec::new();
@@ -192,7 +192,7 @@ impl<'d, S: Store> Agent<'d, S> {
         if xml == o.xml {
             return Ok(json!({
                 "build": name,
-                "version": o.version,
+                "version": o.version.name(),
                 "unchanged": true,
                 "label": label,
                 "done": done,
@@ -240,8 +240,10 @@ impl<'d, S: Store> Agent<'d, S> {
             // Another program was faster by an instant
             let label =
                 format!("changed outside PoB; the next change went on top, that version is {kept}");
-            self.changed_outside(id, o, label, v);
+            self.changed_outside(id, o, label, v, false);
         }
+        o.version.change(&xml);
+        self.committed(id, o, false);
         let prev = std::mem::replace(&mut o.xml, xml);
         o.undo.push(Undo {
             xml: prev,
@@ -253,13 +255,12 @@ impl<'d, S: Store> Agent<'d, S> {
         }
         // A new change; undo and redo put back what they keep
         o.redo.clear();
-        o.version += 1;
         let shown = match kind {
             Kind::Redo => format!("redo {full}"),
             _ => full.clone(),
         };
         let change = Change {
-            version: o.version,
+            version: o.version.count(),
             label: shown.clone(),
             source: who.source(),
             commit: commit.clone(),
@@ -267,6 +268,7 @@ impl<'d, S: Store> Agent<'d, S> {
         self.events.push(Event {
             build: id.clone(),
             version: change.version,
+            name: o.version.name(),
             label: change.label.clone(),
             source: change.source.clone(),
             commit: change.commit.clone(),
@@ -274,7 +276,7 @@ impl<'d, S: Store> Agent<'d, S> {
         o.changes.push(change);
         Ok(json!({
             "build": name,
-            "version": o.version,
+            "version": o.version.name(),
             "commit": commit.as_deref().map(short),
             "label": shown,
             "changed": changed,
@@ -287,10 +289,10 @@ impl<'d, S: Store> Agent<'d, S> {
         who: Who,
         id: &BuildId,
         name: String,
-        expect: Option<u64>,
+        expect: Option<&str>,
     ) -> R<J> {
         self.with_open(id, |agent, o| {
-            check_version(o, expect)?;
+            o.version.check(expect)?;
             let Some(step) = o.undo.pop() else {
                 return Err(
                     "nothing to undo since the build was opened; `history` and `restore` reach older versions"
@@ -338,10 +340,10 @@ impl<'d, S: Store> Agent<'d, S> {
         who: Who,
         id: &BuildId,
         name: String,
-        expect: Option<u64>,
+        expect: Option<&str>,
     ) -> R<J> {
         self.with_open(id, |agent, o| {
-            check_version(o, expect)?;
+            o.version.check(expect)?;
             let Some(step) = o.redo.pop() else {
                 return Err("nothing to redo: no undo since the last change".into());
             };
@@ -383,12 +385,12 @@ impl<'d, S: Store> Agent<'d, S> {
         who: Who,
         id: &BuildId,
         name: String,
-        expect: Option<u64>,
+        expect: Option<&str>,
         version: &str,
     ) -> R<J> {
         let xml = self.store.read_version(id, version)?;
         self.with_open(id, |agent, o| {
-            check_version(o, expect)?;
+            o.version.check(expect)?;
             let before = stats(&mut o.session)?;
             if let Err(e) = load(&mut o.session, &xml, &id.name) {
                 reload(o)?;
@@ -817,17 +819,6 @@ impl Names {
         } else {
             "a gem the engine doesn't know".into()
         })
-    }
-}
-
-/// Refuses a change planned on another version
-fn check_version(o: &Open, expect: Option<u64>) -> R<()> {
-    match expect {
-        Some(v) if v != o.version => Err(format!(
-            "the build changed since version {v}; it is at version {} now: look again",
-            o.version
-        )),
-        _ => Ok(()),
     }
 }
 

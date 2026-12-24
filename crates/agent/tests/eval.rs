@@ -135,7 +135,7 @@ fn eval_matches_the_engine(d: &'static TypedData) {
     assert_eq!(r["effort"]["evaluations"], 7, "{r}");
     assert_eq!(r["effort"]["failed"], 1, "{r}");
     // Nothing changed
-    assert_eq!(r["version"], 0);
+    assert_eq!(r["version"], "v1");
     assert_eq!(a.store().log(&BuildId::user("RF"), 10).unwrap().len(), 1);
     assert_eq!(
         a.store().read(&BuildId::user("RF")).unwrap().unwrap(),
@@ -667,9 +667,9 @@ fn improve_proposes_steps(d: &'static TypedData) {
     let done = ok(
         &mut a,
         &g,
-        json!({ "verb": "apply", "changes": changes, "expect": 0 }),
+        json!({ "verb": "apply", "changes": changes, "expect": "v1" }),
     );
-    assert_eq!(done["version"], 1, "{done}");
+    assert_eq!(done["version"], "v2", "{done}");
     assert_eq!(a.store().log(&BuildId::user("RF"), 10).unwrap().len(), 2);
 }
 
