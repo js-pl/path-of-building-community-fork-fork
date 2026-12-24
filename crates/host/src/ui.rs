@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! → {"id": 1, "req": {"cmd": "state"}}        the engine API, on the client's build
-//! ← {"id": 1, "ok": {...}, "version": 3, "name": "1a2b3c4d5e+2"}
+//! ← {"id": 1, "ok": {...}, "version": 3, "name": "1a2b3c4d5e+2.4k2p9x"}
 //! → {"id": 2, "host": "builds", "args": {}}   the host's own requests
 //! ← {"id": 2, "ok": {...}}
 //! ← {"event": "change", "build": "RF", "version": 4, "name": "2b3c4d5e6f", "label": "...", "source": "agent claude", "commit": "2b3c4d5e6f"}

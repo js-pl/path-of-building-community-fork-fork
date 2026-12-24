@@ -522,17 +522,16 @@ above was silent:
   planned on another version.
 - **Versions** (`agent::version`) are text: the last commit's id and how
   many of the user's changes came after it, `1a2b3c4d5e`, then
-  `1a2b3c4d5e+2`. Once those are committed the same version has the
-  commit's id as its name, and the old name still works while the host
-  runs. A name never stands for two states: when edits come to nothing
+  `1a2b3c4d5e+2.4k2p9x`. The word at the end is this run's own, as edits
+  not committed are known to it only; the UI leaves it out. Once those
+  are committed the same version has the commit's id as its name, and the
+  old name still works while the host runs. A name never stands for two states: when edits come to nothing
   (an edit and its undo) no commit is made and the count goes on. Without
   a history, and before the first commit, a version is `run4k2p9x.3`, the
-  count with a word of this run's own. So `expect` refuses a version of
+  count with the same word. So `expect` refuses a version of
   before a restart unless it is the commit the build is still at.
   `changes_since` answers for any commit of the history. Inside, versions
-  are counted, which the change events' order goes by. One gap is known:
-  `1a2b3c4d5e+1` of an earlier run whose edits came to nothing can be the
-  name of another change in this one.
+  are counted, which the change events' order goes by.
 - **Undo** reloads the XML from before the build's last step (byte for
   byte as saved), as a new commit; the last 100 steps are kept in memory,
   older versions through `history` and `restore`, which commits an old
@@ -859,7 +858,7 @@ Step 7's second part:
 
 ```
 {"verb": "ui_context"}
-→ {"ui": true, "build": "RF", "tab": "Tree", "version": "1a2b3c4d5e+2", "clients": 1,
+→ {"ui": true, "build": "RF", "tab": "Tree", "version": "1a2b3c4d5e+2.4k2p9x", "clients": 1,
    "reported": "2 s ago", "selection": {"node": "Heart of Thunder #36634",
    "kind": "Notable", "allocated": false}, "untrusted"?: {...}, "names": "..."}
    | {"ui": true, "build": null, "note": "the UI shows a build this connection wasn't granted"}

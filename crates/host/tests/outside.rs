@@ -572,7 +572,7 @@ fn a_version_is_its_commit_and_the_edits_after_it() {
     r.user_level(61);
     r.user_level(62);
     let waiting = version(&mut r);
-    assert_eq!(waiting, format!("{first}+2"));
+    assert!(waiting.starts_with(&format!("{first}+2.")), "{waiting}");
     let e = r.agent(level(70, &first));
     assert!(e["error"].as_str().unwrap().contains(&waiting), "{e}");
     // Committed after a while: clients are told of the new name, and a
@@ -618,6 +618,48 @@ fn a_version_is_its_commit_and_the_edits_after_it() {
     assert_eq!(list[1]["version"], opened.as_str());
     let e = r.agent(json!({ "verb": "changes_since", "version": "0123456789" }));
     assert!(e["error"].as_str().unwrap().contains("history"), "{e}");
+}
+
+/// The user's edits of an earlier run came to nothing, so its `+2` was
+/// never committed: it isn't this run's `+2`, which the agent never saw
+#[test]
+fn edits_of_an_earlier_run_are_no_version_of_this_one() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("names-run");
+    let version = |r: &mut Run| {
+        let s = r.agent(json!({ "verb": "summary" }));
+        s["ok"]["version"].as_str().unwrap().to_string()
+    };
+    let level =
+        |level: u32, expect: &str| json!({ "verb": "set_level", "level": level, "expect": expect });
+    let mut r = Run::new(&dir, Some(git.clone()));
+    r.agent(json!({ "verb": "set_level", "level": 60 }))["ok"]
+        .as_object()
+        .unwrap();
+    let commit = version(&mut r);
+    r.user_level(61);
+    r.user_level(60);
+    let old = version(&mut r);
+    assert!(old.starts_with(&format!("{commit}+2")), "{old}");
+    drop(r);
+
+    let mut r = Run::new(&dir, Some(git.clone()));
+    assert_eq!(version(&mut r), commit);
+    r.user_level(62);
+    r.user_level(63);
+    let now = version(&mut r);
+    assert!(now.starts_with(&format!("{commit}+2")), "{now}");
+    let e = r.agent(level(70, &old));
+    assert!(
+        e["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("the build changed")),
+        "{e}"
+    );
+    // What came since is still told, from the commit on
+    let c = r.agent(json!({ "verb": "changes_since", "version": old }));
+    assert_eq!(c["ok"]["changes"].as_array().unwrap().len(), 2, "{c}");
+    r.agent(level(70, &now))["ok"].as_object().unwrap();
 }
 
 #[test]

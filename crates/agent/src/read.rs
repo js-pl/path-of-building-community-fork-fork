@@ -603,7 +603,7 @@ impl<'d, S: Store> Agent<'d, S> {
                     "no version {v} is known; `history` lists the versions, `summary` gives the build as it is"
                 )
             };
-            let (commit, _) = split(&v).ok_or_else(unknown)?;
+            let (commit, _) = split(&v);
             let log = self.store.log(id, usize::MAX)?;
             let at = log
                 .iter()
