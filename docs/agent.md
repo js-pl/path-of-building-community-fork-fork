@@ -466,7 +466,8 @@ upstream.
 ### Built: `crates/agent`
 
 The reading and changing verbs above, except `explain`, `assumptions`,
-`ui_context` and `craft` (later steps), as `Agent::call(grant, request)`:
+`ui_context` and `craft` (later steps; `craft` is
+[below](#built-craft)), as `Agent::call(grant, request)`:
 a request is `{"verb": "...", ...}`, the answer `{"ok": ...}` or
 `{"error": "..."}`. `agent::VERBS` lists them. Decided where the design
 above was silent:
@@ -530,6 +531,35 @@ above was silent:
   `apply`; unknown fields are errors, so a typo isn't ignored.
 - Not ported yet: `export` as JSON, setting the class, custom modifiers
   through `set_config`.
+
+### Built: `craft`
+
+`crates/agent/src/craft.rs`, a changing verb like the others: one undo
+step and commit, taken by `apply` and `eval`.
+
+```
+{"verb": "craft", "slot" | "item", "anoint": notable | null, "index"?: 1}
+```
+
+- **The item** is the one in `slot`, or `item`, an id `items` gives. It
+  is changed in place, so it changes in every set it is equipped in.
+- **The crafting is the item editor's.** It runs the editor's own commands
+  (`setDisplayItem`, the Anoint button, its popup) on a copy of the
+  session, then replaces the build's item with the result (`editItem`), as
+  the editor's Save does. The copy keeps an item or popup the user has
+  open in the UI's editor as it was; a test compares the XML with the
+  editor's.
+- **Anoints**: any notable with oils, by name, `#id` or `Name #id`;
+  `search` with kind `anoints` finds them with their stats and oils.
+  `null` removes the anoint. An amulet, or an item that says it can be
+  anointed; `index` picks among the anoints of one that takes several
+  (Stranglegasp). A notable already anointed on the item changes nothing.
+  The label names the anoint replaced (`(was Herbalism)`), or
+  "an enchantment" for a line that is no anoint, which could be the
+  author's text.
+- A change that fails puts back a copy of the session, so it works with a
+  popup of the user's open too (a reload refuses that).
+- Not yet: affixes, the bench, corruption, enchants.
 
 ### Built: the headless host
 

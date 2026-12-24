@@ -74,6 +74,10 @@ fn eval_matches_the_engine(d: &'static TypedData) {
             { "verb": "allocate", "nodes": ["#36634"] },
             { "verb": "set_config", "option": "usePowerCharges", "value": true },
         ]),
+        json!([
+            { "verb": "craft", "slot": "Amulet", "anoint": "Herbalism" },
+            { "verb": "craft", "slot": "Amulet", "anoint": "Tireless", "index": 2 },
+        ]),
         json!([{ "verb": "set_gem", "group": 99, "gem": 1, "level": 19 }]),
     ];
     let r = ok(
@@ -99,8 +103,8 @@ fn eval_matches_the_engine(d: &'static TypedData) {
         assert_eq!(r["base"][i], rounded(&base[*k]), "{k}");
     }
     let rows = r["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 5);
-    for (i, v) in variants.iter().take(4).enumerate() {
+    assert_eq!(rows.len(), 6);
+    for (i, v) in variants.iter().take(5).enumerate() {
         let row = &rows[i];
         assert_eq!(row["variant"], i + 1);
         let changes = match v {
@@ -124,11 +128,11 @@ fn eval_matches_the_engine(d: &'static TypedData) {
     }
     assert!(rows[0]["changes"].as_str().unwrap().contains("(3 points)"));
     assert!(
-        rows[4]["error"].as_str().unwrap().contains("set_gem"),
+        rows[5]["error"].as_str().unwrap().contains("set_gem"),
         "{}",
-        rows[4]
+        rows[5]
     );
-    assert_eq!(r["effort"]["evaluations"], 6, "{r}");
+    assert_eq!(r["effort"]["evaluations"], 7, "{r}");
     assert_eq!(r["effort"]["failed"], 1, "{r}");
     // Nothing changed
     assert_eq!(r["version"], 0);

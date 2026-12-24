@@ -2573,6 +2573,30 @@ impl Item {
         }
     }
 
+    /// `isAnointable(item)` of the Items tab
+    pub fn anointable(&self) -> bool {
+        self.base.as_ref().is_some_and(|b| {
+            !b.cannot_be_anointed
+                && b.sub_type.as_deref() != Some("Talisman")
+                && (self.can_be_anointed || b.typ == "Amulet")
+        })
+    }
+
+    /// How many anoints the item takes; 0 when it takes none
+    pub fn anoint_slots(&self) -> usize {
+        if !self.anointable() {
+            0
+        } else if self.can_have_four_enchants {
+            4
+        } else if self.can_have_three_enchants {
+            3
+        } else if self.can_have_two_enchants {
+            2
+        } else {
+            1
+        }
+    }
+
     /// `GetPrimarySlot`
     pub fn primary_slot(&self) -> String {
         let base = self.base.as_ref();

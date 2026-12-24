@@ -207,6 +207,18 @@ fn change(verb: &str) -> Option<(J, &'static [&'static str])> {
             }),
             &["slot"],
         ),
+        "craft" => (
+            json!({
+                "slot": s("the slot of the item to craft"),
+                "item": index("the item to craft by its id as `items` gives it, instead of a slot; it changes in every set it is equipped in"),
+                "anoint": {
+                    "type": ["string", "integer", "null"],
+                    "description": "the notable to anoint (its name, \"#id\" or \"Name #id\"; `search` with kind `anoints` finds them), or null to remove the anoint",
+                },
+                "index": index("which anoint, for an item that takes several; default 1"),
+            }),
+            &["anoint"],
+        ),
         "set_config" => (
             json!({
                 "option": s("the option's variable or label"),
@@ -242,6 +254,7 @@ const CHANGES: &[&str] = &[
     "set_main_skill",
     "add_item",
     "equip",
+    "craft",
     "set_config",
     "select_set",
 ];
@@ -266,7 +279,7 @@ pub fn input_schema(verb: &str) -> Option<J> {
         "search" => (
             json!({
                 "build": build(),
-                "kind": { "type": "string", "enum": ["nodes", "gems", "uniques", "bases", "config"] },
+                "kind": { "type": "string", "enum": ["nodes", "gems", "uniques", "bases", "anoints", "config"] },
                 "query": { "type": "string", "description": "a name or text to look for" },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
             }),
