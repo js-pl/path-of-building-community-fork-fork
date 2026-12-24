@@ -663,6 +663,7 @@ fn power_sorts_match(d: &mut Dispatcher) {
             json!({"cmd": "control", "path": "items.uniqueDB.type", "sel": if n % 4 == 1 { 6 + n % 7 } else { 1 }}),
             json!({"cmd": "control", "path": "items.uniqueDB.league", "sel": if n % 3 == 2 { 3 + n % 5 } else { 1 }}),
             json!({"cmd": "control", "path": "items.rareDB.type", "sel": 6 + n % 9}),
+            json!({"cmd": "control", "path": "items.visceraDB.slot", "sel": 15 + n % 4}),
         ];
         for e in &edits {
             let r = answer(d.request(&e.to_string()), "item db control");
@@ -685,11 +686,15 @@ fn power_sorts_match(d: &mut Dispatcher) {
             "items.rareDB.search",
             "items.rareDB.sort",
             "items.rareDB.type",
+            "items.visceraDB",
+            "items.visceraDB.slot",
+            "items.visceraDB.type",
+            "items.visceraDB.searchMode",
             "items.selectDB",
         ];
         let req = json!({"cmd": "controls", "paths": paths}).to_string();
-        // Then with the rare templates selected
-        for (k, select) in [None, Some(2)].into_iter().enumerate() {
+        // Then with the rare templates and the viscera selected
+        for (k, select) in [None, Some(2), Some(3)].into_iter().enumerate() {
             if let Some(sel) = select {
                 let e = json!({"cmd": "control", "path": "items.selectDB", "sel": sel});
                 answer(d.request(&e.to_string()), "selectDB");
@@ -1436,7 +1441,7 @@ fn tooltips_match(data: &'static TypedData, d: &mut Dispatcher) {
             }
         }
         if d.typed_active() {
-            compare_saves(d, "after the notes", &mut out);
+            compare_saves_after_hovers(d, "after the notes", &mut out);
             compare(d, json!({"cmd": "notes"}));
         }
         // Upstream changes shared skill data for good (`ProcessSocketGroup`
@@ -2811,11 +2816,14 @@ fn drive_popups(
             for b in &buttons {
                 inputs.push(json!({"class": "PopupButton", "name": b}));
             }
-            if title == "Manage Passive Trees" {
-                // Import Tree, Export Tree and Done have no name
-                for k in 2..=4 {
-                    inputs.push(json!({"class": "ButtonControl", "path": format!("popup.{k}")}));
-                }
+            // Import Tree, Export Tree and Done, or Done alone, have no name
+            let unnamed: &[usize] = match title.as_str() {
+                "Manage Passive Trees" => &[2, 3, 4],
+                "Manage Loadouts" => &[2],
+                _ => &[],
+            };
+            for k in unnamed {
+                inputs.push(json!({"class": "ButtonControl", "path": format!("popup.{k}")}));
             }
             if inputs.is_empty() {
                 continue;
@@ -2859,6 +2867,7 @@ fn drive_popups(
                                 | "SkillSetListControl"
                                 | "ConfigSetListControl"
                                 | "PassiveSpecListControl"
+                                | "BuildSetListControl"
                                 | "SharedItemSetListControl"
                         ) =>
                     {
@@ -2945,12 +2954,43 @@ fn compare_saves(d: &mut Dispatcher, label: &str, out: &mut Vec<String>) {
     compare_saves_with(d, label, out, |_| {});
 }
 
+/// [`compare_saves`] after item tooltips. Upstream's comparison without an
+/// item calculates on the build's own gems: a skill only usable then gets its
+/// first minion written on its gem, which the save shows. The typed engine's
+/// tooltips change no build, so the oracle's `skillMinion` is left out where
+/// the typed line is the same but for it.
+fn compare_saves_after_hovers(d: &mut Dispatcher, label: &str, out: &mut Vec<String>) {
+    let mut typed: Option<Vec<String>> = None;
+    compare_saves_with(d, label, out, |save| {
+        let Some(xml) = save["ok"]["xml"].as_str() else {
+            return;
+        };
+        let lines: Vec<String> = xml.split('\n').map(String::from).collect();
+        let Some(typed) = &typed else {
+            typed = Some(lines);
+            return;
+        };
+        let lines: Vec<String> = lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let without = line.split_once(" skillMinion=\"").and_then(|(a, b)| {
+                    let (_, b) = b.split_once('"')?;
+                    Some(format!("{a}{b}"))
+                });
+                without.filter(|w| typed.get(i) == Some(w)).unwrap_or(line)
+            })
+            .collect();
+        save["ok"]["xml"] = json!(lines.join("\n"));
+    });
+}
+
 /// [`compare_saves`], with both files put through `canon` first
 fn compare_saves_with(
     d: &mut Dispatcher,
     label: &str,
     out: &mut Vec<String>,
-    canon: impl Fn(&mut J),
+    mut canon: impl FnMut(&mut J),
 ) {
     let mut typed = answer(d.request(r#"{"cmd":"saveXml"}"#), "typed save");
     let mut tr = answer(d.reference_request(r#"{"cmd":"saveXml"}"#), "oracle save");
@@ -5120,6 +5160,12 @@ fn items_dropped_on_slots_and_minion_sets() {
         &mut out,
     );
     step(&mut d, json!({"cmd": "closePopup"}), &mut out);
+    // Back from the new set, which is active, to the weapon's
+    step(
+        &mut d,
+        json!({"cmd": "control", "path": "items.setSelect", "sel": 1}),
+        &mut out,
+    );
     let skills = answer(d.request(r#"{"cmd":"skills"}"#), "skills");
     let group = skills["ok"]["groups"]
         .as_array()
@@ -5197,6 +5243,174 @@ fn items_dropped_on_slots_and_minion_sets() {
     }
     compare_saves(&mut d, &id, &mut out);
     assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
+/// The Wickerman's items on a new build: every limb hovered in its database
+/// and a few equipped, dropped on slots and in the editor, and a Putrid Seed
+/// anointed with passives it grows from a Large Jewel Socket, not from a
+/// socket of another size
+#[test]
+fn wickerman_items_match() {
+    let data = data();
+    let mut d = Dispatcher::new(session(), data);
+    let mut out = Vec::new();
+    let views = [
+        "treeState",
+        "items",
+        "state",
+        "outputs",
+        "tree",
+        "displayItem",
+    ];
+    let step = |d: &mut Dispatcher, r: J, out: &mut Vec<String>| {
+        let a = answer(d.request(&r.to_string()), "typed");
+        assert!(d.typed_active(), "{r}: {:?}", d.typed_error);
+        assert!(a.get("error").is_none(), "{r}: {a}");
+        compare_views(d, &views, &r.to_string(), out);
+    };
+    let hover = |d: &mut Dispatcher, r: J, out: &mut Vec<String>| {
+        let typed = answer(d.request(&r.to_string()), "typed");
+        assert!(d.typed_active(), "{r}: {:?}", d.typed_error);
+        let tr = answer(d.reference_request(&r.to_string()), "oracle");
+        diff(&typed, &tr, &r.to_string(), out);
+        typed
+    };
+    step(&mut d, json!({"cmd": "newBuild"}), &mut out);
+    let db = hover(
+        &mut d,
+        json!({"cmd": "itemDb", "kind": "viscera"}),
+        &mut out,
+    );
+    let limbs = db["ok"].as_array().unwrap().len();
+    assert!(limbs > 0, "no viscera");
+    for index in 1..=limbs {
+        hover(
+            &mut d,
+            json!({"cmd": "controlTooltip", "path": "items.visceraDB", "index": index}),
+            &mut out,
+        );
+    }
+    for (k, slot) in ["Head", "Body", "Arm", "Leg"].into_iter().enumerate() {
+        step(
+            &mut d,
+            json!({"cmd": "control", "path": "items.visceraDB.slot", "sel": 15 + k}),
+            &mut out,
+        );
+        // Dropped on the slot, then another added and equipped by a click
+        for r in [
+            json!({"cmd": "control", "path": "items.visceraDB", "sel": 2, "dragTo": format!("slots.{slot}")}),
+            json!({"cmd": "control", "path": "items.visceraDB", "sel": 1, "click": true, "ctrl": true}),
+        ] {
+            step(&mut d, r, &mut out);
+        }
+    }
+    // Into the editor, as a template and as the game copies it
+    let game_copy = "Item Class: Viscera\nScorched Arm\n--------\n30% chance to Ignite (implicit)";
+    for text in [
+        db["ok"][0]["raw"].as_str().unwrap().to_string(),
+        game_copy.to_string(),
+    ] {
+        step(
+            &mut d,
+            json!({"cmd": "setDisplayItem", "text": text}),
+            &mut out,
+        );
+        step(&mut d, json!({"cmd": "saveDisplayItem"}), &mut out);
+    }
+
+    // Each socket allocated with a Putrid Seed in it
+    let tree = data.tree(data.game.latest_tree_version()).unwrap();
+    let mut large: Vec<u32> = tree.blightcore_layouts.keys().copied().collect();
+    large.sort();
+    assert!(!large.is_empty(), "no Large Jewel Socket grows passives");
+    let other = tree
+        .nodes
+        .iter()
+        .find(|n| n.expansion_jewel.is_none() && n.kind == engine::tree::NodeType::Socket)
+        .map(|n| n.id);
+    step(
+        &mut d,
+        json!({"cmd": "setDisplayItem", "text": "Rarity: UNIQUE\nPutrid Seed\nMycelium Core\nImplicits: 0"}),
+        &mut out,
+    );
+    for button in ["", "2", "3", "4"] {
+        let path = format!("items.displayItemAnoint{button}");
+        step(
+            &mut d,
+            json!({"cmd": "control", "path": path, "click": true}),
+            &mut out,
+        );
+        let sel = 3 + button.len() * 4 + button.parse::<usize>().unwrap_or(1);
+        step(
+            &mut d,
+            json!({"cmd": "control", "path": "popup.notableDB", "sel": sel}),
+            &mut out,
+        );
+        hover(
+            &mut d,
+            json!({"cmd": "controlTooltip", "path": "popup.save"}),
+            &mut out,
+        );
+        step(
+            &mut d,
+            json!({"cmd": "popupButton", "name": "save"}),
+            &mut out,
+        );
+    }
+    step(&mut d, json!({"cmd": "saveDisplayItem"}), &mut out);
+    let items = answer(d.request(r#"{"cmd":"items"}"#), "items");
+    let seed = items["ok"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| {
+            i["name"]
+                .as_str()
+                .is_some_and(|n| n.starts_with("Putrid Seed"))
+        })
+        .map(|i| i["id"].clone())
+        .expect("the Putrid Seed");
+    for id in large.iter().take(3).copied().chain(other) {
+        step(&mut d, json!({"cmd": "clickNode", "id": id}), &mut out);
+        let slot = format!("Jewel {id}");
+        step(
+            &mut d,
+            json!({"cmd": "equipItem", "slot": slot, "id": seed}),
+            &mut out,
+        );
+        hover(
+            &mut d,
+            json!({"cmd": "itemTooltip", "id": seed, "slot": slot}),
+            &mut out,
+        );
+        // What it grew: hovered, then one passive allocated
+        let grown: Vec<u32> = tree
+            .blightcore_layouts
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        for node in &grown {
+            hover(&mut d, json!({"cmd": "nodeTooltip", "id": node}), &mut out);
+        }
+        let shown = answer(d.request(r#"{"cmd":"tree"}"#), "tree");
+        let shown = shown["ok"]["nodes"].as_array().unwrap();
+        let click = (grown.iter()).find(|n| shown.iter().any(|s| s["id"] == **n));
+        if let Some(node) = click {
+            step(&mut d, json!({"cmd": "clickNode", "id": node}), &mut out);
+        }
+        step(
+            &mut d,
+            json!({"cmd": "equipItem", "slot": slot, "id": 0}),
+            &mut out,
+        );
+    }
+    compare_saves(&mut d, "wickerman", &mut out);
+    assert!(
+        out.is_empty(),
+        "{} differences\n{}",
+        out.len(),
+        out.join("\n")
+    );
 }
 
 /// The Items tab's own controls on a few builds: their descriptions, the
@@ -5281,7 +5495,7 @@ fn items_tab_controls_match() {
 
 /// The build's own controls: their descriptions, the level box's, main
 /// socket group's and minion drop-down's tooltips, level scaling, the view
-/// modes, and each entry of the loadouts drop-down (New Loadout's popup
+/// modes, and each entry of the loadouts drop-down (Manage's New Loadout
 /// saved), on a few builds and gen-0006's Animate Guardian's Weapon
 #[test]
 fn build_controls_match() {
@@ -5384,7 +5598,7 @@ fn build_controls_match() {
                 &mut out,
             );
         }
-        // Each loadout entry but Help, New Loadout's popup saved
+        // Each loadout entry but Help, a new loadout saved in Manage's popup
         let c = answer(
             d.request(&json!({"cmd": "controls", "paths": ["build.buildLoadouts"]}).to_string()),
             "controls",
@@ -5404,7 +5618,12 @@ fn build_controls_match() {
                 json!({"cmd": "control", "path": "build.buildLoadouts", "sel": k + 1}),
                 &mut out,
             );
-            if entry.contains("New Loadout") {
+            if entry.contains("Manage") {
+                step(
+                    &mut d,
+                    json!({"cmd": "control", "path": "popup.1.new", "click": true}),
+                    &mut out,
+                );
                 step(
                     &mut d,
                     json!({"cmd": "control", "path": "popup.edit", "text": format!("Loadout {k}")}),
@@ -5413,6 +5632,11 @@ fn build_controls_match() {
                 step(
                     &mut d,
                     json!({"cmd": "popupButton", "name": "save"}),
+                    &mut out,
+                );
+                step(
+                    &mut d,
+                    json!({"cmd": "control", "path": "popup.2", "click": true}),
                     &mut out,
                 );
                 // The new loadout picked, if it is listed
@@ -5458,6 +5682,129 @@ fn build_controls_match() {
             &mut out,
         );
     }
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
+/// The Manage Loadouts popup in the typed session as in the oracle: a
+/// loadout made, copied, renamed, reordered, custom made and deleted on
+/// builds of one and of several sets, then its controls at random
+#[test]
+fn manage_loadouts_match() {
+    let data = data();
+    let mut d = Dispatcher::new(session(), data);
+    let (mut out, mut fails) = (Vec::new(), Vec::new());
+    let mut counts = Default::default();
+    let builds: Vec<(String, PathBuf)> = corpus()
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| i % 11 == 3)
+        .map(|(_, b)| b)
+        .take(6)
+        .collect();
+    let manage = |d: &mut Dispatcher| {
+        let r = json!({"cmd": "controls", "paths": ["build.buildLoadouts"]});
+        let c = answer(d.request(&r.to_string()), "controls");
+        let list = c["ok"]["build.buildLoadouts"]["list"].as_array().unwrap();
+        let at = list.iter().position(|v| v == "^7^7Manage").unwrap();
+        json!({"cmd": "control", "path": "build.buildLoadouts", "sel": at + 1})
+    };
+    for (n, (id, path)) in builds.into_iter().enumerate() {
+        let xml = std::fs::read_to_string(path).unwrap();
+        let load = json!({"cmd": "loadXml", "xml": xml}).to_string();
+        let check = |d: &mut Dispatcher, label: &str, out: &mut Vec<String>| {
+            let views = json!({"cmd": "controls", "paths": [
+                "build.buildLoadouts", "build.mainSkillMinion", "items.setSelect",
+                "items.specSelect", "skills.setSelect", "configTab.setSelect",
+            ]});
+            let (t, tr) = (
+                answer(d.request(&views.to_string()), "typed"),
+                answer(d.reference_request(&views.to_string()), "oracle"),
+            );
+            diff(&t, &tr, &format!("{id} {label} controls"), out);
+            compare_views(
+                d,
+                &["state", "treeSpecs", "treeState", "outputs"],
+                &format!("{id} {label}"),
+                out,
+            );
+        };
+        answer(d.request(&load), "load");
+        assert!(d.typed_active(), "{id} load: {:?}", d.typed_error);
+        let r = manage(&mut d);
+        let button =
+            |b: &str| json!({"cmd": "control", "path": format!("popup.1.{b}"), "click": true});
+        let row =
+            |sel: usize| json!({"cmd": "control", "path": "popup.1", "sel": sel, "click": true});
+        let name = |t: &str| json!({"cmd": "control", "path": "popup.edit", "text": t});
+        let save = json!({"cmd": "popupButton", "name": "save"});
+        let steps = vec![
+            r,
+            button("new"),
+            name("One"),
+            save.clone(),
+            row(1),
+            button("copy"),
+            name("One"),
+            name("Two"),
+            save.clone(),
+            button("custom"),
+            json!({"cmd": "control", "path": "popup.treeDropDown", "sel": 1}),
+            json!({"cmd": "control", "path": "popup.itemDropDown", "sel": 2}),
+            json!({"cmd": "control", "path": "popup.skillDropDown", "sel": 99}),
+            json!({"cmd": "control", "path": "popup.configDropDown", "sel": 1}),
+            name("Three"),
+            save.clone(),
+            json!({"cmd": "control", "path": "popup.1", "sel": 2, "moveTo": 1}),
+            row(2),
+            json!({"cmd": "control", "path": "popup.1", "key": "F2"}),
+            name("Four"),
+            save,
+            json!({"cmd": "control", "path": "popup.1", "sel": 1, "click": true, "doubleClick": true}),
+            json!({"cmd": "control", "path": "popup.1", "sel": 1, "moveTo": 3}),
+            row(1),
+            button("delete"),
+            json!({"cmd": "popupButton", "name": "confirm"}),
+            json!({"cmd": "control", "path": "popup.2", "click": true}),
+        ];
+        for r in steps {
+            answer(d.request(&r.to_string()), "typed");
+            if !d.typed_active() {
+                let e = d.typed_error.clone().unwrap_or_default();
+                assert!(e.contains("(upstream fails)"), "{id} {r}: {e}");
+                fails.push(format!("{id} {r}: {e}"));
+                break;
+            }
+            check(&mut d, &r.to_string(), &mut out);
+        }
+        // Then at random, from the build again where upstream fails
+        let mut rng = Lcg(seed(&id) + 11 + n as u64);
+        for k in 0..12 {
+            if !d.typed_active() {
+                answer(d.request(&load), "load");
+            }
+            let r = manage(&mut d);
+            let mut log = vec![r.to_string()];
+            answer(d.request(&log[0]), "manage");
+            let label = format!("{id} {k}");
+            let left = drive_popups(&mut d, &mut rng, &label, &mut log, &mut out, &mut counts);
+            if left {
+                let e = d.typed_error.clone().unwrap_or_default();
+                assert!(
+                    e.contains("(upstream fails)") || e.contains("a load with an item popup"),
+                    "{id} {}: {e}",
+                    log.join("\n")
+                );
+                fails.push(format!("{id} {}: {e}", log.last().unwrap()));
+                continue;
+            }
+            check(&mut d, &log.join(" "), &mut out);
+            compare_saves(&mut d, &label, &mut out);
+            if !out.is_empty() {
+                break;
+            }
+        }
+    }
+    eprintln!("{counts:?}\nupstream fails:\n{}", fails.join("\n"));
     assert!(out.is_empty(), "{}", out.join("\n"));
 }
 
@@ -5619,7 +5966,11 @@ fn spectre_library_match() {
             if popups.as_array().is_none_or(|p| p.is_empty()) {
                 return;
             }
-            for (path, n) in [("popup.list", 4), ("popup.source", 3)] {
+            for (path, n) in [
+                ("popup.list", 4),
+                ("popup.source", 3),
+                ("popup.spawnLocations", 3),
+            ] {
                 for index in 0..=n {
                     let r = json!({"cmd": "controlTooltip", "path": path, "index": index});
                     let (t, tr) = (
@@ -5671,6 +6022,46 @@ fn spectre_library_match() {
             c("popup.list", json!({"sel": 9})),
             json!({"cmd": "popupButton", "name": "save"}),
             c("build.mainSkillMinionLibrary", json!({"click": true})),
+            // The spectre last shown, at another gem level
+            c("popup.minionGemLevel", json!({"text": "7"})),
+            c("popup.minionGemLevel", json!({"text": "99"})),
+            c("popup.source", json!({"sel": 7})),
+            c("popup.spawnLocations", json!({"sel": 1})),
+            c("popup.sortMonsterCheckboxShowAll", json!({"state": true})),
+            c("popup.source.sortModeDropDown", json!({"sel": 2})),
+            c("popup.source.sortModeDropDown", json!({"sel": 3})),
+            c("popup.source.sortModeDropDown", json!({"sel": 4})),
+            c("popup.source.searchText", json!({"text": "fi"})),
+            c("popup.source.sortModeDropDown", json!({"sel": 5})),
+            c("popup.source.sortModeDropDown", json!({"sel": 6})),
+            c("popup.source.sortModeDropDown", json!({"sel": 7})),
+            c("popup.source.searchText", json!({"text": ""})),
+            c("popup.source.sortModeDropDown", json!({"sel": 8})),
+            c("popup.source.sortModeDropDown", json!({"sel": 9})),
+            c("popup.source.sortModeDropDown", json!({"sel": 10})),
+            c("popup.sortMonsterCheckboxDemon", json!({"state": false})),
+            c(
+                "popup.sortMonsterCheckboxFilterCorpse",
+                json!({"state": true}),
+            ),
+            c("popup.source.sortModeDropDown", json!({"sel": 11})),
+            c("popup.source", json!({"sel": 2})),
+            c("popup.source.sortModeDropDown", json!({"sel": 12})),
+            c(
+                "popup.sortMonsterCheckboxFilterCorpse",
+                json!({"state": false}),
+            ),
+            c("popup.sortMonsterCheckboxBeast", json!({"state": false})),
+            c("popup.sortMonsterCheckboxHumanoid", json!({"state": false})),
+            c("popup.sortMonsterCheckboxEldritch", json!({"state": false})),
+            c("popup.sortMonsterCheckboxUndead", json!({"state": false})),
+            c("popup.source.searchText", json!({"text": "a"})),
+            c(
+                "popup.sortMonsterCheckboxConstruct",
+                json!({"state": false}),
+            ),
+            c("popup.sortMonsterCheckboxShowAll", json!({"state": false})),
+            c("popup.sortMonsterCheckboxBeast", json!({"state": true})),
             c("popup.list", json!({"sel": 1, "key": "DELETE"})),
             c("popup.list", json!({"key": "DELETE"})),
             json!({"cmd": "popupButton", "name": "cancel"}),
@@ -6703,12 +7094,22 @@ fn skills_gem_select_match() {
         }
         diff(&t, &tr, &format!("{id} {r}"), &mut out);
         check(&mut d, "gem list", &mut out);
+        let before = out.len();
         for r in [
             c(&name(3), json!({"text": "support"})),
             c(&name(3), json!({"text": "a"})),
         ] {
             step(&mut d, r, &mut out);
         }
+        // Neither text is a gem's name: the slot's gem changes without a
+        // calculation, and the last outputs' requirements hold the gem
+        // itself, by its new name in the oracle
+        let names = out.split_off(before);
+        out.extend(names.into_iter().filter(|l| {
+            !["Str", "Dex", "Int"]
+                .iter()
+                .any(|a| l.contains(&format!("outputs.ok.player.Req{a}Item.sourceGem.$gem:")))
+        }));
         compare_saves_with(&mut d, &id, &mut out, without_support_skill_parts);
     }
     let expected: Vec<String> = UPSTREAM_GEM_LIST_FAILS

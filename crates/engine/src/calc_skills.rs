@@ -9,7 +9,7 @@
 //! for every later calculation; here the mark holds for the calculation
 //! that makes it. Not ported yet: the gems' requirements.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::actor::{Actor, EnvActors};
 use crate::calc_items::ItemSkill;
@@ -43,10 +43,13 @@ pub struct GrantedSkill {
 }
 
 /// `env.grantedSkills`: the nodes' skills, in allocation order, then the
-/// items'
+/// items', then the influence curses of the custom modifiers. A skill with
+/// an `itemRequirement` needs that many items of the influence.
 pub fn granted_skills(
     nodes: &[(u32, NodeMods)],
     items: &[ItemSkill],
+    config: &[ItemSkill],
+    multiplier: impl Fn(&str) -> f64,
     data: &SkillData,
 ) -> Vec<GrantedSkill> {
     let text = |v: &Option<ModValue>| match v {
@@ -70,7 +73,23 @@ pub fn granted_skills(
             });
         }
     }
-    for s in items {
+    let config_skills = config.iter().filter(|s| {
+        s.skill.item_requirement.is_some()
+            && s.skill
+                .skill_id
+                .as_deref()
+                .is_some_and(|id| data.skills.contains_key(id))
+    });
+    for (s, from_config) in items
+        .iter()
+        .map(|s| (s, false))
+        .chain(config_skills.map(|s| (s, true)))
+    {
+        if let Some((mult, count)) = &s.skill.item_requirement
+            && multiplier(mult) < *count
+        {
+            continue;
+        }
         let skill_id = s.skill.skill_id.as_deref().map(String::from);
         out.push(GrantedSkill {
             name_spec: skill_id
@@ -83,8 +102,8 @@ pub fn granted_skills(
             source: s.skill.source.clone(),
             triggered: s.skill.triggered,
             trigger_chance: s.skill.trigger_chance,
-            slot_name: Some(s.slot_name.clone()),
-            source_item: Some(s.item_id),
+            slot_name: (!from_config).then(|| s.slot_name.clone()),
+            source_item: (!from_config).then_some(s.item_id),
             source_node: None,
         });
     }
@@ -235,6 +254,8 @@ pub struct SkillEffect {
     /// An extra support that also supports granted skills
     /// (`appliesToGrantedSkills`)
     pub applies_to_granted: bool,
+    /// An extra support an item gives (`grantedEffect.fromItem`)
+    pub from_item: bool,
 }
 
 impl SkillEffect {
@@ -257,6 +278,7 @@ impl SkillEffect {
             gem_cfg: None,
             gem_property_info: Vec::new(),
             applies_to_granted: false,
+            from_item: false,
         }
     }
 }
@@ -316,8 +338,6 @@ pub struct SkillsSetup {
     pub weapon_data: [Fields; 2],
     /// Whether each group's slot is in use (`group.slotEnabled`)
     pub slot_enabled: Vec<bool>,
-    /// The supports marked `fromItem` on the shared skill data
-    pub from_item: HashSet<String>,
     /// The effect each gem of the groups in use shows (`displayEffect`)
     pub gem_display: HashMap<(usize, usize), GemDisplay>,
     /// Each group's gems with the supports of other groups that apply to
@@ -407,14 +427,11 @@ impl ActorWeapons {
 pub(crate) fn can_support(
     support: &SkillEffect,
     skill: &ActiveSkill,
-    from_item: &HashSet<String>,
     groups: &[SocketGroup],
     weapons: &ActorWeapons,
     data: &SkillData,
 ) -> bool {
-    can_support_summoned(
-        support, skill, None, from_item, groups, weapons, data, false,
-    )
+    can_support_summoned(support, skill, None, groups, weapons, data, false)
 }
 
 /// `calcLib.canGrantedEffectSupportActiveSkill(grantedEffect, activeSkill)`
@@ -431,7 +448,6 @@ pub fn effect_supports(
     can_support(
         &SkillEffect::new(effect.clone(), None, 0.0),
         &skills.active_skills[i],
-        &skills.from_item,
         groups,
         &weapons,
         data,
@@ -452,7 +468,6 @@ pub fn effect_supports_imbued(
         &SkillEffect::new(effect.clone(), None, 0.0),
         &skills.active_skills[i],
         None,
-        &skills.from_item,
         groups,
         &weapons,
         data,
@@ -467,7 +482,6 @@ fn can_support_summoned(
     effect_of_support: &SkillEffect,
     skill: &ActiveSkill,
     summon: Option<&ActiveSkill>,
-    from_item: &HashSet<String>,
     groups: &[SocketGroup],
     actor: &ActorWeapons,
     data: &SkillData,
@@ -491,15 +505,14 @@ fn can_support_summoned(
     if support.support_gems_only && active.gem.is_none() {
         return false;
     }
-    let is_from_item = |e: &GrantedEffect| e.from_item || from_item.contains(&e.id);
     let src_from_item = active
         .src
         .and_then(|(g, i)| groups.get(g)?.gem_list.get(i))
         .is_some_and(|g| g.from_item);
     if !effect_of_support.applies_to_granted
-        && is_from_item(support)
+        && (support.from_item || effect_of_support.from_item)
         && support.support
-        && (is_from_item(effect)
+        && (effect.from_item
             || effect
                 .mod_source
                 .as_deref()
@@ -555,6 +568,18 @@ fn can_support_summoned(
         || type_expression_matches(&support.require_skill_types, skill_types, minion, data)
 }
 
+/// The failed imbue result Constriction keeps all other supports off
+fn keep_constriction(skill: &mut ActiveSkill, can: impl Fn(&SkillEffect, &ActiveSkill) -> bool) {
+    let found = skill
+        .support_list
+        .iter()
+        .find(|e| e.granted_effect.id == "SupportConstriction" && can(e, skill))
+        .cloned();
+    if let Some(e) = found {
+        skill.support_list = vec![e];
+    }
+}
+
 /// `calcs.createActiveSkill(activeEffect, supportList, actor, socketGroup)`
 fn create_active_skill(
     active: SkillEffect,
@@ -582,6 +607,7 @@ fn create_active_skill(
         skill.skill_flags.insert("hit".into());
     }
     skill.effect_list.push(skill.active_effect.clone());
+    keep_constriction(&mut skill, |e, skill| ctx.can_support(e, skill));
     // Pass 1: the skill types compatible supports add
     for i in 0..skill.support_list.len() {
         let support = skill.support_list[i].clone();
@@ -610,7 +636,6 @@ fn create_active_skill(
 pub fn create_minion_skill(
     active: SkillEffect,
     summon: &ActiveSkill,
-    from_item: &HashSet<String>,
     weapons: &ActorWeapons,
     data: &SkillData,
 ) -> ActiveSkill {
@@ -635,8 +660,9 @@ pub fn create_minion_skill(
     }
     skill.effect_list.push(skill.active_effect.clone());
     let can = |e: &SkillEffect, skill: &ActiveSkill| {
-        can_support_summoned(e, skill, Some(summon), from_item, &[], weapons, data, false)
+        can_support_summoned(e, skill, Some(summon), &[], weapons, data, false)
     };
+    keep_constriction(&mut skill, can);
     // Pass 1: the skill types compatible supports add
     for i in 0..skill.support_list.len() {
         let support = skill.support_list[i].clone();
@@ -662,7 +688,6 @@ pub fn create_minion_skill(
 pub fn copy_active_skill(
     skill: &ActiveSkill,
     groups: &[SocketGroup],
-    from_item: &HashSet<String>,
     weapons: &ActorWeapons,
     data: &SkillData,
 ) -> ActiveSkill {
@@ -677,7 +702,6 @@ pub fn copy_active_skill(
         active.gem = gem.gem.clone();
     }
     let ctx = SupportContext {
-        from_item: from_item.clone(),
         groups,
         weapons: weapons.clone(),
         data,
@@ -687,7 +711,6 @@ pub fn copy_active_skill(
 
 /// What the support checks read
 struct SupportContext<'a> {
-    from_item: HashSet<String>,
     groups: &'a [SocketGroup],
     weapons: ActorWeapons,
     data: &'a SkillData,
@@ -695,14 +718,7 @@ struct SupportContext<'a> {
 
 impl SupportContext<'_> {
     fn can_support(&self, support: &SkillEffect, skill: &ActiveSkill) -> bool {
-        can_support(
-            support,
-            skill,
-            &self.from_item,
-            self.groups,
-            &self.weapons,
-            self.data,
-        )
+        can_support(support, skill, self.groups, &self.weapons, self.data)
     }
 }
 
@@ -947,12 +963,19 @@ fn property_mod(v: &ModValue, source: &str) -> Option<Mod> {
 }
 
 /// The weapons' data (`env.player.weaponData1` and `weaponData2`)
-fn weapon_data(input: &SkillsInput, mod_db: &Store) -> [Fields; 2] {
+fn weapon_data(input: &SkillsInput, mod_db: &Store, claw_unarmed: bool) -> [Fields; 2] {
     let item = |slot: &str| input.item_list.get(slot).and_then(|&id| input.tab.item(id));
     let data = |slot: &str, n: usize| -> Option<Fields> {
         item(slot)?.weapon_data.as_ref()?.get(&n).cloned()
     };
-    let w1 = data("Weapon 1", 1).unwrap_or_else(|| input.unarmed.clone());
+    let mut w1 = data("Weapon 1", 1).unwrap_or_else(|| input.unarmed.clone());
+    // Hide of the Vendigo: attacks as though using a claw while unarmed
+    if item("Weapon 1").is_none() && claw_unarmed {
+        w1.insert(
+            "asThoughUsing".into(),
+            crate::mods::record([("Claw", true.into())]),
+        );
+    }
     let w2 = if w1.get("countsAsDualWielding").is_some_and(ModValue::truthy) {
         data("Weapon 1", 2).unwrap_or_default()
     } else if item("Weapon 2").is_none() {
@@ -995,7 +1018,12 @@ pub fn create_active_skills(
         .get(&crate::mods::Sym::new("AffectedByEnergyBlade"))
         .copied()
         .unwrap_or(false);
-    let weapon_data = weapon_data(input, mod_db);
+    let claw = Sym::new("CanAttackAsClawUnarmed");
+    let mut stores = std::iter::successors(Some(&*mod_db), |s| s.base.as_deref());
+    let claw_unarmed = stores
+        .any(|s| matches!(&s.mods, Mods::Db(by_name) if by_name.contains_key(&claw)))
+        && crate::mods::list::on_store(mod_db.clone(), |q, id| q.flag(id, None, &[claw]))?;
+    let weapon_data = weapon_data(input, mod_db, claw_unarmed);
     let weapons = ActorWeapons::new(&weapon_data);
     let mut db = PlayerDb::new(
         std::mem::replace(mod_db, Store::db()),
@@ -1103,7 +1131,6 @@ fn active_skills(
         })
         .collect();
     let mut processed: HashSet<(usize, usize)> = HashSet::new();
-    let mut from_item: HashSet<String> = HashSet::new();
     let mut superseded: HashSet<SupportKey> = HashSet::new();
     let mut display: HashMap<(usize, usize), DisplayRecord> = HashMap::new();
     let mut display_gem_list: Vec<Option<Vec<(usize, usize)>>> = vec![None; groups.len()];
@@ -1185,9 +1212,6 @@ fn active_skills(
                 let id = format!("Support{}", field_str(v, "skillId").unwrap_or_default());
                 effect = data.skills.get(&id).cloned();
             }
-            if let (Some(_), Some(e)) = (value, &effect) {
-                from_item.insert(e.id.clone());
-            }
             let Some(e) = effect else {
                 return;
             };
@@ -1202,6 +1226,7 @@ fn active_skills(
                 0.0,
             );
             s.gem = gem;
+            s.from_item = value.is_some();
             s.applies_to_granted = value.is_some_and(|v| field_truthy(v, "appliesToGrantedSkills"));
             add_best_support(&s, &mut supports[gi], &mut superseded);
         };
@@ -1223,6 +1248,11 @@ fn active_skills(
                 extra(Some(second.clone()), None, Some(1.0));
             }
         }
+        let supports_disabled = db.query().flag(
+            db.id,
+            Some(&cfgs[gi].cfg()),
+            &[Sym::new("SocketedSupportGemsHaveNoEffect")],
+        )?;
         for (i, gem) in group.gem_list.iter().enumerate() {
             display.remove(&(gi, i));
             if !gem.enabled {
@@ -1248,12 +1278,15 @@ fn active_skills(
                 }
                 validate_effect_level(&mut s);
                 display.insert((gi, i), (support_key(&s), s.level, s.quality));
-                add_best_support(&s, &mut supports[gi], &mut superseded);
+                // The support parts of skill gems still apply
+                if !supports_disabled || gem.gem.as_ref().is_some_and(|g| !g.granted_effect.support)
+                {
+                    add_best_support(&s, &mut supports[gi], &mut superseded);
+                }
             }
         }
     }
     let ctx = SupportContext {
-        from_item,
         groups,
         weapons,
         data,
@@ -1429,7 +1462,6 @@ fn active_skills(
         main_socket_group: main_index,
         weapon_data,
         slot_enabled,
-        from_item: ctx.from_item,
         gem_display,
         display_gem_list,
     }))

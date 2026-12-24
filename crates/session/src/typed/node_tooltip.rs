@@ -2,7 +2,7 @@
 //! `AddNodeName`): `nodeTooltip` of `oracle/api.lua`, with the stat
 //! comparisons of allocating or unallocating the node and its path.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::tooltip::{Outputs, Tooltip, cc};
 use super::{NOT_PORTED, Result, TypedSession};

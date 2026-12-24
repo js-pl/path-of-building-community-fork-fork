@@ -74,3 +74,23 @@ for (const rel of ["corpus/generated/gen-0001.xml", "upstream/PathOfBuilding/spe
     assert.equal(got[2].ok.code, want[2].ok.code);
   });
 }
+
+// As the pool's workers split it (src/engine/pool.ts)
+test("node power split over two wasm engines is one engine's", async () => {
+  const engines = [await engine(), await engine()];
+  const all = (req) => engines.map((call) => call(req).ok);
+  all({ cmd: "loadXml", xml: readFileSync(join(root, "corpus/generated/gen-0001.xml"), "utf8") });
+  all({ cmd: "control", path: "tree.nodePowerMaxDepthSelect", sel: 5 });
+  all({ cmd: "control", path: "tree.nodePowerMaxDepthCustom", text: "2" });
+  for (const index of [1, 2]) {
+    const [{ jobs }, other] = all({ cmd: "nodePowerStart", index });
+    assert.equal(other.jobs, jobs);
+    let values = "";
+    for (let from = 0, i = 0; from < jobs; from += 7, i++) {
+      values += engines[i % 2]({ cmd: "nodePowerPart", from, to: Math.min(jobs, from + 7) }).ok.values;
+    }
+    const split = engines[1]({ cmd: "nodePowerFinish", values });
+    assert.equal(JSON.stringify(split), JSON.stringify(engines[0]({ cmd: "nodePower", index })));
+    assert.ok(Object.keys(split.ok.nodes).length > 10);
+  }
+});

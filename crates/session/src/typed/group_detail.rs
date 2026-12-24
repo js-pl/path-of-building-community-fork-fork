@@ -8,7 +8,7 @@
 //! (`SetDisplayGroup`) and when they are edited, so they keep what they
 //! had while the group changes otherwise: [`DetailControls`] holds them.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::tooltip::{Tooltip, cc, color};
 use super::{NOT_PORTED, Result, TypedSession, num};
@@ -135,6 +135,8 @@ impl<'d> TypedSession<'d> {
             "skills.sourceNote" => {
                 // The label reads the shown group, which fails without one
                 let label = self.source_note(g?).ok()?;
+                // None for a skill custom modifiers grant
+                let noted = source && g?.source.as_deref() != Some("Config");
                 // Anchored to the sockets label, shown with an item in the
                 // slot the drop-down selects
                 let item = SLOTS[c.slot_sel - 1].1.is_some_and(|name| {
@@ -144,7 +146,7 @@ impl<'d> TypedSession<'d> {
                         .find(|s| s.slot_name == name)
                         .is_some_and(|s| tab.item(s.sel_item_id).is_some())
                 });
-                json!({ "class": "LabelControl", "shown": shown && item && source, "enabled": true, "label": label })
+                json!({ "class": "LabelControl", "shown": shown && item && noted, "enabled": true, "label": label })
             }
             _ => return None,
         })

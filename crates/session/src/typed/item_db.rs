@@ -1,11 +1,11 @@
-//! The unique and rare item databases (`main.uniqueDB`, `main.rareDB` of
-//! `Modules/Main.lua`), the uniques `buildTreeDependentUniques` of
+//! The unique, rare and viscera item databases (`main.uniqueDB`,
+//! `main.rareDB`, `main.visceraDB` of `Modules/Main.lua`), the uniques `buildTreeDependentUniques` of
 //! `Data/Uniques/Special/Generated.lua` makes from the latest tree, the
 //! `itemDb` command of `oracle/api.lua`, and the Forbidden jewels'
 //! counterparts (`ItemsTab:AddForbiddenJewelCounterpart`,
 //! `UpdateForbiddenJewelCounterpart`).
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{Result, TypedData, TypedSession};
 use engine::item::{Item, ModLine};
@@ -16,6 +16,25 @@ use std::sync::Arc;
 
 /// An item database: its items by name (`list`)
 pub type ItemDb = BTreeMap<String, Arc<Item>>;
+
+/// The item databases, in the order `selectDB` lists them
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DbKind {
+    Unique,
+    Rare,
+    Viscera,
+}
+
+impl DbKind {
+    /// The database `itemDb` names; uniques unless it names another
+    pub fn from_name(name: Option<&str>) -> DbKind {
+        match name {
+            Some("rare") => DbKind::Rare,
+            Some("viscera") => DbKind::Viscera,
+            _ => DbKind::Unique,
+        }
+    }
+}
 
 /// `buildForbidden(tree.classNotables)`: Forbidden Flame and Flesh
 fn forbidden(tree: &PassiveTree) -> Vec<String> {
@@ -240,16 +259,39 @@ impl TypedData {
         }
         Ok(self.item_dbs.1.get_or_init(|| db))
     }
+
+    /// `main.visceraDB.list`: the Wickerman's limbs
+    pub fn viscera_db(&self) -> Result<&ItemDb> {
+        if let Some(db) = self.item_dbs.2.get() {
+            return Ok(db);
+        }
+        let ctx = self.item_context();
+        let mut db = ItemDb::new();
+        for raw in &self.game.viscera {
+            let mut item = Item::new(&ctx, raw, Some("NORMAL"), true)?;
+            if item.base.is_some() {
+                let raw = item.build_raw();
+                item.parse_raw(&ctx, &raw, None, false)?;
+                item.build_mod_list(&ctx)?;
+                db.insert(item.name.clone(), Arc::new(item));
+            }
+        }
+        Ok(self.item_dbs.2.get_or_init(|| db))
+    }
+
+    pub fn item_db(&self, kind: DbKind) -> Result<&ItemDb> {
+        match kind {
+            DbKind::Unique => self.unique_db(),
+            DbKind::Rare => self.rare_db(),
+            DbKind::Viscera => self.viscera_db(),
+        }
+    }
 }
 
 impl<'d> TypedSession<'d> {
-    /// `itemDb`: the unique or rare templates, by name
-    pub fn item_db(&self, rare: bool) -> Result<J> {
-        let db = if rare {
-            self.data.rare_db()?
-        } else {
-            self.data.unique_db()?
-        };
+    /// `itemDb`: a database's templates, by name
+    pub fn item_db(&self, kind: DbKind) -> Result<J> {
+        let db = self.data.item_db(kind)?;
         let out: Vec<J> = db
             .values()
             .map(|item| {

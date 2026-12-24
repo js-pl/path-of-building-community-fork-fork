@@ -53,6 +53,9 @@ for what you ported, and the full set once at the end:
 
 - `cargo test --release -p equivalence --test <name>`; `CALCS_FILTER=<id>`
   narrows to one build;
+- `MODS_LINES=<file> cargo test --release -p equivalence --test
+  oracle_variants mods` for the mod lines the sync brought (new lines of
+  `corpus/synthetic_mod_lines.txt`, lines of changed uniques);
 - `SESSION_PHASES=<phases> cargo test --release -p
   session --test typed`.
 

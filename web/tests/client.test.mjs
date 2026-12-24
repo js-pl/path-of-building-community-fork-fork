@@ -8,8 +8,10 @@ import assert from "node:assert/strict";
 class FakeWorker {
   static made = 0;
   static sent = [];
+  static all = [];
   constructor() {
     FakeWorker.made++;
+    FakeWorker.all.push(this);
   }
   postMessage(m) {
     FakeWorker.sent.push(m);
@@ -46,12 +48,17 @@ function page(hosted) {
     querySelector: (sel) => (hosted && sel === 'meta[name="pob-host"]' ? {} : null),
   };
   globalThis.location = { protocol: "http:", host: "127.0.0.1:8730" };
+  // Two cores: a pool of one worker
+  Object.defineProperty(globalThis, "navigator", { value: { hardwareConcurrency: 2 }, configurable: true });
   globalThis.Worker = FakeWorker;
   globalThis.WebSocket = FakeSocket;
 }
 
 const { Engine, EngineError } = await import("../src/engine/client.ts");
 
+const until = async (done) => {
+  while (!done()) await tick();
+};
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 test("a page of its own uses the workers", async () => {
@@ -60,17 +67,24 @@ test("a page of its own uses the workers", async () => {
   FakeSocket.last = null;
   const e = new Engine();
   assert.equal(e.hosted, null);
-  assert.equal(FakeWorker.made, 2);
+  assert.equal(FakeWorker.made, 1);
   assert.equal(FakeSocket.last, null);
-  // Loaded once for both, sent before the first request
-  e.call("state");
-  while (FakeWorker.sent.length < 3) await tick();
+  // The pool's workers start with the first search
+  const search = new AbortController();
+  e.nodePower({ index: 1 }, search.signal);
+  await until(() => FakeWorker.sent.length === 2);
+  const [a, save] = FakeWorker.sent;
+  assert.deepEqual(save, { id: 1, req: { cmd: "saveXml" } });
+  FakeWorker.all[0].onmessage({ data: { id: 1, res: { ok: { xml: "<x/>" } } } });
+  await until(() => FakeWorker.sent.length === 4);
+  assert.equal(FakeWorker.made, 2);
+  const [, , b, c] = FakeWorker.sent;
+  // The engine is loaded once for all, and sent before the first request
   assert.deepEqual(fetched.sort(), ["http://127.0.0.1:8730/data/core.bin", "http://127.0.0.1:8730/engine.wasm"]);
-  const [a, b, c] = FakeWorker.sent;
   assert.ok(a.init.module instanceof WebAssembly.Module);
   assert.equal(a.init, b.init);
   assert.equal(a.init.bundle.byteLength, 3);
-  assert.deepEqual(c, { id: 1, req: { cmd: "state" } });
+  assert.deepEqual(c, { id: 1, req: { cmd: "loadXml", xml: "<x/>" } });
 });
 
 test("a page the host served uses its WebSocket", async () => {
@@ -110,9 +124,9 @@ test("a page the host served uses its WebSocket", async () => {
   await assert.rejects(bad, (err) => err instanceof EngineError && err.message === "not ported: nope");
   assert.equal(e.ported("nope"), false);
 
-  // The host's own requests, and the background goes to the host too
+  // The host's own requests, and node power goes to the host too
   const b = e.hosted.host("builds");
-  const p = e.background_("nodePower", { index: 1 });
+  const p = e.nodePower({ index: 1 });
   await tick();
   assert.deepEqual(ws.sent[2], { id: 3, host: "builds", args: {} });
   assert.deepEqual(ws.sent[3], { id: 4, req: { cmd: "nodePower", index: 1 } });

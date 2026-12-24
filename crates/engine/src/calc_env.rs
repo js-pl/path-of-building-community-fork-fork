@@ -2,7 +2,7 @@
 //! from the typed build, the slices of `calc_setup`, `calc_items`,
 //! `calc_tree`, `calc_skills` and `calc_skill_mods` in upstream's order.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::build::Build;
 use crate::calc_items::{EnergyBlade, ItemsInput};
@@ -359,6 +359,7 @@ fn init_env_pass(
         socket_groups: &groups,
         node_mods: &initial_node_mods,
         config: &config,
+        config_mods: &build.config_mods,
         precision: data.items,
         energy_blade: energy_blade.then_some(EnergyBlade {
             ctx: &item_ctx,
@@ -376,9 +377,25 @@ fn init_env_pass(
     // calculation updates
     let mut groups = groups;
     if calc_mode == CalcMode::Main {
+        let mut config_skills = Vec::new();
+        for v in crate::mods::list::list(&build.config_mods, "ExtraSkill")? {
+            if let Some(skill) = crate::item::GrantedSkill::from_mod(&v, "Config")? {
+                config_skills.push(crate::calc_items::ItemSkill {
+                    skill,
+                    item_id: 0.0,
+                    slot_name: String::new(),
+                });
+            }
+        }
         let granted = calc_skills::granted_skills(
             &setup.tree.node_mods,
             &setup.items.granted_skills,
+            &config_skills,
+            |m| {
+                let item_db = &setup.items.item_db;
+                let set = item_db.multipliers.get(&Sym::new(m)).copied();
+                set.unwrap_or(0.0)
+            },
             data.skills,
         );
         let mut explode: Vec<ExplodeSource> = setup

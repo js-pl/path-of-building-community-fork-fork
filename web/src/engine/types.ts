@@ -16,7 +16,19 @@ export type Control = {
   path?: string;
 };
 
-export type Popup = { title?: string; lines: string[]; buttons: { name: string; label: string; enabled: boolean }[]; controls: Control[] };
+export type Popup = { title?: string; lines: string[]; buttons: { name: string; label: string; enabled: boolean }[]; controls: Control[]; minion?: MinionStats };
+
+// The spectre library's stats of the spectre selected
+export type MinionStats = {
+  name: string;
+  life: number;
+  energyShield: number;
+  armour: number;
+  evasion: number;
+  block: string;
+  resists: string;
+  movementSpeed: string;
+};
 
 export type StatRow = { 0?: string; 1?: string; gap?: boolean; center?: boolean };
 

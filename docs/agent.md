@@ -746,7 +746,9 @@ step and commit, taken by `apply` and `eval`.
   directory, or all of them, with what is left in it, to the builds'
   `trash/` (a reserved name like `agents`), which only the user empties.
   A client showing a build that moved follows it (or shows the first
-  build).
+  build). What the tab asks again on a timer (`connections`, `agents`,
+  `jobs`) doesn't make its page the one the user used last. In between,
+  the searches running ([below](#built-jobs-front-and-dominating)).
 - **Cleaning up from the command line.** `pob agents dirs` lists the agent
   directories with their builds and sizes, `pob agents clean <dir>` moves
   one to `trash/`, and `pob agents clean` all of them but those a connected
@@ -1533,8 +1535,13 @@ changes as `apply` takes them.
   nodes and keystones.
 - A call waiting for a job tells its progress over MCP
   ([above](#built-mcp)).
-- Not yet: the UI's view of jobs, flags as constraints (an ailment
-  immunity), repairs by crafts.
+- **The UI's view of jobs** is the Agents tab's Searches section: the
+  running ones, looked at every second, with the connection that began
+  each, its build, phase, evaluations, time and the best found so far,
+  and the last few that finished. Cancel stops one (`cancel_job`), and the
+  agent waiting for it gets the best found, status `cancelled`. Who began
+  a job is told to the UI only, not to other connections (`job`).
+- Not yet: flags as constraints (an ailment immunity), repairs by crafts.
 
 ### Answers sized for an LLM
 

@@ -5,7 +5,7 @@
 //! parsed buffs (the actor) apart: an edited box is parsed only by Rebuild
 //! All or an import, and Disable Party Effects empties the actor alone.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::party::{DESTINATIONS, aura_label, buff_label};
 use super::{NOT_PORTED, Result, TypedSession};

@@ -2,7 +2,7 @@
 //! their positions and art, cluster jewel subgraphs included, the
 //! connectors between them and the classes, in tree coordinates.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{Result, TypedSession, num};
 use engine::tree::NodeType;
@@ -94,12 +94,11 @@ impl TypedSession<'_> {
             if let Some(asc) = asc {
                 c.insert("ascendancy".into(), json!(asc.as_str()));
             }
-            // `node.g`: a subgraph's nodes have none
+            // `node.g`: a cluster jewel's nodes have none, those a Putrid
+            // Seed grows are the tree's
             let g = |i: usize| {
-                spec.nodes[i]
-                    .synth
-                    .is_none()
-                    .then(|| spec.tree_node(i).group)
+                let n = spec.tree_node(i);
+                (spec.nodes[i].synth.is_none() || n.is_blightcore).then_some(n.group)
             };
             let (n1, n2) = (spec.tree_node(i1), spec.tree_node(i2));
             if g(i1) == g(i2)

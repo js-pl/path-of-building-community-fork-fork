@@ -3,7 +3,7 @@
 //! lists, sorted by name or by the power of a stat, and for a unique the
 //! corrupted roll ranges of its explicit lines.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::item_crafts::{Craft, Make};
 use super::item_enchant::mod_sort_list;
@@ -416,11 +416,8 @@ impl<'d> TypedSession<'d> {
             Some(_) => Some(MiscCalculator::new(&self.build, &data)?),
             None => None,
         };
-        let slot = self
-            .display_item
-            .as_ref()
-            .ok_or("no item in the editor")?
-            .primary_slot();
+        let display = self.display_item.as_ref().ok_or("no item in the editor")?;
+        let slot = self.comparison_slot(display);
         for t in &types {
             let Some(mut list) = p.lists.remove(t) else {
                 continue;

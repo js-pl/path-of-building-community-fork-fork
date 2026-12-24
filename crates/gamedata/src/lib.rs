@@ -14,13 +14,14 @@ mod uniques;
 use engine::calc_setup::SetupData;
 use engine::config::ConfigData;
 use engine::config_tab::OptionDefault;
-use engine::game_data::{GameData, TreeVersion};
+use engine::game_data::{GameData, TreeVersion, WorldArea};
 use engine::item_data::ItemData;
 use engine::mod_parser::{ModParser, ParserData};
 use engine::skill_data::SkillData;
 use engine::tree::PassiveTree;
 use lua::Key;
 use lua::{TableRef, Value};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -170,6 +171,47 @@ impl Source {
                     .ok_or_else(|| "a level that is no number".to_string())
             })
             .collect()
+    }
+
+    /// `data.worldAreas`: the areas the minions are found in, by id, the
+    /// first of each name, which `SpawnListControl`'s tooltip looks for
+    pub fn world_areas(&self, setup: &SetupData) -> Result<Vec<WorldArea>> {
+        let mut im = self.importer();
+        let areas = TableRef::new();
+        im.load("Data/WorldAreas", vec![Value::Table(areas.clone())])
+            .map_err(|e| e.to_string())?;
+        let mut spawns: HashSet<&str> = setup
+            .minions
+            .values()
+            .flat_map(|m| m.spawn_location.iter().map(String::as_str))
+            .collect();
+        let mut areas = areas.entries();
+        areas.sort_by_key(|(k, _)| match k {
+            Key::Str(s) => s.as_bytes().to_vec(),
+            _ => Vec::new(),
+        });
+        let mut out = Vec::new();
+        for (_, area) in areas {
+            let area = area.as_table().ok_or("an area that is no table")?.clone();
+            let name = area.get_str("name");
+            let name = name.as_str().ok_or("an area without a name")?;
+            let name = name.to_str_lossy();
+            if !spawns.remove(&*name) {
+                continue;
+            }
+            let list = |k: &str| match area.get_str(k) {
+                Value::Nil => Ok(Vec::new()),
+                l => uniques::strings(&l),
+            };
+            out.push(WorldArea {
+                name: name.into_owned(),
+                description: list("description")?,
+                bosses: list("bossVarieties")?,
+                level: area.get_str("level").as_number().ok_or("no area level")?,
+                monsters: list("monsterVarieties")?,
+            });
+        }
+        Ok(out)
     }
 
     /// `poePlannerVersions` of `GameVersions.lua`, by number
@@ -327,11 +369,13 @@ impl Source {
     pub fn game_data(&self) -> Result<GameData> {
         let versions = self.tree_versions()?;
         let skills = self.skills()?;
+        let setup = self.setup()?;
         Ok(GameData {
             items: self.items()?,
             stat_descriptions: self.stat_descriptions(&skills)?,
             skills,
-            setup: self.setup()?,
+            world_areas: self.world_areas(&setup)?,
+            setup,
             config: self.config()?,
             option_defaults: self.option_defaults()?,
             config_vars: self.config_vars()?,
@@ -342,6 +386,7 @@ impl Source {
             tree_versions: versions,
             uniques: self.uniques()?,
             rares: self.rares()?,
+            viscera: self.viscera()?,
             item_base_lists: self.item_base_lists()?,
             enchantments: self.enchantments()?,
             vestigial_mod_mappings: self.vestigial_mod_mappings()?,

@@ -3,7 +3,7 @@
 //! `ItemsTab:AddItem`, `AddDisplayItem`, `CreateDisplayItemFromRaw`,
 //! `CopyAnointsAndEldritchImplicits`, `SetDisplayItem`.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{NOT_PORTED, Result, TypedSession};
 use engine::item::{INFLUENCES, Item};
@@ -394,7 +394,7 @@ impl<'d> TypedSession<'d> {
         };
         let calc_data = self.data.calc_data();
         let calc = engine::calculator::MiscCalculator::new(&self.build, &calc_data)?;
-        let slot = display.primary_slot();
+        let slot = self.comparison_slot(display);
         let mut power = |id: &str| -> Result<f64> {
             if let Some(&p) = cache.get(id) {
                 return Ok(p);

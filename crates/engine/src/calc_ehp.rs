@@ -3,7 +3,7 @@
 //! number of hits to die (effective hit pool), recoup, the maximum hit
 //! taken and degens.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 // Lua's `math.min` and `math.max`, which `clamp` is not for NaN
 #![allow(clippy::manual_clamp)]
@@ -1619,7 +1619,13 @@ impl<'a> Perform<'a> {
                     names.push(format!("ElementalDamageTakenAs{dest}"));
                 }
                 let n: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-                let dv = self.c.base(db, None, &n)?;
+                let taken = self.c.base(db, None, &n)?;
+                let mut names = vec![format!("{t}DamageTakenOverTimeAs{dest}")];
+                if is_elemental(t) {
+                    names.push(format!("ElementalDamageTakenOverTimeAs{dest}"));
+                }
+                let n: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+                let dv = taken + self.c.base(db, None, &n)?;
                 dst.push((dest, dv));
                 dot_dest_total += dv;
                 let mut names = vec![format!("{t}DamageFromHitsTakenAs{dest}")];
@@ -1627,7 +1633,7 @@ impl<'a> Perform<'a> {
                     names.push(format!("ElementalDamageFromHitsTakenAs{dest}"));
                 }
                 let n: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-                let sv = dv + self.c.base(db, None, &n)?;
+                let sv = taken + self.c.base(db, None, &n)?;
                 st.push((dest, sv));
                 dest_total += sv;
             }

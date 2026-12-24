@@ -7,7 +7,7 @@
 //! ([`Build::set_character_level`]). Not ported yet: notes and the import section other than `exportParty`, the Calcs tab's inputs other than the
 //! calculations'.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::config::{self, ConfigData, ConfigState, Val};
 use crate::config_tab::{ConfigTab, OptionDefault};

@@ -322,6 +322,46 @@ fn set_actor(tag: &mut Tag, actor: &str) {
     }
 }
 
+/// `nearbyRewrites`
+const NEARBY_REWRITES: [(&str, &str); 7] = [
+    (
+        "^enemy monsters within [%d%.]+ metres? have ",
+        "nearby enemy monsters' ",
+    ),
+    (
+        "while at least (%d+) enemies within [%d%.]+ metres?",
+        "while at least %1 enemies are nearby",
+    ),
+    (
+        "while you have an ally within [%d%.]+ metres?",
+        "while you have at least 1 nearby ally",
+    ),
+    (
+        "when you or allies within [%d%.]+ metres?",
+        "when you or a nearby ally",
+    ),
+    (
+        "(rare or unique enem%a+) within [%d%.]+ metres?",
+        "%1 nearby",
+    ),
+    (
+        "(applies .- to enemies) within [%d%.]+ metres?",
+        "%1 near it",
+    ),
+    ("(%a+) within [%d%.]+ metres?", "nearby %1"),
+];
+
+/// A line with distances in metres in the wording from before 3.30
+fn nearby_wording(line: &[u8]) -> Option<String> {
+    let line = std::str::from_utf8(line).ok()?.to_ascii_lowercase();
+    crate::pat::find(&line, "within [%d%.]+ metre")?;
+    Some(
+        NEARBY_REWRITES
+            .iter()
+            .fold(line, |l, (p, r)| crate::pat::gsub(&l, p, r)),
+    )
+}
+
 impl ModParser {
     /// The parser on its typed tables.
     pub fn new(data: ParserData) -> ModParser {
@@ -413,9 +453,14 @@ impl ModParser {
         {
             return r.clone();
         }
-        let (mut mods, mut extra) = self.parse_mod(line, 1);
-        if mods.is_some() && extra.is_some() {
-            (mods, extra) = self.parse_mod(line, 2);
+        let (mut mods, mut extra) = self.parse_mod_ordered(line);
+        // 3.30 replaced "nearby" with explicit distances: a line that does not
+        // parse is retried with the old wording
+        if (mods.is_none() || extra.is_some())
+            && let Some(nearby) = nearby_wording(line)
+            && let (Some(m), None) = self.parse_mod_ordered(nearby.as_bytes())
+        {
+            (mods, extra) = (Some(m), None);
         }
         let mods = mods.map(|m| m.unwrap_or_else(|e| panic!("ModParser: {e}")));
         let result = (mods, extra);
@@ -424,6 +469,15 @@ impl ModParser {
             .expect("cache")
             .insert(line.to_vec(), result.clone());
         result
+    }
+
+    /// `parseModOrdered(line)`: again in the second order if text is left over
+    fn parse_mod_ordered(&self, line: &[u8]) -> (Option<Mods>, Option<String>) {
+        let first = self.parse_mod(line, 1);
+        if first.0.is_some() && first.1.is_some() {
+            return self.parse_mod(line, 2);
+        }
+        first
     }
 
     /// `scan(line, patternList, plain)`: the earliest, then longest match

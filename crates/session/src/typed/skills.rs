@@ -4,9 +4,10 @@
 //! `oracle/api.lua`) and the skill selection controls' handlers
 //! (`buildMode`'s and the Calcs tab's), on the typed build.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{Result, TypedSession, num};
+use engine::items_tab::slot_on_tree;
 use engine::skills::{GemInstance, Skills, SocketGroup, process_socket_group};
 use serde_json::{Map, Value as J, json};
 
@@ -198,9 +199,8 @@ impl TypedSession<'_> {
                 match s.weapon_set {
                     Some(1) => active && !second,
                     Some(_) => active && second,
-                    None if name == "Graft 1" || name == "Graft 2" => version.contains("3_27"),
                     None if name == "Ring 3" => ring3,
-                    None => active,
+                    None => active && slot_on_tree(name, version),
                 }
             })
             .map(|s| s.slot_name.clone())
@@ -387,14 +387,21 @@ impl TypedSession<'_> {
 
     /// `selectSkillSet`
     pub fn select_skill_set(&mut self, id: Option<f64>) -> Result<J> {
+        self.deferred(|s| {
+            s.activate_skill_set(id)?;
+            s.sync_loadouts()
+        })?;
+        Ok(json!([]))
+    }
+
+    /// `SetActiveSkillSet(id, true)`: the set, or the active one again
+    pub(super) fn activate_skill_set(&mut self, id: Option<f64>) -> Result<()> {
         let data = &self.data.game.skills;
         let tab = self.build.skills.as_mut().ok_or("no skills tab")?;
         let id = id.unwrap_or(tab.active_skill_set_id);
         tab.set_active_skill_set(id, data);
         self.reset_display_group();
-        self.sync_loadouts()?;
-        self.rebuild()?;
-        Ok(json!([]))
+        self.rebuild()
     }
 }
 

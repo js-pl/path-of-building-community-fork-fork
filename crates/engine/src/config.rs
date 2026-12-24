@@ -3,7 +3,7 @@
 //! and `ConfigTabClass:BuildModList`, which turns the options set into
 //! mods for the player and the enemy.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::mod_parser::ModParser;
 use crate::mods::convert::{Converter, array, get, number};
@@ -448,6 +448,17 @@ pub static OPTIONS: std::sync::LazyLock<Vec<ConfigOption>> = std::sync::LazyLock
         opt("conditionFullLife", Kind::Check, |_, o| {
             o.mods.push(flag("Condition:FullLife"));
         }),
+        opt(
+            "missingUnreservedLifePercent",
+            Kind::CountAllowZero,
+            |val, o| {
+                o.mods.push(cfg(
+                    "MissingUnreservedLifePercent",
+                    ModType::Override,
+                    lua_max(0.0, lua_min(100.0, val.num())),
+                ));
+            },
+        ),
         opt("conditionLowLife", Kind::Check, |_, o| {
             o.mods.push(flag("Condition:LowLife"));
         }),
@@ -958,6 +969,16 @@ pub static OPTIONS: std::sync::LazyLock<Vec<ConfigOption>> = std::sync::LazyLock
         opt("Disgorged", Kind::Check, |_, o| {
             o.mods.push(flag("Condition:Disgorged"));
         }),
+        opt("goreblossomBlooms", Kind::Count, |val, o| {
+            o.mods.push(
+                cfg(
+                    "Multiplier:GoreblossomBloom",
+                    ModType::Override,
+                    val.value(),
+                )
+                .tag(Tag::condition("Combat")),
+            );
+        }),
         opt("greaterHarbingerOfTimeSlipstream", Kind::Check, |_, o| {
             o.mods.push(flag("Condition:GreaterHarbingerOfTime"));
         }),
@@ -1075,6 +1096,12 @@ pub static OPTIONS: std::sync::LazyLock<Vec<ConfigOption>> = std::sync::LazyLock
             } else if val.is_str("INF") {
                 o.mods.push(flag("Condition:PlagueBearerInfecting"));
             }
+        }),
+        opt("fleshrendStacks", Kind::Count, |val, o| {
+            o.mods.push(
+                cfg("Multiplier:FleshrendCount", ModType::Base, val.value())
+                    .tag(Tag::condition("Effective")),
+            );
         }),
         opt("perforateSpikeOverlap", Kind::Count, |val, o| {
             o.mods.push(
@@ -1522,6 +1549,16 @@ pub static OPTIONS: std::sync::LazyLock<Vec<ConfigOption>> = std::sync::LazyLock
                 .tag(Tag::condition("Effective")),
             );
         }),
+        opt("witchhuntersPyreBurningDebuffs", Kind::Count, |val, o| {
+            o.mods.push(
+                cfg(
+                    "Multiplier:WitchhuntersPyreAdditionalBurningDebuff",
+                    ModType::Base,
+                    lua_max(val.num() - 1.0, 0.0),
+                )
+                .tag(Tag::condition("Effective")),
+            );
+        }),
         opt("absolutionSkillDamageCountedOnce", Kind::Check, |_, o| {
             o.mods.push(
                 flag("Condition:AbsolutionSkillDamageCountedOnce").tag(Tag::condition("Combat")),
@@ -1818,6 +1855,15 @@ pub static OPTIONS: std::sync::LazyLock<Vec<ConfigOption>> = std::sync::LazyLock
             o.mods.push(
                 cfg("EnduranceCharges", ModType::Override, val.value())
                     .tag(Tag::condition("Combat")),
+            );
+        }),
+        opt("useBrineCharges", Kind::Check, |_, o| {
+            o.mods
+                .push(flag("UseBrineCharges").tag(Tag::condition("Combat")));
+        }),
+        opt("overrideBrineCharges", Kind::Count, |val, o| {
+            o.mods.push(
+                cfg("BrineCharges", ModType::Override, val.value()).tag(Tag::condition("Combat")),
             );
         }),
         opt("useSiphoningCharges", Kind::Check, |_, o| {
@@ -2845,6 +2891,15 @@ pub static OPTIONS: std::sync::LazyLock<Vec<ConfigOption>> = std::sync::LazyLock
                 );
             },
         ),
+        opt(
+            "conditionConsumed8SteelShardsRecently",
+            Kind::Check,
+            |_, o| {
+                o.mods.push(
+                    flag("Condition:Consumed8SteelShardsRecently").tag(Tag::condition("Combat")),
+                );
+            },
+        ),
         opt("conditionGainedPowerChargeRecently", Kind::Check, |_, o| {
             o.mods
                 .push(flag("Condition:GainedPowerChargeRecently").tag(Tag::condition("Combat")));
@@ -2908,6 +2963,12 @@ pub static OPTIONS: std::sync::LazyLock<Vec<ConfigOption>> = std::sync::LazyLock
         opt("conditionBlockedRecently", Kind::Check, |_, o| {
             o.mods
                 .push(flag("Condition:BlockedRecently").tag(Tag::condition("Combat")));
+        }),
+        opt("conditionUsedRetaliationRecently", Kind::Check, |_, o| {
+            o.mods
+                .push(flag("Condition:UsedRetaliationRecently").tag(Tag::condition("Combat")));
+            o.mods
+                .push(flag("Condition:UsedSkillRecently").tag(Tag::condition("Combat")));
         }),
         opt("conditionBlockedAttackRecently", Kind::Check, |_, o| {
             o.mods

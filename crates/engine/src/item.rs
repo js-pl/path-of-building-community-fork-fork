@@ -2,7 +2,7 @@
 //! and text building. Parses an item's text into its base, properties and
 //! mod lines, and builds the mods it grants in each slot it can occupy.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 // `m_max(m_min(x, hi), lo)` as upstream writes it, which `clamp` is not for NaN
 #![allow(clippy::manual_clamp)]
@@ -255,6 +255,39 @@ pub struct GrantedSkill {
     pub source: String,
     pub triggered: bool,
     pub trigger_chance: Option<f64>,
+    /// `itemRequirement`: the multiplier and the count it needs
+    pub item_requirement: Option<(Arc<str>, f64)>,
+}
+
+impl GrantedSkill {
+    /// The skill an `ExtraSkill` mod's value grants, none for an unknown one
+    pub fn from_mod(v: &ModValue, source: &str) -> Result<Option<GrantedSkill>> {
+        let ModValue::Record(r) = v else {
+            return Err(format!("ExtraSkill value {v:?}"));
+        };
+        if matches!(r.get("name"), Some(ModValue::Str(n)) if &**n == "Unknown") {
+            return Ok(None);
+        }
+        let opt_num = |k: &str| r.get(k).and_then(ModValue::as_number);
+        Ok(Some(GrantedSkill {
+            skill_id: match r.get("skillId") {
+                Some(ModValue::Str(s)) => Some(s.clone()),
+                _ => None,
+            },
+            level: opt_num("level"),
+            no_supports: r.get("noSupports").is_some_and(ModValue::truthy),
+            source: source.to_string(),
+            triggered: r.get("triggered").is_some_and(ModValue::truthy),
+            trigger_chance: opt_num("triggerChance"),
+            item_requirement: match r.get("itemRequirement") {
+                Some(ModValue::Record(q)) => match (q.get("multiplier"), q.get("count")) {
+                    (Some(ModValue::Str(m)), Some(ModValue::Number(n))) => Some((m.clone(), *n)),
+                    _ => None,
+                },
+                _ => None,
+            },
+        }))
+    }
 }
 
 /// Named values, as upstream's `weaponData`, `armourData`, `flaskData`,
@@ -474,7 +507,7 @@ pub(crate) fn sort_crafted_mod_lines(lines: &mut Vec<ModLine>) {
 }
 
 /// `escapeGGGString` of `Modules/Common.lua`
-fn escape_ggg(text: &str) -> String {
+pub fn escape_ggg(text: &str) -> String {
     let l = gsub(text, "<[^>]+>{([^}]+)}", "%1");
     let l = gsub(&l, "%[([^|%]]+)%]", "%1");
     gsub(&l, "%[[^|]+|([^|]+)%]", "%1")
@@ -1034,7 +1067,7 @@ impl Item {
         let mut item_class = None;
         if l < self.raw_lines.len() {
             if is_match(&self.raw_lines[l], "^Item Class:") {
-                item_class = Some(gsub(&self.raw_lines[l], "^Item Class: %s+", "%1"));
+                item_class = capture(&self.raw_lines[l], "^Item Class:%s*(.*)");
                 l += 1;
             }
             let line = self
@@ -1055,8 +1088,13 @@ impl Item {
                     }
                 }
                 l += 1;
+            } else if item_class.as_deref() == Some("Viscera") {
+                // The game copies viscera without a rarity
+                self.rarity = "NORMAL".into();
+                game_mode = true;
             }
         }
+        let viscera = item_class.as_deref() == Some("Viscera");
         if l < self.raw_lines.len() {
             if self.raw_lines[l] == "--------" {
                 l += 1;
@@ -1111,12 +1149,22 @@ impl Item {
             let influence = INFLUENCES
                 .iter()
                 .position(|(_, display)| line == format!("{display} Item"));
+            // The limb's name and how to attach it, in the game's copy
+            let viscera_line = viscera
+                && matches!(
+                    line.as_str(),
+                    "Head"
+                        | "Torso"
+                        | "Upper Limb"
+                        | "Lower Limb"
+                        | "Take this to the Wickerman in a town or hideout to attach it."
+                );
             // A base's buff lines are its own, not mod lines
             let buff_line = flask_buff_lines.as_mut().is_some_and(|b| b.remove(&line))
                 || tincture_buff_lines
                     .as_mut()
                     .is_some_and(|b| b.remove(&line));
-            if buff_line {
+            if viscera_line || buff_line {
             } else if line == "--------" {
                 line_prefix.clear();
                 line_postfix.clear();
@@ -2174,7 +2222,7 @@ impl Item {
             }
         }
         self.cluster_jewel_size_index = data.cluster_jewels.get(&base_name).map(|c| c.size_index);
-        self.corruptible = base.typ != "Flask";
+        self.corruptible = base.typ != "Flask" && base.typ != "Viscera";
         self.can_be_influenced = base.influence_tags.is_some();
         self.requirements.str = base.req.str.unwrap_or(0.0);
         self.requirements.dex = base.req.dex.unwrap_or(0.0);
@@ -2372,7 +2420,44 @@ impl Item {
                 });
             }
         }
+        if self.is_blightcore() {
+            // Anointing a Putrid Seed grows four passives
+            self.can_be_anointed = true;
+            self.can_have_two_enchants = true;
+            self.can_have_three_enchants = true;
+            self.can_have_four_enchants = true;
+        }
         Ok(())
+    }
+
+    /// Whether the item is a Putrid Seed (`base.subType == "Blightcore"`),
+    /// whose anoints grow passives from its socket
+    pub fn is_blightcore(&self) -> bool {
+        let base = self.base.as_ref();
+        base.is_some_and(|b| b.sub_type.as_deref() == Some("Blightcore"))
+    }
+
+    /// `ItemsTab:getAnoint(item)`: the names of the nodes the item allocates,
+    /// or grows, lowercase, for a Putrid Seed
+    pub fn anoints(&self) -> Vec<String> {
+        let blightcore = self.is_blightcore();
+        [
+            &self.enchant_mod_lines,
+            &self.scourge_mod_lines,
+            &self.implicit_mod_lines,
+            &self.explicit_mod_lines,
+            &self.crucible_mod_lines,
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            if let Some((start, _)) = crate::pat::find(&m.line, "Allocates ([a-zA-Z ]+)") {
+                return Some(m.line[start + "Allocates ".len()..].to_string());
+            }
+            let line = blightcore.then(|| crate::pat::lower(&m.line))?;
+            capture(&line, "^1 added passive skill is (.+)$")
+        })
+        .collect()
     }
 
     /// Applies the mod magnitude lines to the lines they scale
@@ -2611,6 +2696,11 @@ impl Item {
             "Flask 1".into()
         } else if typ == "Graft" {
             "Graft 1".into()
+        } else if typ == "Viscera" {
+            // The limb its base's tag names: `viscera_arm` goes in "Arm"
+            base.and_then(|b| b.tags.iter().find_map(|t| t.strip_prefix("viscera_")))
+                .map(|limb| limb[..1].to_ascii_uppercase() + &limb[1..])
+                .unwrap_or_default()
         } else {
             typ.into()
         }
@@ -2728,24 +2818,8 @@ impl Item {
         }
         self.granted_skills = vec![];
         for v in list_values(&base_list, "ExtraSkill")? {
-            let ModValue::Record(r) = v else {
-                return Err(format!("ExtraSkill value {v:?}"));
-            };
-            if matches!(r.get("name"), Some(ModValue::Str(n)) if &**n == "Unknown") {
-                continue;
-            }
-            let opt_num = |k: &str| r.get(k).and_then(ModValue::as_number);
-            self.granted_skills.push(GrantedSkill {
-                skill_id: match r.get("skillId") {
-                    Some(ModValue::Str(s)) => Some(s.clone()),
-                    _ => None,
-                },
-                level: opt_num("level"),
-                no_supports: r.get("noSupports").is_some_and(ModValue::truthy),
-                source: source.clone(),
-                triggered: r.get("triggered").is_some_and(ModValue::truthy),
-                trigger_chance: opt_num("triggerChance"),
-            });
+            self.granted_skills
+                .extend(GrantedSkill::from_mod(&v, &source)?);
         }
         let socket_count = calc_num(&mut base_list, "SocketCount", ModType::Base, 0)?;
         self.abyssal_socket_count =
@@ -3383,6 +3457,11 @@ impl Item {
             );
         }
         set_keyed(&mut jd, list_values(mods, "JewelData")?)?;
+        if self.is_blightcore() {
+            // In the order of the enchants
+            let notables = list_values(mods, "BlightcoreNotable")?;
+            jd.insert("blightcoreNotables".into(), ModValue::List(notables));
+        }
         // `List` always gives a table, so upstream always sets it
         let mut keystones = Fields::new();
         set_keyed(

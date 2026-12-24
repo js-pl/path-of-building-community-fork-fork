@@ -6,8 +6,9 @@
 //! next build it loads; once a reference session took over they are
 //! unknown (`None`) until it gives them.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
+use super::item_db::DbKind;
 use super::item_popups::{Deletion, ItemPopup};
 use super::tooltip::Tooltip;
 use super::{NOT_PORTED, Result, TypedSession, num};
@@ -68,14 +69,18 @@ fn drag_target_ok(src: &str, dst: &str) -> bool {
     if dst.starts_with("slots.") {
         return matches!(
             src,
-            "items.itemList" | "items.uniqueDB" | "items.rareDB" | "items.sharedItemList"
+            "items.itemList"
+                | "items.uniqueDB"
+                | "items.rareDB"
+                | "items.visceraDB"
+                | "items.sharedItemList"
         );
     }
     matches!(
         (src, dst),
         ("items.itemList", "items.sharedItemList")
             | (
-                "items.uniqueDB" | "items.rareDB",
+                "items.uniqueDB" | "items.rareDB" | "items.visceraDB",
                 "items.itemList" | "items.sharedItemList"
             )
             | ("items.sharedItemList", "items.itemList")
@@ -373,8 +378,12 @@ impl<'d> TypedSession<'d> {
                 self.shared()?.items[sel as usize - 1].clone()
             }
             _ => {
-                let rare = src == "items.rareDB";
-                match self.item_db_row_item(rare, sel)? {
+                let kind = match src {
+                    "items.rareDB" => DbKind::Rare,
+                    "items.visceraDB" => DbKind::Viscera,
+                    _ => DbKind::Unique,
+                };
+                match self.item_db_row_item(kind, sel)? {
                     Some(i) => i,
                     None => return Ok(json!([])),
                 }
@@ -564,13 +573,11 @@ impl<'d> TypedSession<'d> {
         if at < 1.0 || at.fract() != 0.0 || at as usize > len + 1 {
             return Err(format!("{NOT_PORTED}: dropping outside the list"));
         }
-        let mut id = 1.0;
-        while self.build.items.item_sets.contains_key(&(id as i64)) {
-            id += 1.0;
-        }
+        let id = self.free_item_set_id();
         let mut set = self.build.items.new_item_set(id);
         set.title = shared.title.clone();
         self.build.items.item_sets.insert(id as i64, set);
+        self.set_keys[super::item_sets::SetKind::Item as usize].insert(id as u32, ());
         for (slot, item) in &shared.slots {
             let mut new = self.item_from_raw(&item.raw)?;
             new.normalise_quality();
