@@ -633,9 +633,9 @@ fn long_string_after(src: &[u8], call: &str) -> Result<String> {
 }
 
 /// The `[[...]]` literals of the file after `start`, in order, as Lua
-/// reads them (a newline right after `[[` is dropped)
+/// reads them (a newline right after `[[` is dropped, CRLF is a newline)
 fn long_strings_after(src: &[u8], start: &str) -> Result<Vec<String>> {
-    let s = String::from_utf8_lossy(src);
+    let s = String::from_utf8_lossy(src).replace("\r\n", "\n");
     let at = s
         .find(start)
         .ok_or_else(|| format!("{GENERATED}: {start} not found"))?;
@@ -645,9 +645,7 @@ fn long_strings_after(src: &[u8], start: &str) -> Result<Vec<String>> {
         let body = &rest[open + 2..];
         let close = body.find("]]").ok_or("unclosed long string")?;
         let mut lit = &body[..close];
-        if let Some(l) = lit.strip_prefix("\r\n") {
-            lit = l;
-        } else if let Some(l) = lit.strip_prefix('\n') {
+        if let Some(l) = lit.strip_prefix('\n') {
             lit = l;
         }
         out.push(lit.to_string());

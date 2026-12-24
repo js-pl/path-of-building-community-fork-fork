@@ -163,22 +163,27 @@ impl Lexer<'_> {
         }
     }
 
+    /// Skips a line break in a string if one is next: `\n`, `\r`, `\r\n` or
+    /// `\n\r`, which Lua all reads as one `\n` (so a checkout with CRLF gives
+    /// the same strings)
+    fn line_break(&mut self) -> bool {
+        let c = self.peek(0);
+        if c != b'\n' && c != b'\r' {
+            return false;
+        }
+        self.pos += 1;
+        let d = self.peek(0);
+        if (d == b'\n' || d == b'\r') && d != c {
+            self.pos += 1;
+        }
+        self.line += 1;
+        true
+    }
+
     fn read_long_string(&mut self, level: usize) -> Result<Vec<u8>, LexError> {
         self.pos += level + 2;
-        // A newline right after the opening bracket is skipped
-        if self.peek(0) == b'\r' {
-            self.pos += 1;
-            if self.peek(0) == b'\n' {
-                self.pos += 1;
-            }
-            self.line += 1;
-        } else if self.peek(0) == b'\n' {
-            self.pos += 1;
-            if self.peek(0) == b'\r' {
-                self.pos += 1;
-            }
-            self.line += 1;
-        }
+        // A line break right after the opening bracket is skipped
+        self.line_break();
         let mut out = Vec::new();
         loop {
             if self.pos >= self.src.len() {
@@ -195,8 +200,9 @@ impl Lexer<'_> {
                     return Ok(out);
                 }
             }
-            if c == b'\n' {
-                self.line += 1;
+            if self.line_break() {
+                out.push(b'\n');
+                continue;
             }
             out.push(c);
             self.pos += 1;
@@ -216,7 +222,7 @@ impl Lexer<'_> {
                 return Ok(out);
             }
             match c {
-                b'\n' => return self.err("unfinished string"),
+                b'\n' | b'\r' => return self.err("unfinished string"),
                 b'\\' => {
                     self.pos += 1;
                     let e = self.peek(0);
@@ -231,9 +237,10 @@ impl Lexer<'_> {
                         b'\\' => out.push(b'\\'),
                         b'"' => out.push(b'"'),
                         b'\'' => out.push(b'\''),
-                        b'\n' => {
-                            self.line += 1;
+                        b'\n' | b'\r' => {
+                            self.line_break();
                             out.push(b'\n');
+                            continue;
                         }
                         b'x' => {
                             let h = std::str::from_utf8(
@@ -457,6 +464,13 @@ mod tests {
             toks("[==[a]]b]==]"),
             vec![Tok::Str(b"a]]b".to_vec()), Tok::Eof]
         );
+        // Any line break in a string is one `\n`, as in Lua: CRLF gives the
+        // same tokens
+        let lf = "x = [[\na\n\nb]] y = 'c\\\nd' --[[ e\n]] z";
+        assert_eq!(toks(&lf.replace('\n', "\r\n")), toks(lf));
+        assert_eq!(toks(&lf.replace('\n', "\r")), toks(lf));
+        assert_eq!(toks(lf)[2], Tok::Str(b"a\n\nb".to_vec()));
+        assert!(tokenize(b"'a\r\n'").is_err());
         assert_eq!(toks("0x2FFF0000"), vec![Tok::Num(805240832.0), Tok::Eof]);
         assert_eq!(
             toks("\"\\65\\066\""),
