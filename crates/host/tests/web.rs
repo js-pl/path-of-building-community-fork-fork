@@ -606,6 +606,12 @@ fn agent_directories_and_connections() {
     assert_eq!(saved.history.git_config, "/x/gitconfig");
     let a = host_req(&mut h, &out, "setSettings", json!({ "enabled": "maybe" }));
     assert!(a.get("error").is_some(), "{a}");
+    // The agent container's defaults aren't a page's to change
+    let more = json!({ "engine": "docker", "allow": "a.com", "agent.allow": "a.com",
+                       "agent": { "allow": ["a.com"] } });
+    host_req(&mut h, &out, "setSettings", more);
+    let saved = settings::Settings::load(&file).unwrap();
+    assert_eq!(saved.agent, settings::AgentSettings::default());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

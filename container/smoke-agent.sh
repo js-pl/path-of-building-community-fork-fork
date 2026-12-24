@@ -3,7 +3,8 @@
 # one build, builds the images and runs a check in the container instead
 # of the harness (`--exec`), once with Linux's route to the host and once
 # with the relay of WSL's mirrored mode, which works on Linux too (Podman's;
-# with Docker, once more with proxies in the client's config). From inside, the MCP endpoint answers through
+# with Docker, once more with proxies in the client's config), then with the
+# container's defaults changed in the settings. From inside, the MCP endpoint answers through
 # the proxy's route with the token and refuses another; the host's files
 # and control socket aren't there. After the run the token is revoked, and
 # with `--clean` the build it made is in the trash.
@@ -59,9 +60,18 @@ then no "no host files or control socket"; else ok "no host files or control soc
     || no "no HTTPS to another host"
 [ "$HTTPS_PROXY $https_proxy" = "http://pob-proxy:3128 http://pob-proxy:3128" ] && ! env | grep -q "user:secret" \
     && ok "no proxies of the user" || no "no proxies of the user"
+npm=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 20 https://registry.npmjs.org/ 2>/dev/null || true)
+memory=$(cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null | head -1)
+if [ "$1" = settings ]; then
+    [ "$npm" != 000 ] && ok "a host the settings allow" || no "a host the settings allow"
+    [ "$memory" = 3221225472 ] && ok "the memory limit of the settings" || no "the memory limit of the settings ($memory)"
+else
+    [ "$npm" = 000 ] && ok "no npm" || no "no npm ($npm)"
+    [ "$memory" = 4294967296 ] && ok "the default memory limit" || no "the default memory limit ($memory)"
+fi
 exit $fail
 '
-"$pob" agent claude --engine "$engine" --build RF --exec -- sh -c "$check"
+"$pob" agent claude --engine "$engine" --build RF --exec -- sh -c "$check" sh defaults
 if [ "$engine" = docker ]; then
     echo "with proxies in the client's config:"
     mkdir -p "$data/docker"
@@ -73,7 +83,9 @@ else
     echo "with the relay:"
     export POB_AGENT_ROUTE=relay
 fi
-"$pob" agent claude --engine "$engine" --build RF --agent second --clean --exec -- sh -c "$check"
+"$pob" settings agent.allow registry.npmjs.org
+"$pob" settings agent.memory 3g
+"$pob" agent claude --engine "$engine" --build RF --agent second --clean --exec -- sh -c "$check" sh settings
 [ -z "$($engine volume ls -q --filter name=pob-relay)$($engine ps -aq --filter name=pob-)$($engine network ls -q --filter name=pob-agent-)" ] \
     && echo "ok    the run's containers and network are gone" \
     || { echo "FAIL  the run's containers and network are gone"; exit 1; }
