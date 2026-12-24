@@ -115,8 +115,10 @@ export type Change = { build: string; version: number; label: string; source: st
 // What the host says on its own: the build a client shows, a change
 export type HostEvent =
   | ({ event: "change" } & Change)
-  | { event: "hello"; build?: string; version?: number; history?: boolean; error?: string }
-  | { event: "open"; build: string; version: number }
+  | { event: "hello"; build?: string; version?: number; history?: boolean; historyError?: string | null; error?: string }
+  | { event: "open"; build: string; version: number; historyError?: string | null }
+  // A build's history began to fail, with git's message, or works again
+  | { event: "history"; build: string; error: string | null }
   // The connection is gone, from this end
   | { event: "closed" };
 
@@ -133,6 +135,8 @@ export class HostTransport implements Transport {
   build: string | null = null;
   version = 0;
   history = false;
+  // Why the history of the build shown fails, if it does
+  historyError: string | null = null;
   // Set when the connection is gone
   closed: string | null = null;
 
@@ -163,7 +167,10 @@ export class HostTransport implements Transport {
     if (e.event === "hello" || e.event === "open") {
       this.build = e.build ?? null;
       this.version = e.version ?? 0;
+      this.historyError = e.historyError ?? null;
       if (e.event === "hello") this.history = !!e.history;
+    } else if (e.event === "history") {
+      if (e.build === this.build) this.historyError = e.error;
     } else if (e.event === "change" && e.build === this.build) {
       // A change this client made itself was answered first, with its
       // version. One made outside PoB is found while a request is

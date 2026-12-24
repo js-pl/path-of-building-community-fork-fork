@@ -1246,6 +1246,22 @@ label.inline {
   max-width: 260px;
   min-width: 0;
 }
+.bring-over {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bring-over li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  border-top: 1px solid var(--border);
+}
+.bring-over button {
+  flex: none;
+}
 .subtabs {
   display: flex;
   overflow-x: auto;
@@ -1685,6 +1701,16 @@ label.inline {
 .history-tab .versions {
   border-collapse: collapse;
   width: 100%;
+}
+.history-fails {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 12px 12px;
+  margin-bottom: 12px;
+}
+.history-fails pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .history-tab .versions td {
   padding: 4px 8px;

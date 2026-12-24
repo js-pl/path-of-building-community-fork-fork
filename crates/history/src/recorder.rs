@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 /// committed together
 pub const QUIET: Duration = Duration::from_secs(10);
 
+/// How long [`Recorder::tick`] waits after a commit that failed
+const RETRY: Duration = Duration::from_secs(30);
+
 /// At most this many of the coalesced edits' labels go in the commit
 const MAX_LABELS: usize = 30;
 
@@ -30,6 +33,8 @@ pub struct Recorder {
     quiet: Duration,
     /// What waits to be committed, oldest first
     pending: Vec<Pending>,
+    /// After a commit that failed: not before
+    retry: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -73,6 +78,7 @@ impl Recorder {
             repo,
             quiet: QUIET,
             pending: Vec::new(),
+            retry: None,
         }
     }
 
@@ -153,6 +159,14 @@ impl Recorder {
             .any(|p| matches!(p.what, What::Found(_)) && p.build == build)
     }
 
+    /// The versions found ([`Recorder::found`]) that wait to be committed
+    pub fn held(&self) -> impl Iterator<Item = &[u8]> {
+        self.pending
+            .iter()
+            .filter(|p| matches!(p.what, What::Found(_)))
+            .map(|p| p.build.as_slice())
+    }
+
     /// When [`Recorder::tick`] commits what waits, if anything does
     pub fn due(&self) -> Option<Instant> {
         self.pending
@@ -162,6 +176,7 @@ impl Recorder {
                 What::Found(_) => Instant::now(),
             })
             .min()
+            .map(|due| self.retry.map_or(due, |r| r.max(due)))
     }
 
     /// Commits the user's edits if [`QUIET`] passed since the last one;
@@ -181,11 +196,16 @@ impl Recorder {
         };
         let mut made = None;
         while let Some(p) = self.pending.first() {
-            if let Some(v) = repo.record(&p.build, &p.message())? {
-                made = Some(v);
+            match repo.record(&p.build, &p.message()) {
+                Ok(v) => made = v.or(made),
+                Err(e) => {
+                    self.retry = Some(Instant::now() + RETRY);
+                    return Err(e);
+                }
             }
             self.pending.remove(0);
         }
+        self.retry = None;
         Ok(made)
     }
 
@@ -197,6 +217,11 @@ impl Recorder {
             Some(repo) => repo.commit(xml, message),
             None => Ok(None),
         }
+    }
+
+    /// Drops what waits; the caller keeps it elsewhere
+    pub fn forget(&mut self) {
+        self.pending.clear();
     }
 
     /// Commits whatever waits; the build was closed

@@ -4,6 +4,7 @@ import type { Control, StatRow } from "../engine/types";
 import { ColorText, stripColors } from "./ColorText";
 import { ControlView, type SetControl } from "./Control";
 import { Answer, Select } from "./Field";
+import { LOADOUTS } from "./loadouts";
 
 const order: [string, string?][] = [
   ["build.characterLevel", "Level"],
@@ -33,7 +34,6 @@ function summaryOf(stats: StatRow[]): [string, string][] {
   });
 }
 
-const LOADOUTS = "build.buildLoadouts";
 const DUPLICATE = "build.duplicateLoadout";
 
 // Upstream's loadouts drop-down lists its heading first, and a line, Manage,

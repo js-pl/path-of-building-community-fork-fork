@@ -158,6 +158,7 @@ fn without_git_the_files_are_still_written() {
         restore: false,
         redo: false,
         user: false,
+        by_user: false,
         trailers: vec![],
     };
     let id = BuildId::agent("a", "x");
@@ -167,5 +168,13 @@ fn without_git_the_files_are_still_written() {
     assert!(store.log(&id, 5).unwrap().is_empty());
     assert_eq!(store.list(&agent::Owner::Agent("a".into())).unwrap(), ["x"]);
     assert!(store.read(&BuildId::user("agents")).is_err());
+    // On Windows and macOS `Agents` is that directory too
+    for name in ["Agents", "TRASH", "agents"] {
+        assert_eq!(store.free_name(name).name, format!("{name} (2)"));
+        assert!(store.add(&BuildId::user(name), "<xml/>", "x").is_err());
+    }
+    let long = store.free_name(&"long ".repeat(60));
+    store.add(&long, "<xml/>", "x").unwrap();
+    assert_ne!(store.free_name(&"long ".repeat(60)), long);
     assert!(store.read(&BuildId::user("../x")).is_err());
 }

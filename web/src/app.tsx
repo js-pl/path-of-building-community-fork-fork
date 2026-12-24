@@ -60,6 +60,8 @@ export function App() {
   }, [notice]);
   // The host went away: nothing here works until the page finds it again
   const [gone, setGone] = useState(false);
+  // Why the build's history fails, until it works again or is dismissed
+  const [unkept, setUnkept] = useState<string | null>(null);
   const [rev, setRev] = useState(0);
   const [tab, setTab] = useState<Tab>("Tree");
   // Reported before the new tab renders, so the tab's own selection
@@ -90,8 +92,8 @@ export function App() {
     const t = toasts.current;
     if (!t?.showPopover) return;
     if (t.matches(":popover-open")) t.hidePopover();
-    if (error || notice || gone) t.showPopover();
-  }, [error, notice, gone, !!state]);
+    if (error || notice || gone || unkept) t.showPopover();
+  }, [error, notice, gone, unkept, !!state]);
 
   const refresh = useCallback(async () => {
     const current = sinceNow();
@@ -135,8 +137,12 @@ export function App() {
 
   // On the host, an agent's change, or another tab's, shows at once
   useEffect(() => {
+    // The hello may have come before this
+    setUnkept(engine.hosted?.historyError ?? null);
     engine.hosted?.onEvent((e) => {
       if (e.event === "closed") return setGone(true);
+      setUnkept(engine.hosted!.historyError);
+      if (e.event === "history") return setRev((r) => r + 1);
       if (e.event === "change" && e.build !== engine.hosted?.build) return;
       if (e.event === "change" && e.source === "outside") setNotice(`This build was ${e.label}.`);
       void refresh().catch((err) => setError(String(err instanceof Error ? err.message : err)));
@@ -264,6 +270,15 @@ export function App() {
             <div class="toast error-toast" role="alert">
               <span>{error}</span>
               <button class="ghost" title="Dismiss" onClick={() => setError(null)}>
+                ✕
+              </button>
+            </div>
+          ) : null}
+          {unkept && !gone && tab !== "History" ? (
+            <div class="toast error-toast" role="alert">
+              <span>This build's versions aren't being kept: its history fails. Your edits are still saved.</span>
+              <button onClick={() => pickTab("History")}>Details</button>
+              <button class="ghost" title="Dismiss" onClick={() => setUnkept(null)}>
                 ✕
               </button>
             </div>

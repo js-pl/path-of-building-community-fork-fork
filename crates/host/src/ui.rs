@@ -13,6 +13,7 @@
 //! → {"id": 2, "host": "builds", "args": {}}   the host's own requests
 //! ← {"id": 2, "ok": {...}}
 //! ← {"event": "change", "build": "RF", "version": 4, "label": "...", "source": "agent claude", "commit": "1a2b3c4"}
+//! ← {"event": "history", "build": "RF", "error": "git ...: ..."}   the history fails (`null`: works again)
 //! ```
 //!
 //! On connecting, a client is sent `{"event": "hello", ...}` with the
@@ -158,11 +159,7 @@ impl<'d> Host<'d> {
             self.agent.poll();
             // What other programs wrote to the open builds
             self.agent.look_outside();
-            for (id, r) in self.agent.store_mut().tick() {
-                if let Err(e) = r {
-                    eprintln!("pob host: {}: the history: {e}", ui_name(&id));
-                }
-            }
+            self.agent.store_mut().tick();
             self.broadcast();
         }
         self.agent.store_mut().close();
@@ -207,6 +204,7 @@ impl<'d> Host<'d> {
                             "build": ui_name(&id),
                             "version": version,
                             "history": self.agent.store().has_history(),
+                            "historyError": self.agent.store().failing(&id),
                         });
                         if let Some(c) = self.clients.get_mut(&client) {
                             c.build = Some(id);
@@ -265,32 +263,44 @@ impl<'d> Host<'d> {
             J::Null => {
                 let open = self.registry.as_ref().map(|r| r.dirs()).unwrap_or_default();
                 let (in_use, idle) = all.into_iter().partition(|d| open.contains(d));
-                let in_use: Vec<String> = in_use;
-                Ok(json!({ "cleaned": self.clean(idle)?, "in_use": in_use }))
+                Ok(self.clean(idle, in_use))
             }
             // One that isn't there, as when its agent made no build, is
             // nothing to clean
             J::String(d) => {
                 let dirs = all.into_iter().filter(|a| a == d).collect();
-                Ok(json!({ "cleaned": self.clean(dirs)?, "in_use": [] }))
+                Ok(self.clean(dirs, Vec::new()))
             }
             _ => Err("clean takes an agent directory, or null for all".into()),
         }
     }
 
-    /// Moves agent directories to `trash/`: each with where it went
-    fn clean(&mut self, dirs: Vec<String>) -> R<Vec<J>> {
-        let mut moved = Vec::new();
+    /// Moves agent directories to `trash/`, each on its own: `cleaned` with
+    /// where each went (and a `warning` when its last changes couldn't be
+    /// committed), `failed` with why one didn't move, and `in_use` as given
+    fn clean(&mut self, dirs: Vec<String>, in_use: Vec<String>) -> J {
+        let (mut cleaned, mut failed) = (Vec::new(), Vec::new());
         for d in dirs {
-            for name in self.agent.store().list(&Owner::Agent(d.clone()))? {
-                self.agent.close(&BuildId::agent(d.clone(), name));
+            match self.clean_one(&d) {
+                Ok((to, warning)) => cleaned.push(json!({
+                    "dir": d,
+                    "trash": to.display().to_string(),
+                    "warning": warning,
+                })),
+                Err(e) => failed.push(json!({ "dir": d, "error": e })),
             }
-            let to = self.agent.store_mut().clean(&d)?;
-            let owner = Owner::Agent(d.clone());
-            self.moved(|b| b.owner == owner, None)?;
-            moved.push(json!({ "dir": d, "trash": to.display().to_string() }));
         }
-        Ok(moved)
+        json!({ "cleaned": cleaned, "failed": failed, "in_use": in_use })
+    }
+
+    fn clean_one(&mut self, d: &str) -> R<(std::path::PathBuf, Option<String>)> {
+        for name in self.agent.store().list(&Owner::Agent(d.to_string()))? {
+            self.agent.close(&BuildId::agent(d, name));
+        }
+        let done = self.agent.store_mut().clean(d)?;
+        let owner = Owner::Agent(d.to_string());
+        self.moved(|b| b.owner == owner, None)?;
+        Ok(done)
     }
 
     /// What the UI shows: the build, tab and selection of the client used
@@ -323,6 +333,12 @@ impl<'d> Host<'d> {
 
     /// Sends the changes made to every client, in order
     fn broadcast(&mut self) {
+        for (id, error) in self.agent.store_mut().take_health() {
+            let v = json!({ "event": "history", "build": ui_name(&id), "error": error });
+            for k in self.clients.keys() {
+                self.send(*k, &v);
+            }
+        }
         for e in self.agent.take_events() {
             let v = event_json(&e, &ui_name(&e.build)).to_string();
             for c in self.clients.values() {
@@ -379,20 +395,8 @@ impl<'d> Host<'d> {
             .or(state["ok"]["name"].as_str())
             .filter(|n| !n.trim().is_empty())
             .unwrap_or("New build");
-        let base = history::dir_name(name);
         let store = self.agent.store_mut();
-        let taken = |n: &str| {
-            n == AGENTS_DIR
-                || n == crate::store::TRASH_DIR
-                || store.dir(&BuildId::user(n)).is_ok_and(|d| d.exists())
-        };
-        let mut pick = base.clone();
-        let mut k = 2;
-        while taken(&pick) {
-            pick = format!("{base} ({k})");
-            k += 1;
-        }
-        let id = BuildId::user(pick);
+        let id = store.free_name(name);
         let label = match req["cmd"].as_str() {
             Some("newBuild") => "new build",
             _ => "import",
@@ -468,9 +472,11 @@ impl<'d> Host<'d> {
             }
             "history" => {
                 let n = req["n"].as_u64().unwrap_or(50).min(500) as usize;
-                let store = self.agent.store();
+                let store = self.agent.store_mut();
+                // Why it can't be read is in `error`
                 let versions: Vec<J> = store
-                    .log(&build, n)?
+                    .log_noted(&build, n)
+                    .unwrap_or_default()
                     .into_iter()
                     .map(|e| {
                         json!({
@@ -486,8 +492,13 @@ impl<'d> Host<'d> {
                     "build": ui_name(&build),
                     "enabled": store.has_history(),
                     "pending": store.is_pending(&build),
+                    "error": store.failing(&build),
                     "versions": versions,
                 })
+            }
+            "newHistory" => {
+                let old = self.agent.store_mut().start_new_history(&build)?;
+                json!({ "old": old })
             }
             "restore" => {
                 let v = req["version"].as_str().ok_or("restore names a version")?;
@@ -512,16 +523,15 @@ impl<'d> Host<'d> {
                 }
                 let name = req["name"].as_str().unwrap_or(&from.name).to_string();
                 self.agent.close(&from);
-                let to = self.agent.store_mut().keep(&from, &name)?;
+                let (to, warning) = self.agent.store_mut().keep(&from, &name)?;
                 self.moved(|b| *b == from, Some(&to))?;
-                json!({ "build": ui_name(&to) })
+                json!({ "build": ui_name(&to), "warning": warning })
             }
-            "clean" => {
-                let dirs = match req["dir"].as_str() {
-                    Some(d) => vec![d.to_string()],
-                    None => self.agent.store().agent_dirs()?,
-                };
-                json!({ "cleaned": self.clean(dirs)? })
+            // All but those of connected agents, unless one is named
+            "clean" => self.admin(&json!({ "clean": req["dir"] }))?,
+            "putBack" => {
+                let name = req["name"].as_str().ok_or("putBack names a directory")?;
+                json!({ "dir": self.agent.store_mut().put_back(name)? })
             }
             "jobs" => {
                 let named = |(id, mut job): (BuildId, J)| {
@@ -611,7 +621,8 @@ impl<'d> Host<'d> {
         }))
     }
 
-    /// The agent directories with their builds and sizes
+    /// The agent directories with their builds and sizes, and what is in the
+    /// trash
     fn agent_dirs(&mut self) -> R<J> {
         let store = self.agent.store();
         let mut dirs = Vec::new();
@@ -626,7 +637,14 @@ impl<'d> Host<'d> {
             }
             dirs.push(json!({ "dir": d, "builds": builds, "size": total }));
         }
-        Ok(json!({ "dirs": dirs }))
+        let trash: Vec<J> = self
+            .agent
+            .store()
+            .trash()?
+            .into_iter()
+            .map(|(dir, builds, size)| json!({ "dir": dir, "builds": builds, "size": size }))
+            .collect();
+        Ok(json!({ "dirs": dirs, "trash": trash }))
     }
 
     /// Clients that showed a build that moved show it where it went, or
@@ -659,7 +677,12 @@ impl<'d> Host<'d> {
         }
         self.send(
             client,
-            &json!({ "event": "open", "build": ui_name(&id), "version": version }),
+            &json!({
+                "event": "open",
+                "build": ui_name(&id),
+                "version": version,
+                "historyError": self.agent.store().failing(&id),
+            }),
         );
         Ok(())
     }

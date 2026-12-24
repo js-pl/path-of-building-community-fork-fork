@@ -4,7 +4,7 @@
 use crate::Error;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 
 /// The environment variable that picks the git program: a path to it, or
 /// `off` to keep no history
@@ -21,6 +21,7 @@ const INHERITED: &[&str] = &[
     "GIT_COMMON_DIR",
     "GIT_NAMESPACE",
     "GIT_PREFIX",
+    "GIT_CEILING_DIRECTORIES",
 ];
 
 /// How to find git, as the user set it (the `history` section of the
@@ -92,9 +93,17 @@ impl Git {
     }
 
     /// This git reading `config` instead of the user's global gitconfig;
-    /// an error if there is no such file
+    /// an error if there is no such file, or if this git is older than
+    /// 2.32, the first that can
     pub fn with_config(mut self, config: impl Into<PathBuf>) -> Result<Git, Error> {
         let config = config.into();
+        if !self.at_least(2, 32) {
+            // It would be ignored without a word
+            return Err(Error::Invalid(format!(
+                "a gitconfig of its own needs git 2.32 or newer, and this is {}",
+                self.version
+            )));
+        }
         if !config.is_file() {
             return Err(Error::Invalid(format!(
                 "no gitconfig at {}",
@@ -144,6 +153,15 @@ impl Git {
         &self.version
     }
 
+    /// Whether it is at least this version
+    pub(crate) fn at_least(&self, major: u32, minor: u32) -> bool {
+        let mut numbers = self
+            .version
+            .split(|c: char| !c.is_ascii_digit())
+            .filter_map(|n| n.parse().ok());
+        (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)) >= (major, minor)
+    }
+
     /// Runs git in `dir` with `args`, `input` on its stdin; its stdout on
     /// success
     pub(crate) fn run<S: AsRef<OsStr>>(
@@ -160,23 +178,22 @@ impl Git {
         }
     }
 
-    /// Runs git in `dir` with `args` for its exit code: `Ok(true)` on 0,
-    /// `Ok(false)` on 1, an error otherwise (`git diff --quiet`)
-    pub(crate) fn test<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S]) -> Result<bool, Error> {
-        let out = self.output(dir, args, None)?;
-        match out.status.code() {
-            Some(0) => Ok(true),
-            Some(1) => Ok(false),
-            _ => Err(failed(args, &out)),
-        }
+    /// Starts git in `dir` with `args` and leaves it running, its output
+    /// dropped
+    pub(crate) fn start(&self, dir: &Path, args: &[&str]) -> Result<Child, Error> {
+        self.command(dir, args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| Error::Io {
+                what: format!("running {}", self.program.display()),
+                source: e,
+            })
     }
 
-    fn output<S: AsRef<OsStr>>(
-        &self,
-        dir: &Path,
-        args: &[S],
-        input: Option<&[u8]>,
-    ) -> Result<Output, Error> {
+    /// Git in `dir` with `args` and our settings
+    fn command<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S]) -> Command {
         let mut cmd = command(&self.program);
         cmd.arg("-C").arg(dir);
         // The user's settings must not change a build's bytes (line
@@ -186,9 +203,18 @@ impl Git {
             "core.safecrlf=false",
             "core.fsmonitor=false",
             "core.quotepath=false",
+            // Git for Windows stops at 260 characters otherwise
+            "core.longpaths=true",
             "commit.gpgsign=false",
             "log.showSignature=false",
             "i18n.logOutputEncoding=UTF-8",
+            "i18n.commitEncoding=UTF-8",
+            // On the disk before a commit is done, against a power cut
+            if self.at_least(2, 36) {
+                "core.fsync=objects,reference"
+            } else {
+                "core.fsyncObjectFiles=true"
+            },
         ] {
             cmd.arg("-c").arg(setting);
         }
@@ -203,8 +229,31 @@ impl Git {
             // and the repository's config still apply
             cmd.env("GIT_CONFIG_GLOBAL", config);
         }
+        // A damaged repository must not make git look for one around it,
+        // which the builds directory may be in
+        if let Some(parent) = std::path::absolute(dir)
+            .ok()
+            .as_deref()
+            .and_then(Path::parent)
+        {
+            cmd.env("GIT_CEILING_DIRECTORIES", parent);
+        }
+        // New repositories as every git reads them, whatever the user's
+        // defaults
+        cmd.env("GIT_DEFAULT_HASH", "sha1");
+        cmd.env("GIT_DEFAULT_REF_FORMAT", "files");
         // Never wait for a password on a terminal nobody sees
         cmd.env("GIT_TERMINAL_PROMPT", "0");
+        cmd
+    }
+
+    fn output<S: AsRef<OsStr>>(
+        &self,
+        dir: &Path,
+        args: &[S],
+        input: Option<&[u8]>,
+    ) -> Result<Output, Error> {
+        let mut cmd = self.command(dir, args);
         cmd.stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -219,10 +268,15 @@ impl Git {
         if let Some(input) = input {
             use std::io::Write;
             let mut stdin = child.stdin.take().expect("stdin is piped");
-            stdin.write_all(input).map_err(|e| Error::Io {
-                what: "writing to git".into(),
-                source: e,
-            })?;
+            // A git that failed already reads no more: its error says why
+            if let Err(e) = stdin.write_all(input)
+                && e.kind() != std::io::ErrorKind::BrokenPipe
+            {
+                return Err(Error::Io {
+                    what: "writing to git".into(),
+                    source: e,
+                });
+            }
         }
         child.wait_with_output().map_err(|e| Error::Io {
             what: format!("running {}", self.program.display()),
@@ -286,5 +340,29 @@ fn failed<S: AsRef<OsStr>>(args: &[S], out: &Output) -> Error {
         command: format!("git {args}"),
         status: out.status.to_string(),
         stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions() {
+        let git = |v: &str| Git {
+            program: "git".into(),
+            version: v.into(),
+            config: None,
+        };
+        assert!(git("git version 2.47.1.windows.1").at_least(2, 36));
+        assert!(git("git version 2.36.0").at_least(2, 36));
+        assert!(git("git version 3.0").at_least(2, 36));
+        assert!(!git("git version 2.9.5 (Apple Git-1)").at_least(2, 36));
+        assert!(!git("git version unknown").at_least(2, 32));
+        // An older git ignores the gitconfig silently, so it is refused
+        let here = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(git("git version 2.32.0").with_config(&here).is_ok());
+        let e = git("git version 2.31.9").with_config(&here).unwrap_err();
+        assert!(e.to_string().contains("2.32"), "{e}");
     }
 }

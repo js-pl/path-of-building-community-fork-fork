@@ -8,7 +8,7 @@
 //
 // Needs Playwright with Chromium and git; not part of `npm test`.
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, copyFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, copyFileSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -135,6 +135,14 @@ try {
   await page.getByRole("button", { name: "Clean up", exact: true }).click();
   await cleanUp.getByRole("button", { name: "Move to the trash" }).click();
   await page.getByText("No agent directories.").waitFor({ timeout: 30_000 });
+  // ... from where it comes back, and is cleaned up again
+  await page.locator(".trash").getByRole("button", { name: "Put back" }).click();
+  await page.locator(".agent-dir").waitFor({ timeout: 30_000 });
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "agents-back.png") });
+  await page.getByRole("button", { name: "Clean up all" }).click();
+  await cleanUp.getByRole("button", { name: "Move to the trash" }).click();
+  await page.locator(".trash").waitFor({ timeout: 30_000 });
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "trash.png") });
 
   // ... and a harness started with `pob agent --no-container`, marked
   const mcp = spawn(pob, ["mcp", "--socket", socket, "--build", "RF", "--agent", "free", "--unsandboxed"], { stdio: ["pipe", "ignore", "inherit"] });
@@ -265,6 +273,28 @@ try {
   assert.ok(ui.selection.choices.includes(ui.selection.value), JSON.stringify(ui));
   if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "config.png") });
   console.log("ui_context: the page's tab, group, calcs cell and config option");
+
+  // Another program changes the build's file: shown at once, with a notice
+  const rfBuild = join(builds, "RF/build.xml");
+  const level = () => page.locator("aside.sidebar").innerText();
+  const levelBefore = await level();
+  writeFileSync(rfBuild, readFileSync(rfBuild, "utf8").replace(/(<Build [^>]*?)level="\d+"/, '$1level="33"'));
+  await page.getByText("This build was changed outside PoB.").waitFor({ timeout: 30_000 });
+  await page.waitForFunction((b) => document.querySelector("aside.sidebar")?.innerText !== b, levelBefore, { timeout: 30_000 });
+  assert.equal(ctl("summary").level, 33);
+  // Its history fails: said at once, and a new one started on a click
+  writeFileSync(join(builds, "RF/.git/refs/heads/main"), "");
+  assert.throws(() => execFileSync(pob, ["ctl", "--socket", socket, "--build", "RF", "set_level", "level=34"], { stdio: "pipe" }));
+  await page.getByRole("button", { name: "Details" }).click();
+  const fails = page.locator(".history-fails");
+  await fails.locator("pre").waitFor({ timeout: 30_000 });
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "history-fails.png") });
+  await fails.getByRole("button", { name: "Start a new history" }).click();
+  await page.getByRole("dialog", { name: "Start a new history" }).getByRole("button", { name: "Start a new history" }).click();
+  await page.getByText("old-history-1.git").waitFor({ timeout: 30_000 });
+  await fails.waitFor({ state: "detached" });
+  assert.ok(ctl("set_level", "level=34").commit);
+  console.log("a change outside PoB, and a failing history set aside");
 
   // Options: the history's git settings, saved to the settings file
   await page.getByRole("button", { name: "Options" }).click();

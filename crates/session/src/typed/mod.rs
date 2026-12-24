@@ -8,6 +8,7 @@ mod calcs;
 mod compare;
 mod compare_config;
 mod compare_items;
+mod compare_loadout;
 mod compare_power;
 mod compare_skills;
 mod compare_tree;
@@ -387,6 +388,11 @@ pub struct TypedSession<'d> {
     /// A build the Compare tab compares with (`CompareEntry`), which has no
     /// sidebar: no level is estimated and no loadouts are synced
     entry: bool,
+    /// Of a copy of the open build the Compare tab compares it with: the
+    /// loadout it is switched to
+    compared: Option<compare_loadout::ComparedLoadout>,
+    /// Whether the build changed since such copies were made
+    pub(crate) compared_stale: bool,
 }
 
 impl<'d> TypedSession<'d> {
@@ -457,6 +463,8 @@ impl<'d> TypedSession<'d> {
             select_db: 1,
             power_run: None,
             compare: None,
+            compared: None,
+            compared_stale: false,
             entry,
             root,
         };

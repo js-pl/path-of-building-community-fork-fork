@@ -323,9 +323,47 @@ impl History {
     }
 }
 
+/// The longest name a new build gets, in characters: with the path before
+/// it and git's objects after it, it has to fit Windows' 260
+pub const MAX_NAME: usize = 64;
+/// ... and in bytes, as file systems count them (255 at most, with room
+/// for a number)
+const MAX_NAME_BYTES: usize = 240;
+
+/// Whether a name is short enough for a new build
+pub fn fits(name: &str) -> bool {
+    name.chars().count() <= MAX_NAME && name.len() <= MAX_NAME_BYTES
+}
+
+/// `name` cut so that it fits with `suffix` after it
+fn with_suffix(name: &str, suffix: &str) -> String {
+    let mut s = name.to_string();
+    while !fits(&format!("{s}{suffix}")) {
+        s.pop();
+    }
+    if s.len() < name.len() {
+        s.truncate(s.trim_end_matches(['.', ' ']).len());
+    }
+    s + suffix
+}
+
+/// `name` as a new directory's ([`dir_name`]), or the first of `name (2)`,
+/// `name (3)`, ... that isn't `taken`
+pub fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let base = dir_name(name);
+    if !taken(&base) {
+        return base;
+    }
+    (2..)
+        .map(|k| with_suffix(&base, &format!(" ({k})")))
+        .find(|n| !taken(n))
+        .expect("a free name")
+}
+
 /// `name` as a directory name that Windows, macOS and Linux all take:
-/// characters Windows forbids become `_`, trailing dots and spaces go, and
-/// device names (`CON`, `COM1`) get a leading `_`
+/// characters Windows forbids become `_`, trailing dots and spaces go,
+/// device names (`CON`, `COM1`) get a leading `_`, and what is longer than
+/// [`MAX_NAME`] is cut
 pub fn dir_name(name: &str) -> String {
     let mut s: String = name
         .chars()
@@ -350,7 +388,7 @@ pub fn dir_name(name: &str) -> String {
     if device {
         s.insert(0, '_');
     }
-    s
+    with_suffix(&s, "")
 }
 
 /// One build's repository: `build.xml` and its history on `main`
@@ -363,14 +401,41 @@ pub struct BuildRepo {
 impl BuildRepo {
     /// The repository in `dir`, made (with its directory) if there is none
     pub fn open(git: Git, dir: impl Into<PathBuf>) -> Result<BuildRepo> {
-        let dir = dir.into();
-        let repo = BuildRepo { git, dir };
-        if !repo.dir.join(".git").exists() {
+        let repo = BuildRepo::at(git, dir);
+        if !repo.exists() {
             repo.init()?;
         }
         Ok(repo)
     }
 
+    /// The repository in `dir`, made with its first commit if there is none
+    pub fn at(git: Git, dir: impl Into<PathBuf>) -> BuildRepo {
+        BuildRepo {
+            git,
+            dir: dir.into(),
+        }
+    }
+
+    /// Whether there is a repository, whatever its state
+    pub fn exists(&self) -> bool {
+        self.dir.join(".git").exists()
+    }
+
+    /// Sets the repository aside under a name of its own beside the build,
+    /// where any git tool still opens it; its name. The next commit starts
+    /// a new one.
+    pub fn set_aside(&self) -> Result<String> {
+        let from = self.dir.join(".git");
+        let name = (1..)
+            .map(|n| format!("old-history-{n}.git"))
+            .find(|n| !self.dir.join(n).exists())
+            .expect("a free name");
+        rename(&from, &self.dir.join(&name)).map_err(io("setting aside", &from))?;
+        Ok(name)
+    }
+
+    /// Makes the repository. What a crash leaves half made is an error from
+    /// then on ([`BuildRepo::head`]), never taken for one with no versions.
     fn init(&self) -> Result<()> {
         std::fs::create_dir_all(&self.dir).map_err(io("creating", &self.dir))?;
         self.git.run(&self.dir, &["init", "--quiet"], None)?;
@@ -378,23 +443,28 @@ impl BuildRepo {
         let head = format!("refs/heads/{BRANCH}");
         self.git
             .run(&self.dir, &["symbolic-ref", "HEAD", &head], None)?;
-        // Commits need an identity: the user's if git has one, else ours
-        for (key, fallback) in [("user.name", FALLBACK_NAME), ("user.email", FALLBACK_EMAIL)] {
-            if self.git.run(&self.dir, &["config", key], None).is_err() {
-                self.git
-                    .run(&self.dir, &["config", "--local", key, fallback], None)?;
-            }
-        }
+        self.identify()?;
         write(&self.dir.join(".gitattributes"), ATTRIBUTES.as_bytes())?;
         // A crash between writing and renaming leaves `build.xml.tmp`
         let exclude = self.dir.join(".git").join("info").join("exclude");
         if let Some(parent) = exclude.parent() {
             std::fs::create_dir_all(parent).map_err(io("creating", parent))?;
         }
-        write(&exclude, b"*.tmp\n")?;
-        self.git
-            .run(&self.dir, &["add", "--", ".gitattributes"], None)?;
-        Ok(())
+        write(&exclude, b"*.tmp\n")
+    }
+
+    /// Commits need an identity: the user's if git has one, else ours, in
+    /// the repository's own config. Whether anything was missing.
+    fn identify(&self) -> Result<bool> {
+        let mut set = false;
+        for (key, fallback) in [("user.name", FALLBACK_NAME), ("user.email", FALLBACK_EMAIL)] {
+            if self.git.run(&self.dir, &["config", key], None).is_err() {
+                self.git
+                    .run(&self.dir, &["config", "--local", key, fallback], None)?;
+                set = true;
+            }
+        }
+        Ok(set)
     }
 
     /// The repository's directory, to open in any git tool
@@ -410,55 +480,198 @@ impl BuildRepo {
     /// Commits `xml` as the build's new version and writes it to the
     /// build's file. `None` when it is the version already committed:
     /// nothing changed, nothing is committed.
+    ///
+    /// The file is replaced only once the commit exists, so when this fails
+    /// the file is as it was. Should replacing it fail, the history gets the
+    /// file's version back on top.
     pub fn commit(&self, xml: &str, message: &Message) -> Result<Option<Version>> {
-        // Committed first, so a commit that fails leaves the file alone
-        let version = self.record(xml.as_bytes(), message)?;
-        write(&self.file(), xml.as_bytes())?;
+        std::fs::create_dir_all(&self.dir).map_err(io("creating", &self.dir))?;
+        let file = self.file();
+        let new = write_beside(&file, xml.as_bytes())?;
+        let version = self.record(xml.as_bytes(), message).inspect_err(|_| {
+            let _ = std::fs::remove_file(&new);
+        })?;
+        if let Err(e) = replace(&new, &file) {
+            if version.is_some()
+                && let Ok(old) = std::fs::read(&file)
+            {
+                let back = Message::new(
+                    Source::Restore,
+                    "Put back: the build's file could not be written",
+                );
+                self.record(&old, &back)?;
+            }
+            return Err(e);
+        }
         Ok(version)
     }
 
     /// Commits `build` as the build's new version without touching the
     /// file, which may hold something newer already. `None` when it is the
     /// version already committed.
+    ///
+    /// The commit is made from git's objects and put on [`BRANCH`] if that
+    /// is still where it was read: neither the index (a lock left there,
+    /// files the user staged) nor the branch the user has checked out plays
+    /// a part, and other files committed to the branch stay.
     pub fn record(&self, build: &[u8], message: &Message) -> Result<Option<Version>> {
-        let blob = text(self.git.run(
-            &self.dir,
-            &["hash-object", "-w", "--stdin"],
-            Some(build),
-        )?)?;
-        let entry = format!("100644,{},{BUILD_FILE}", blob.trim());
-        self.git.run(
-            &self.dir,
-            &["update-index", "--add", "--cacheinfo", &entry],
-            None,
-        )?;
-        if self.git.test(&self.dir, &["diff", "--cached", "--quiet"])? {
-            return Ok(None);
+        if !self.exists() {
+            self.init()?;
         }
-        self.git.run(
-            &self.dir,
-            &[
-                "commit",
-                "--quiet",
-                "--no-verify",
-                "--cleanup=verbatim",
-                "--file=-",
-            ],
-            Some(message.text().as_bytes()),
-        )?;
-        self.head()
+        let blob = self.hash(build)?;
+        let mut tries = 0;
+        loop {
+            let tip = self.tip()?;
+            let tree = self.tree(tip.as_ref(), &blob)?;
+            if tip.as_ref().is_some_and(|t| t.tree == tree) {
+                return Ok(None);
+            }
+            let parent = tip.as_ref().map(|t| &t.version);
+            let version = self.commit_tree(&tree, parent, message)?;
+            // The old value: none yet is all zeros
+            let old = parent.map_or("0".repeat(version.0.len()), |p| p.0.clone());
+            let branch = format!("refs/heads/{BRANCH}");
+            let moved = self.git.run(
+                &self.dir,
+                &["update-ref", "-m", "pob", &branch, version.as_str(), &old],
+                None,
+            );
+            match moved {
+                Ok(_) => {
+                    self.refresh_index(&blob);
+                    return Ok(Some(version));
+                }
+                // Another git put a commit there meanwhile: ours goes on top
+                Err(_) if tries < 3 && self.head()?.as_ref() != parent => tries += 1,
+                Err(e) => return Err(e),
+            }
+        }
     }
 
-    /// The latest version, `None` before the first commit
+    /// Stores `bytes` as an object; its name
+    fn hash(&self, bytes: &[u8]) -> Result<String> {
+        self.line(&["hash-object", "-w", "--stdin"], Some(bytes))
+    }
+
+    /// Runs git for one line of output
+    fn line(&self, args: &[&str], input: Option<&[u8]>) -> Result<String> {
+        Ok(text(self.git.run(&self.dir, args, input)?)?
+            .trim()
+            .to_string())
+    }
+
+    /// The tree after `tip` with the build in `blob`
+    fn tree(&self, tip: Option<&Tip>, blob: &str) -> Result<String> {
+        let mut entries = match tip {
+            Some(t) => self
+                .git
+                .run(&self.dir, &["ls-tree", "-z", &t.tree], None)?
+                .split(|b| *b == 0)
+                .filter(|e| !e.is_empty() && !e.ends_with(format!("\t{BUILD_FILE}").as_bytes()))
+                .flat_map(|e| [e, b"\0"].concat())
+                .collect::<Vec<u8>>(),
+            None => {
+                let attributes = self.hash(ATTRIBUTES.as_bytes())?;
+                format!("100644 blob {attributes}\t.gitattributes\0").into_bytes()
+            }
+        };
+        entries.extend(format!("100644 blob {blob}\t{BUILD_FILE}\0").bytes());
+        self.line(&["mktree", "-z"], Some(&entries))
+    }
+
+    fn commit_tree(
+        &self,
+        tree: &str,
+        parent: Option<&Version>,
+        message: &Message,
+    ) -> Result<Version> {
+        let mut args = vec!["commit-tree", tree, "-F", "-"];
+        if let Some(p) = parent {
+            args.extend(["-p", p.as_str()]);
+        }
+        let text = message.text();
+        let made = match self.line(&args, Some(text.as_bytes())) {
+            // The identity may be gone: a cloned repository, another PC
+            Err(e @ Error::Git { .. }) => match self.identify() {
+                Ok(true) => self.line(&args, Some(text.as_bytes())),
+                _ => Err(e),
+            },
+            r => r,
+        }?;
+        Ok(Version(made))
+    }
+
+    /// Brings git's index up to the version committed, so the user's git
+    /// tools show nothing changed. Only while they have our branch checked
+    /// out; it is their convenience, so failing is fine.
+    fn refresh_index(&self, blob: &str) {
+        let head = std::fs::read_to_string(self.dir.join(".git").join("HEAD"));
+        if head.is_ok_and(|h| h.trim() == format!("ref: refs/heads/{BRANCH}")) {
+            let build = format!("100644,{blob},{BUILD_FILE}");
+            let mut args = vec!["update-index", "--add", "--cacheinfo", &build];
+            if !self.dir.join(".git").join("index").exists() {
+                args.extend(["--", ".gitattributes"]);
+            }
+            let _ = self.git.run(&self.dir, &args, None);
+        }
+    }
+
+    /// The latest version, `None` before the first commit. A repository
+    /// that can't be read is an error, never taken for an empty one.
     pub fn head(&self) -> Result<Option<Version>> {
+        Ok(self.tip()?.map(|t| t.version))
+    }
+
+    fn tip(&self) -> Result<Option<Tip>> {
+        if !self.exists() {
+            return Ok(None);
+        }
+        let branch = format!("refs/heads/{BRANCH}");
         let out = self.git.run(
             &self.dir,
-            &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+            &[
+                "rev-parse",
+                "--git-dir",
+                &format!("{branch}^{{commit}}"),
+                &format!("{branch}^{{tree}}"),
+                "--",
+            ],
             None,
         );
         match out {
-            Ok(out) => Ok(Some(Version(text(out)?.trim().to_string()))),
-            Err(Error::Git { .. }) => Ok(None),
+            Ok(out) => {
+                let out = text(out)?;
+                let mut lines = out.lines();
+                // A repository around the builds directory is not ours
+                let ours = lines
+                    .next()
+                    .is_some_and(|d| d == ".git" || self.dir.join(".git").is_file());
+                match (ours, lines.next(), lines.next()) {
+                    (true, Some(v), Some(t)) => Ok(Some(Tip {
+                        version: Version(v.to_string()),
+                        tree: t.to_string(),
+                    })),
+                    _ => Err(Error::Invalid(format!(
+                        "no repository of its own in {}",
+                        self.dir.display()
+                    ))),
+                }
+            }
+            Err(e @ Error::Git { .. }) => {
+                // No versions yet, or versions that can't be read?
+                let refs = self.git.run(
+                    &self.dir,
+                    &["for-each-ref", "--count=1", "--format=%(refname)"],
+                    None,
+                )?;
+                let git = self.dir.join(".git");
+                let traces = [&branch, &format!("logs/{branch}"), "packed-refs"];
+                if refs.is_empty() && !traces.iter().any(|t| git.join(t).exists()) {
+                    Ok(None)
+                } else {
+                    Err(e)
+                }
+            }
             Err(e) => Err(e),
         }
     }
@@ -468,6 +681,13 @@ impl BuildRepo {
         if rev.starts_with('-') || rev.trim().is_empty() {
             return Err(Error::Invalid(format!("not a version: {rev:?}")));
         }
+        // `HEAD` is the latest version, whatever the user has checked out
+        let rev = match rev.strip_prefix("HEAD") {
+            Some(rest) if rest.is_empty() || rest.starts_with(['~', '^', '@']) => {
+                format!("refs/heads/{BRANCH}{rest}")
+            }
+            _ => rev.to_string(),
+        };
         let spec = format!("{rev}^{{commit}}");
         let out = self
             .git
@@ -510,7 +730,7 @@ impl BuildRepo {
         if n == 0 || self.head()?.is_none() {
             return Ok(Vec::new());
         }
-        let count = format!("--max-count={n}");
+        let count = format!("--max-count={}", n.min(i32::MAX as usize));
         let out = text(self.git.run(
             &self.dir,
             &[
@@ -578,6 +798,16 @@ impl BuildRepo {
         Ok(text(out)?.trim().to_string())
     }
 
+    /// Starts git's own clean-up, which packs the objects once there are
+    /// many, in a process that may go on after this returns
+    /// (`gc --auto`, so the user's `gc.auto` decides)
+    pub fn start_gc(&self) -> Result<std::process::Child> {
+        self.git.start(
+            &self.dir,
+            &["-c", "gc.autoDetach=false", "gc", "--auto", "--quiet"],
+        )
+    }
+
     /// Pushes the history to `remote` (a URL, a path, or a remote's name)
     /// as a backup. Never forced: a remote with other history refuses it.
     pub fn push(&self, remote: &str) -> Result<()> {
@@ -594,14 +824,54 @@ impl BuildRepo {
     }
 }
 
-/// Writes `bytes` to `path` through a file beside it, so a crash leaves
-/// the old file or the new one, never half of one
-fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+/// Where [`BRANCH`] is: its commit and that commit's tree
+struct Tip {
+    version: Version,
+    tree: String,
+}
+
+/// Writes `bytes` to `path` through a file beside it, on the disk before
+/// it takes the old one's place, so a crash or a power cut leaves the old
+/// file or the new one, never half of one
+pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+    let new = write_beside(path, bytes)?;
+    replace(&new, path)
+}
+
+/// Writes `bytes` to `<path>.tmp`
+fn write_beside(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
+    use std::io::Write;
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes).map_err(io("writing", &tmp))?;
-    std::fs::rename(&tmp, path).map_err(io("replacing", path))
+    std::fs::File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        })
+        .map_err(io("writing", &tmp))?;
+    Ok(tmp)
+}
+
+fn replace(new: &Path, path: &Path) -> Result<()> {
+    rename(new, path).map_err(io("replacing", path))
+}
+
+/// Renames a file or a directory. Windows refuses while a program has it,
+/// or a file in it, open, as a virus scanner has for a moment: tried again
+/// for a second there.
+pub fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut left = if cfg!(windows) { 20 } else { 0 };
+    loop {
+        match std::fs::rename(from, to) {
+            // Access denied, sharing violation, lock violation
+            Err(e) if left > 0 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                left -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            r => return r,
+        }
+    }
 }
 
 fn text(out: Vec<u8>) -> Result<String> {

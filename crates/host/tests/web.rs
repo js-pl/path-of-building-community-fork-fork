@@ -941,6 +941,96 @@ fn cleaning_up_from_the_control_socket() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Keep and Clean up with a history that fails: the build moves at the
+/// first try, says so, and nothing is lost. One directory that can't be
+/// moved doesn't keep the others.
+#[test]
+fn moving_builds_whose_history_fails() {
+    let Some(git) = Git::find() else {
+        eprintln!("no git: skipped");
+        return;
+    };
+    let dir = temp("moving");
+    let builds = dir.join("builds");
+    let xml = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/generated/gen-0003.xml"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(builds.join("RF")).unwrap();
+    std::fs::write(builds.join("RF/build.xml"), &xml).unwrap();
+    let mut store = FsStore::new(&builds, Some(git));
+    store.set_quiet(Duration::from_secs(3600));
+    let mut h = Host::new(data(), store);
+    h.default_build = Some("RF".into());
+    let registry = std::sync::Arc::new(host::connections::Registry::default());
+    h.registry = Some(registry.clone());
+    let (tx, out) = mpsc::channel();
+    h.handle(Msg::Open { client: 1, out: tx });
+    let grant = |d: &str| Grant::new("claude", d).with_build("RF");
+    for (d, name) in [("a", "one"), ("a", "two"), ("b", "one"), ("busy", "one")] {
+        let r = agent_call_h(&mut h, &grant(d), json!({ "verb": "copy", "name": name }));
+        assert!(r.get("ok").is_some(), "{r}");
+    }
+    registry.add("socket", &grant("busy"), None, Box::new(|| {}));
+
+    // The user's edits wait in both of a's builds, whose histories break
+    let mut saved = Vec::new();
+    for name in ["one", "two"] {
+        let build = format!("agents/a/{name}");
+        host_req(&mut h, &out, "open", json!({ "build": build }));
+        h.handle(Msg::Ui {
+            client: 1,
+            text: json!({ "id": 2, "req": { "cmd": "control", "path": "build.characterLevel", "text": "70" } }).to_string(),
+        });
+        std::fs::write(builds.join(&build).join(".git/refs/heads/main"), "").unwrap();
+        saved.push(std::fs::read(builds.join(&build).join("build.xml")).unwrap());
+    }
+    let a = host_req(&mut h, &out, "keep", json!({ "build": "agents/a/one" }));
+    assert_eq!(a["ok"]["build"], "one", "{a}");
+    assert!(a["ok"]["warning"].is_string(), "{a}");
+    assert_eq!(
+        std::fs::read(builds.join("one/build.xml")).unwrap(),
+        saved[0]
+    );
+
+    // On Windows an open file keeps its directory where it is
+    let held = cfg!(windows).then(|| std::fs::File::open(builds.join("agents/b/one/build.xml")));
+    let a = host_req(&mut h, &out, "clean", json!({}));
+    assert_eq!(a["ok"]["cleaned"][0]["dir"], "a", "{a}");
+    assert!(a["ok"]["cleaned"][0]["warning"].is_string(), "{a}");
+    assert_eq!(a["ok"]["in_use"], json!(["busy"]), "{a}");
+    assert_eq!(
+        std::fs::read(builds.join("trash/a/two/build.xml")).unwrap(),
+        saved[1]
+    );
+    if held.is_some() {
+        assert_eq!(a["ok"]["failed"][0]["dir"], "b", "{a}");
+        drop(held);
+        host_req(&mut h, &out, "clean", json!({}));
+    }
+    assert!(builds.join("trash/b/one/build.xml").is_file());
+    assert!(builds.join("agents/busy/one/build.xml").is_file());
+
+    // Put back, under its own name when that is free
+    let a = host_req(&mut h, &out, "agents", json!({}));
+    assert_eq!(a["ok"]["trash"][0]["dir"], "a", "{a}");
+    assert_eq!(a["ok"]["trash"][0]["builds"], json!(["two"]), "{a}");
+    assert!(a["ok"]["trash"][0]["size"].as_u64().unwrap() > xml.len() as u64);
+    let a = host_req(&mut h, &out, "putBack", json!({ "name": "b" }));
+    assert_eq!(a["ok"]["dir"], "b", "{a}");
+    agent_call_h(
+        &mut h,
+        &grant("a"),
+        json!({ "verb": "copy", "name": "new" }),
+    );
+    let a = host_req(&mut h, &out, "putBack", json!({ "name": "a" }));
+    assert_eq!(a["ok"]["dir"], "a (2)", "{a}");
+    assert!(builds.join("agents/a (2)/two/build.xml").is_file());
+    let a = host_req(&mut h, &out, "putBack", json!({ "name": "../RF" }));
+    assert!(a["error"].is_string(), "{a}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Every answer arrives whole, however soon the connection closes after it:
 /// a server that closes a connection the wrong way loses some on Windows
 #[test]

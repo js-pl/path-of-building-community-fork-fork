@@ -17,7 +17,7 @@
 
 use agent::store::{BuildId, Entry, Outside, Owner, Result, Step, Store};
 use history::{BUILD_FILE, BuildRepo, Git, Message, Recorder, Source};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -31,6 +31,15 @@ pub const TRASH_DIR: &str = "trash";
 /// Whether a name is one of the builds directory's own, never a build's
 pub fn reserved(name: &str) -> bool {
     name == AGENTS_DIR || name == TRASH_DIR
+}
+
+/// Whether no new build may get this name: [`reserved`] in any case, as
+/// `Agents` is the directory `agents` on Windows and macOS. One that is
+/// there already, on Linux, can still be opened.
+pub fn reserved_for_new(name: &str) -> bool {
+    [AGENTS_DIR, TRASH_DIR]
+        .iter()
+        .any(|r| name.eq_ignore_ascii_case(r))
 }
 
 /// How long a file that doesn't look like a whole build is left alone, as
@@ -53,7 +62,22 @@ pub struct FsStore {
     files: HashMap<BuildId, Known>,
     /// Outside versions a save went on top of, until they are told
     overtaken: HashMap<BuildId, (Option<String>, String)>,
+    /// The builds whose history fails now
+    failing: BTreeMap<BuildId, Failure>,
+    /// Builds whose history began to fail, or works again, since
+    /// [`FsStore::take_health`]
+    health: BTreeSet<BuildId>,
+    /// Git's clean-ups of builds closed, which may still run
+    gc: HashMap<BuildId, std::process::Child>,
     quiet: Option<Duration>,
+}
+
+/// Why a build's history fails
+#[derive(PartialEq)]
+struct Failure {
+    error: String,
+    /// It can't be read, which a commit that works doesn't mend
+    reading: bool,
 }
 
 /// A build's file as last read or written
@@ -93,6 +117,9 @@ impl FsStore {
             recorders: HashMap::new(),
             files: HashMap::new(),
             overtaken: HashMap::new(),
+            failing: BTreeMap::new(),
+            health: BTreeSet::new(),
+            gc: HashMap::new(),
             quiet: None,
         }
     }
@@ -132,10 +159,10 @@ impl FsStore {
 
     fn recorder(&mut self, id: &BuildId) -> Result<&mut Recorder> {
         if !self.recorders.contains_key(id) {
+            // Made with its first commit, so failing to make it is a commit
+            // that fails, not an edit
             let repo = match &self.git {
-                Some(git) => {
-                    Some(BuildRepo::open(git.clone(), self.dir(id)?).map_err(|e| e.to_string())?)
-                }
+                Some(git) => Some(BuildRepo::at(git.clone(), self.dir(id)?)),
                 None => None,
             };
             let mut r = Recorder::new(repo);
@@ -174,12 +201,25 @@ impl FsStore {
                 },
             )?;
             // Commits it, then writes build.xml
-            let version = self
-                .recorder(id)?
-                .agent_step(xml, &message)
-                .map_err(|e| e.to_string())?;
-            self.saved(id, xml)?;
-            return Ok(version.map(|v| v.as_str().to_string()));
+            let made = self.recorder(id)?.agent_step(xml, &message);
+            self.note(id, made.as_ref().err());
+            match made {
+                Ok(version) => {
+                    self.saved(id, xml)?;
+                    return Ok(version.map(|v| v.as_str().to_string()));
+                }
+                Err(e) if !step.by_user => return Err(e.to_string()),
+                // The user's own is saved all the same, and committed once
+                // the history works again
+                Err(_) => {
+                    if let Some(k) = self.files.get(id) {
+                        self.set_aside(id, &k.bytes)?;
+                    }
+                    self.write(id, xml)?;
+                    self.recorder(id)?.found(xml, message);
+                    return Ok(None);
+                }
+            }
         }
         self.write(id, xml)?;
         Ok(None)
@@ -192,18 +232,13 @@ impl FsStore {
             return Ok(());
         };
         let rec = self.recorder(id)?;
-        if !rec.is_pending()
-            && rec
-                .repo()
-                .is_some_and(|r| r.head().ok().flatten().is_none())
-        {
+        if !rec.is_pending() && rec.repo().is_some_and(|r| matches!(r.head(), Ok(None))) {
             rec.found(found, Message::user(label));
             // Now: only this process has it once the file changes
-            if let Err(e) = rec.flush() {
-                eprintln!("pob host: {}: the history: {e}", id.name);
-            }
+            let made = rec.flush();
+            self.note(id, made.as_ref().err());
         }
-        self.keep_held(id)
+        Ok(())
     }
 
     /// Copies what the file holds aside when it is a version found whose
@@ -246,9 +281,18 @@ impl FsStore {
         if self.git.is_some() && (has_repo || before.is_some()) {
             let rec = self.recorder(id)?;
             found.waiting = rec.has_edits();
-            let empty = rec
-                .repo()
-                .is_some_and(|r| r.head().ok().flatten().is_none());
+            let head = rec.repo().map(|r| (r, r.head()));
+            if !rec.is_pending()
+                && let Some((repo, Ok(Some(v)))) = &head
+                && repo.read_bytes(v).is_ok_and(|b| b == bytes)
+            {
+                // The newest version, as it should be when a build is opened
+                found.commit = Some(v.as_str().to_string());
+                self.note(id, None);
+                self.know(id, bytes, now);
+                return Ok(before.map(|_| found));
+            }
+            let empty = matches!(head, Some((_, Ok(None))));
             if empty && !rec.is_pending() {
                 match &before {
                     Some(b) => rec.found(b.clone(), Message::user("as found")),
@@ -262,10 +306,9 @@ impl FsStore {
                 };
                 rec.found(bytes.clone(), Message::new(Source::Outside, label));
             }
-            match rec.flush() {
-                Ok(v) => found.commit = v.map(|v| v.as_str().to_string()),
-                Err(e) => eprintln!("pob host: {}: the history: {e}", id.name),
-            }
+            let made = rec.flush();
+            self.note(id, made.as_ref().err());
+            found.commit = made.ok().flatten().map(|v| v.as_str().to_string());
         }
         self.know(id, bytes, now);
         Ok(before.map(|_| found))
@@ -296,8 +339,7 @@ impl FsStore {
             let kept = self.keep_outside(id)?;
             self.overtaken.insert(id.clone(), (found.commit, kept));
         }
-        // One told before may still wait for its commit
-        self.keep_held(id)
+        Ok(())
     }
 
     /// Writes a build's file, whole, moved into place
@@ -305,9 +347,7 @@ impl FsStore {
         let dir = self.dir(id)?;
         let file = dir.join(BUILD_FILE);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let tmp = dir.join(format!("{BUILD_FILE}.tmp"));
-        std::fs::write(&tmp, xml).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
+        history::write(&file, xml.as_bytes()).map_err(|e| e.to_string())?;
         self.saved(id, xml)
     }
 
@@ -390,6 +430,7 @@ impl Store for FsStore {
         if self.git.is_some() {
             // So the user's first edit can be undone from the history too
             self.as_found(id, "as found before the first edit")?;
+            self.keep_held(id)?;
         }
         // The file is saved at once; its commit waits for the user's next
         // edits (`Recorder`)
@@ -490,22 +531,117 @@ impl Store for FsStore {
         if let Err(e) = self.release(id) {
             eprintln!("pob host: {}: the history: {e}", id.name);
         }
+        self.start_gc(id);
     }
 }
 
 impl FsStore {
     /// Commits the user's edits that waited long enough; call it often.
     /// The versions committed, by build.
-    pub fn tick(&mut self) -> Vec<(BuildId, Result<String>)> {
+    pub fn tick(&mut self) -> Vec<(BuildId, String)> {
         let mut out = Vec::new();
+        let mut failed = Vec::new();
         for (id, r) in &mut self.recorders {
             match r.tick() {
-                Ok(Some(v)) => out.push((id.clone(), Ok(v.as_str().to_string()))),
+                Ok(Some(v)) => out.push((id.clone(), v.as_str().to_string())),
                 Ok(None) => {}
-                Err(e) => out.push((id.clone(), Err(e.to_string()))),
+                Err(e) => failed.push((id.clone(), e)),
             }
         }
+        for (id, _) in &out {
+            self.note(id, None);
+        }
+        for (id, e) in failed {
+            self.note(&id, Some(&e));
+        }
         out
+    }
+
+    /// Notes whether a build's last commit went well
+    fn note(&mut self, id: &BuildId, error: Option<&history::Error>) {
+        self.health_is(id, error.map(|e| e.to_string()), false);
+    }
+
+    fn health_is(&mut self, id: &BuildId, error: Option<String>, reading: bool) {
+        let was = self.failing.get(id);
+        match error {
+            Some(error) => {
+                let now = Failure { error, reading };
+                if was == Some(&now) {
+                    return;
+                }
+                eprintln!("pob host: {}: the history: {}", id.name, now.error);
+                self.failing.insert(id.clone(), now);
+            }
+            None if was.is_some_and(|f| f.reading == reading) => {
+                self.failing.remove(id);
+            }
+            None => return,
+        }
+        self.health.insert(id.clone());
+    }
+
+    /// [`Store::log`], noting whether the history can be read
+    pub fn log_noted(&mut self, id: &BuildId, n: usize) -> Result<Vec<Entry>> {
+        let log = self.log(id, n);
+        self.health_is(id, log.as_ref().err().cloned(), true);
+        log
+    }
+
+    fn works(&mut self, id: &BuildId) {
+        if self.failing.remove(id).is_some() {
+            self.health.insert(id.clone());
+        }
+    }
+
+    /// Why a build's history fails now, if it does
+    pub fn failing(&self, id: &BuildId) -> Option<&str> {
+        self.failing.get(id).map(|f| f.error.as_str())
+    }
+
+    /// The builds whose history began to fail, or works again, since the
+    /// last call, with why
+    pub fn take_health(&mut self) -> Vec<(BuildId, Option<String>)> {
+        std::mem::take(&mut self.health)
+            .into_iter()
+            .map(|id| {
+                let e = self.failing(&id).map(String::from);
+                (id, e)
+            })
+            .collect()
+    }
+
+    /// Starts a new history for a build whose history fails: sets the old
+    /// repository aside under another name and commits the build as it is,
+    /// after what still waited. The old one's name.
+    pub fn start_new_history(&mut self, id: &BuildId) -> Result<Option<String>> {
+        if self.git.is_none() {
+            return Err("there is no history: git is off".into());
+        }
+        // Tried once more: nothing is set aside that works
+        let rec = self.recorder(id)?;
+        let works = rec
+            .flush()
+            .and_then(|_| rec.repo().map_or(Ok(vec![]), |r| r.log(usize::MAX)));
+        if works.is_ok() {
+            self.works(id);
+            return Err("the history works again: nothing was set aside".into());
+        }
+        let repo = rec.repo().expect("git is on").clone();
+        let old = match repo.exists() {
+            true => Some(repo.set_aside().map_err(|e| e.to_string())?),
+            false => None,
+        };
+        let file = self.files.get(id).map(|k| k.bytes.clone());
+        let rec = self.recorder(id)?;
+        if let Some(b) = file {
+            rec.found(b, Message::user("as found: a new history"));
+        }
+        let made = rec.flush();
+        self.works(id);
+        self.note(id, made.as_ref().err());
+        made.map_err(|e| e.to_string())?;
+        Ok(old)
     }
 
     /// Whether the user's edits of a build wait to be committed
@@ -514,13 +650,44 @@ impl FsStore {
     }
 
     /// Commits a build's waiting edits now and forgets its recorder (its
-    /// directory is moved, say)
+    /// directory is moved, say). When that fails nothing is lost: the edits
+    /// are in the build's file, and a version only we still have is copied
+    /// beside it.
     pub fn release(&mut self, id: &BuildId) -> Result<()> {
         self.files.remove(id);
         self.overtaken.remove(id);
-        match self.recorders.remove(id) {
-            Some(r) => r.close().map(|_| ()).map_err(|e| e.to_string()),
-            None => Ok(()),
+        self.failing.remove(id);
+        // Git's clean-up has files open, which stops a move on Windows
+        if let Some(mut gc) = self.gc.remove(id) {
+            let _ = gc.wait();
+        }
+        let Some(mut r) = self.recorders.remove(id) else {
+            return Ok(());
+        };
+        let made = r.flush().map(|_| ()).map_err(|e| e.to_string());
+        if made.is_err() {
+            let held: Vec<Vec<u8>> = r.held().map(<[u8]>::to_vec).collect();
+            r.forget();
+            let now = read_file(&self.dir(id)?.join(BUILD_FILE))?;
+            for h in held.iter().filter(|h| now.as_ref() != Some(*h)) {
+                self.set_aside(id, h)?;
+            }
+        }
+        made
+    }
+
+    /// Has git clean up a build's repository, now that it is closed
+    fn start_gc(&mut self, id: &BuildId) {
+        self.gc
+            .retain(|_, c| !matches!(c.try_wait(), Ok(Some(_)) | Err(_)));
+        if let (Some(git), Ok(dir)) = (&self.git, self.dir(id)) {
+            let repo = BuildRepo::at(git.clone(), dir);
+            if repo.exists()
+                && !self.gc.contains_key(id)
+                && let Ok(c) = repo.start_gc()
+            {
+                self.gc.insert(id.clone(), c);
+            }
         }
     }
 
@@ -536,27 +703,26 @@ impl FsStore {
         if self.dir(id)?.join(BUILD_FILE).exists() {
             return Err(format!("a build {} exists already", id.name));
         }
+        if id.owner == Owner::User && reserved_for_new(&id.name) {
+            return Err(format!("not a build name: {:?}", id.name));
+        }
         self.write(id, xml)?;
         let rec = self.recorder(id)?;
         rec.user_edit(xml, label);
         rec.flush().map(|_| ()).map_err(|e| e.to_string())
     }
 
+    /// A name for a new build of the user's: `name`, or the next free
+    /// `name (2)`
+    pub fn free_name(&self, name: &str) -> BuildId {
+        BuildId::user(history::free_name(name, |n| {
+            reserved_for_new(n) || self.root.join(n).exists()
+        }))
+    }
+
     /// The agent directories, by name, sorted
     pub fn agent_dirs(&self) -> Result<Vec<String>> {
-        let dir = self.root.join(AGENTS_DIR);
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(format!("{}: {e}", dir.display())),
-        };
-        let mut names: Vec<String> = entries
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().is_dir())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        Ok(names)
+        directories(&self.root.join(AGENTS_DIR))
     }
 
     /// The bytes a build's directory holds, its history with it
@@ -565,8 +731,9 @@ impl FsStore {
     }
 
     /// Keeps an agent's build: moves its repository, with its history,
-    /// among the user's builds as `name`, or the next free `name (2)`
-    pub fn keep(&mut self, from: &BuildId, name: &str) -> Result<BuildId> {
+    /// among the user's builds as `name`, or the next free `name (2)`. Its
+    /// new name, and why its last changes couldn't be committed, if so.
+    pub fn keep(&mut self, from: &BuildId, name: &str) -> Result<(BuildId, Option<String>)> {
         if from.owner == Owner::User {
             return Err(format!("{} is a build of yours already", from.name));
         }
@@ -574,23 +741,17 @@ impl FsStore {
         if !src.join(BUILD_FILE).is_file() {
             return Err(format!("no build {}", from.name));
         }
-        let base = history::dir_name(name);
-        let mut pick = base.clone();
-        let mut k = 2;
-        while reserved(&pick) || self.dir(&BuildId::user(pick.clone()))?.exists() {
-            pick = format!("{base} ({k})");
-            k += 1;
-        }
-        let to = BuildId::user(pick);
-        self.release(from)?;
+        let to = self.free_name(name);
+        let warning = self.release(from).err();
         let dest = self.dir(&to)?;
-        std::fs::rename(&src, &dest).map_err(|e| format!("{}: {e}", src.display()))?;
-        Ok(to)
+        history::rename(&src, &dest).map_err(|e| format!("{}: {e}", src.display()))?;
+        Ok((to, warning))
     }
 
     /// Cleans up an agent directory: moves it, with what is left in it,
-    /// into `trash/`, which only the user empties; where it went
-    pub fn clean(&mut self, dir: &str) -> Result<PathBuf> {
+    /// into `trash/`, which only the user empties. Where it went, and why
+    /// last changes in it couldn't be committed, if so.
+    pub fn clean(&mut self, dir: &str) -> Result<(PathBuf, Option<String>)> {
         let owner = Owner::Agent(dir.to_string());
         let probe = BuildId {
             owner: owner.clone(),
@@ -600,31 +761,67 @@ impl FsStore {
         if !src.is_dir() {
             return Err(format!("no agent directory {dir}"));
         }
-        let gone: Vec<BuildId> = self
-            .recorders
-            .keys()
+        let gone: BTreeSet<BuildId> = (self.recorders.keys())
+            .chain(self.gc.keys())
             .filter(|id| id.owner == owner)
             .cloned()
             .collect();
+        let mut warnings = Vec::new();
         for id in gone {
-            self.release(&id)?;
+            if let Err(e) = self.release(&id) {
+                warnings.push(format!("{}: {e}", id.name));
+            }
         }
         let trash = self.root.join(TRASH_DIR);
         std::fs::create_dir_all(&trash).map_err(|e| format!("{}: {e}", trash.display()))?;
-        let mut dest = trash.join(dir);
-        let mut k = 2;
-        while dest.exists() {
-            dest = trash.join(format!("{dir} ({k})"));
-            k += 1;
+        let dest = free_dir(&trash, dir);
+        history::rename(&src, &dest).map_err(|e| format!("{}: {e}", src.display()))?;
+        Ok((dest, (!warnings.is_empty()).then(|| warnings.join("; "))))
+    }
+
+    /// The directories in the trash, by name, sorted, each with its builds
+    /// and the bytes it holds
+    pub fn trash(&self) -> Result<Vec<(String, Vec<String>, u64)>> {
+        let trash = self.root.join(TRASH_DIR);
+        directories(&trash)?
+            .into_iter()
+            .map(|name| {
+                let dir = trash.join(&name);
+                let builds = directories(&dir)?
+                    .into_iter()
+                    .filter(|b| dir.join(b).join(BUILD_FILE).is_file())
+                    .collect();
+                Ok((name, builds, dir_size(&dir)))
+            })
+            .collect()
+    }
+
+    /// Puts a directory of the trash back among the agent directories,
+    /// under the name it had if that is free; its name there
+    pub fn put_back(&mut self, name: &str) -> Result<String> {
+        let trash = self.root.join(TRASH_DIR);
+        if !directories(&trash)?.iter().any(|d| d == name) {
+            return Err(format!("no {name} in the trash"));
         }
-        std::fs::rename(&src, &dest).map_err(|e| format!("{}: {e}", src.display()))?;
-        Ok(dest)
+        let agents = self.root.join(AGENTS_DIR);
+        std::fs::create_dir_all(&agents).map_err(|e| format!("{}: {e}", agents.display()))?;
+        // `name (2)` is the second of that name in the trash
+        let had = name
+            .strip_suffix(')')
+            .and_then(|n| n.rsplit_once(" ("))
+            .filter(|(_, k)| k.parse::<u32>().is_ok())
+            .map_or(name, |(had, _)| had);
+        let dest = free_dir(&agents, had);
+        let src = trash.join(name);
+        history::rename(&src, &dest).map_err(|e| format!("{}: {e}", src.display()))?;
+        Ok(dest.file_name().unwrap().to_string_lossy().into_owned())
     }
 
     /// Commits whatever the recorders hold; the host stops
     pub fn close(&mut self) {
-        for (_, r) in self.recorders.drain() {
-            let _ = r.close();
+        let open: Vec<BuildId> = self.recorders.keys().cloned().collect();
+        for id in open {
+            self.closed(&id);
         }
     }
 
@@ -637,6 +834,34 @@ impl FsStore {
 /// Whether a build's file ends as one does; one being written doesn't
 fn looks_whole(bytes: &[u8]) -> bool {
     bytes.trim_ascii_end().ends_with(b"</PathOfBuilding>")
+}
+
+/// The directories in `dir`, by name, sorted; none when it isn't there
+fn directories(dir: &Path) -> Result<Vec<String>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// `name` in `parent`, or the first of `name (2)`, ... that isn't there
+fn free_dir(parent: &Path, name: &str) -> PathBuf {
+    let first = parent.join(name);
+    if !first.exists() {
+        return first;
+    }
+    (2..)
+        .map(|k| parent.join(format!("{name} ({k})")))
+        .find(|d| !d.exists())
+        .expect("a free name")
 }
 
 /// The bytes under a directory

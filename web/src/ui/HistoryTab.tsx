@@ -19,7 +19,8 @@ type Steps = {
   changes: { version: number; label: string; source: string; commit?: string | null }[];
 };
 type Version = { version: string; time: number; label: string; source: string; trailers: [string, string][] };
-type History = { enabled: boolean; pending: boolean; versions: Version[] };
+// `error` says why the history fails, if it does
+type History = { enabled: boolean; pending: boolean; error?: string | null; versions: Version[] };
 
 // `user` is you; `agent claude-code` is that agent's connection
 export function sourceLabel(source: string): string {
@@ -50,6 +51,19 @@ export function HistoryTab({ act, rev }: TabProps) {
   }, [rev]);
 
   const [asked, setAsked] = useState<Version | null>(null);
+  const [renew, setRenew] = useState(false);
+  const newHistory = async () => {
+    try {
+      const r = await host.host<{ old: string | null }>("newHistory");
+      setError(null);
+      setStarted(r.old);
+    } catch (e) {
+      setError(String(e instanceof Error ? e.message : e));
+    }
+    host.host<History>("history", { n: 100 }).then(setHistory, (e) => setError(String(e.message ?? e)));
+  };
+  // Where the history before a new one went
+  const [started, setStarted] = useState<string | null>(null);
 
   const restore = async (v: Version) => {
     try {
@@ -99,6 +113,21 @@ export function HistoryTab({ act, rev }: TabProps) {
       </section>
       <section>
         <h3>History</h3>
+        {history?.error ? (
+          <div class="history-fails" role="alert">
+            <p>
+              <strong>The history fails, so new versions aren't kept.</strong> Your edits are still saved in the build's file; agents can't
+              change the build until it works again.
+            </p>
+            <pre class="error">{history.error}</pre>
+            <button onClick={() => setRenew(true)}>Start a new history</button>
+          </div>
+        ) : null}
+        {started ? (
+          <p class="muted">
+            A new history was started. The old one is in <code>{started}</code> in the build's directory.
+          </p>
+        ) : null}
         {history && !history.enabled ? (
           <p class="muted">The history is off: versions aren't kept. Turn it on in Options.</p>
         ) : (
@@ -107,7 +136,7 @@ export function HistoryTab({ act, rev }: TabProps) {
               Every version of the build, kept in its git repository. Your edits are committed together after 10 seconds without
               another, and before an agent's step.{history?.pending ? " Your latest edits wait to be committed." : ""}
             </p>
-            {history && !history.versions.length ? <Empty>No versions yet: the first is kept with your first edit.</Empty> : null}
+            {history && !history.error && !history.versions.length ? <Empty>No versions yet: the first is kept with your first edit.</Empty> : null}
             <table class="versions">
               <tbody>
                 {(history?.versions ?? []).map((v, i) => (
@@ -131,6 +160,14 @@ export function HistoryTab({ act, rev }: TabProps) {
           </>
         )}
       </section>
+      {renew ? (
+        <ConfirmDialog
+          title="Start a new history"
+          text="This sets the build's git repository aside under another name, without deleting anything, and starts a new one with the build as it is now. The versions before are then only in the old one, for a git tool to repair or read."
+          choices={[{ label: "Start a new history", run: () => void newHistory() }]}
+          onClose={() => setRenew(false)}
+        />
+      ) : null}
       {asked ? (
         <ConfirmDialog
           title="Restore"

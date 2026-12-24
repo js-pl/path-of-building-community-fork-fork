@@ -26,7 +26,10 @@ and why: [history-review.md](history-review.md).
   repository with `build.xml` (the XML `saveXml` writes) on `main`. A build
   can be opened, copied, backed up or deleted on its own, with any git
   tool. The directory name is the build's name, made safe on every
-  platform (`dir_name`).
+  platform (`dir_name`) and at most 64 characters long, so git's files
+  under it fit Windows' path limit (`core.longpaths` is on for our
+  commands too). `agents` and `trash` aren't given to a new build in any
+  case (`Agents`). Builds that are there already keep their names.
 - **Bytes kept.** Each command runs with `core.autocrlf=false` and the
   repository commits `.gitattributes` with `* -text`, so neither our
   commands nor the user's git tools change a build's line endings. Hooks,
@@ -42,6 +45,26 @@ and why: [history-review.md](history-review.md).
 - **When** (`Recorder`): an agent's step is committed before the call
   returns; the user's edits are coalesced, committed once 10 seconds pass
   without another, before any agent step, and on close or drop.
+- **How a commit is made.** From git's objects (`hash-object`, `mktree`,
+  `commit-tree`), then `update-ref` moves `main` if it is still where it
+  was read (`BuildRepo::record`). Git's index and the branch the user has
+  checked out play no part, so an `index.lock` a killed git left, a file
+  the user staged or another branch checked out can't stop or change a
+  commit; files the user committed to `main` stay. Another program's
+  commit in between isn't lost: ours goes on top. `build.xml` is replaced
+  only once the commit exists, and the index is brought up to date after,
+  so git tools show a clean state. Git flushes its objects to the disk
+  (`core.fsync`), as we do the file. It takes seven runs of git, about
+  18 ms on Linux.
+- **When the history fails.** "No versions yet" and "can't be read" are
+  told apart (`BuildRepo::head`), and git never looks for a repository
+  around a damaged one. The user's edits are still saved to the file and
+  wait in memory, tried again every 30 seconds; an agent's step is
+  refused, and the file doesn't have it either. The UI says so, with
+  git's message on the History tab. Nothing is repaired unasked: "Start a
+  new history" there (`FsStore::start_new_history`) tries once more, then
+  sets the old repository aside as `old-history-<n>.git` beside the build,
+  where any git tool opens it, and commits the build as it is.
 - **Changes made outside PoB.** The host compares a build's file with what
   it last read or wrote (`FsStore::look`): when the build is opened (with
   the newest version), while it is open (its time and size, twice a
@@ -58,6 +81,15 @@ and why: [history-review.md](history-review.md).
   is copied beside the file as `outside-<n>.xml`. An edit in the instant
   between the look and the save can still be lost. `pob history <dir>
   commit` and `restore` keep the file as found first too.
+- **Clean-up.** Making commits from objects starts none, so the host runs
+  `git gc --auto` in a build's repository when the build closes, on its
+  own process; `gc.auto` in the user's gitconfig still decides. Old
+  versions are never deleted.
+- **Moving a build** (Keep, Clean up) works with a history that fails too:
+  the file has every edit, a version only the host still had is copied
+  beside it, and the answer says that its last changes aren't in the
+  history. On Windows a rename that fails because a program has a file
+  open is tried again for a second.
 - **The history only grows.** Nothing resets, rebases or force-pushes.
   `restore` commits the old version on top, so a restore can be undone too.
 - **One writer.** `pob host` locks `host.lock` in its builds directory

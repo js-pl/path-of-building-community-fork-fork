@@ -736,9 +736,11 @@ step and commit, taken by `apply` and `eval`.
   they come in version order and after the answer to the request that
   made them (the answer carries the build's `version`, so a client skips
   its own). They are the entries of `changes_since`. The UI re-renders on
-  a change it didn't make. Host requests (`{"id", "host", "args"}`):
+  a change it didn't make. `{"event": "history", "build", "error"}` says
+  that a build's history began to fail, with git's message, or works again
+  (`null`); `hello` and `open` have it as `historyError`. Host requests (`{"id", "host", "args"}`):
   `builds`, `open`, `steps`, `history`, `restore`, `import`, `agents`, `keep`,
-  `clean`, `connections`, `disconnect`, `revoke`.
+  `clean`, `connections`, `disconnect`, `revoke`, `newHistory`, `putBack`.
 - **The History tab** (on the host only): every change since the host
   opened the build, newest first, with who made it (`you`, the agent's
   connection), an undo button naming the step it takes back and a redo
@@ -749,7 +751,9 @@ step and commit, taken by `apply` and `eval`.
   `restore` commits the version on top at once (`Source: restore`),
   after the user's waiting edits, so it can be undone too; a version
   equal to the build changes nothing and says so. Whether the user's
-  latest edits still wait to be committed is shown.
+  latest edits still wait to be committed is shown. When the history
+  fails it says why and offers "Start a new history" (`newHistory`,
+  [history.md](history.md)).
 - **The Agents tab** (on the host only). The connections of the host's
   registry (kind, connection, MCP client, grant, token, calls), looked at
   again every 5 s, each with Disconnect and, for an HTTP one, Revoke
@@ -758,8 +762,12 @@ step and commit, taken by `apply` and `eval`.
   and sizes (history included): Open shows one in the UI, Keep moves its
   repository, with its history, among the user's builds (the next free
   name when it's taken; the agent no longer reaches it), Clean up moves a
-  directory, or all of them, with what is left in it, to the builds'
-  `trash/` (a reserved name like `agents`), which only the user empties.
+  directory, or all but those of connected agents, with what is left in
+  it, to the builds' `trash/` (a reserved name like `agents`), which only
+  the user empties. Each directory is moved on its own, so one that can't
+  be doesn't stop the others, and the answer has what became of each
+  (`cleaned`, `failed`, `in_use`). The trash is listed below with its
+  size; Put back (`putBack`) makes a directory an agent directory again.
   A client showing a build that moved follows it (or shows the first
   build). What the tab asks again on a timer (`connections`, `agents`,
   `jobs`) doesn't make its page the one the user used last. In between,
