@@ -358,7 +358,8 @@ fn a_commit_that_fails_leaves_the_file() {
 
 #[test]
 fn a_history_that_cant_be_read_is_an_error() {
-    let damage: [(&str, fn(&BuildRepo)); 5] = [
+    type Damage = (&'static str, fn(&BuildRepo));
+    let damage: [Damage; 5] = [
         ("an empty .git", |r| {
             std::fs::remove_dir_all(r.dir().join(".git")).unwrap();
             std::fs::create_dir(r.dir().join(".git")).unwrap();
