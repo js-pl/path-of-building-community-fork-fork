@@ -813,8 +813,31 @@ fn cleaning_up_from_the_control_socket() {
         };
         let connections = || {
             let a = admin(json!("connections")).unwrap();
+            assert!(
+                a["connections"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|c| c["unsandboxed"] == false)
+            );
             a["connections"].as_array().unwrap().len()
         };
+        // `pob agent --no-container` marks its connection
+        let hello =
+            json!({ "hello": { "harness": "claude", "agent": "free", "unsandboxed": true } });
+        let free = host::local::Client::connect(&socket, &hello).unwrap();
+        // Listed right after the hello's answer
+        loop {
+            let a = admin(json!("connections")).unwrap();
+            if a["connections"][0]["unsandboxed"] == true {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        drop(free);
+        while admin(json!("connections")).unwrap()["connections"] != json!([]) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         for d in ["done-1", "done-2"] {
             drop(connect(d));
         }

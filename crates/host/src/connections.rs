@@ -18,6 +18,9 @@ struct Entry {
     grant: Grant,
     token: Option<String>,
     client: Option<String>,
+    /// Its harness was started without a sandbox (`pob agent
+    /// --no-container` says so in the hello); not known otherwise
+    unsandboxed: bool,
     since: i64,
     calls: u64,
     close: Closer,
@@ -83,6 +86,7 @@ impl Registry {
                 grant: grant.clone(),
                 token: token.map(String::from),
                 client: None,
+                unsandboxed: false,
                 since: crate::control::now(),
                 calls: 0,
                 close,
@@ -102,6 +106,13 @@ impl Registry {
     pub fn set_client(&self, id: u64, client: &str) {
         if let Some(e) = self.inner.lock().unwrap().1.get_mut(&id) {
             e.client = Some(client.chars().take(64).collect());
+        }
+    }
+
+    /// Marks a connection as one of a harness started without a sandbox
+    pub fn set_unsandboxed(&self, id: u64) {
+        if let Some(e) = self.inner.lock().unwrap().1.get_mut(&id) {
+            e.unsandboxed = true;
         }
     }
 
@@ -153,6 +164,7 @@ impl Registry {
                         "agent_directory": e.grant.dir,
                         "builds": e.grant.builds,
                         "token": e.token,
+                        "unsandboxed": e.unsandboxed,
                         "since": e.since,
                         "calls": e.calls,
                     })
