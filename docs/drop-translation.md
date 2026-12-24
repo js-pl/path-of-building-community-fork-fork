@@ -277,7 +277,9 @@ of them, so each difference is one between the translation and LuaJIT):
     (the oracle gives the comparison in two of four runs). The two slots
     disable each other, and `calcs.initEnv` breaks the cycle from the slot
     `pairs(itemDisablers)` gives first; against the oracle the weapon
-    slots' comparisons of such tooltips are left out;
+    slots' comparisons of such tooltips are left out. `calculator.rs` puts
+    such a weapon into both slots too (The Goddess Scorned in gen-0004)
+    and accepts either copy's survival, no other result;
   - Destructive Aspiration's "Minion Attack and Cast Speed" nodes
     (timeless-DestructiveAspiration-1-gen-0001 and others, 2% or 3% on
     both lines): explained, upstream's `pairs` order. Both stat lines of

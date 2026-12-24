@@ -12,8 +12,10 @@
 //! The corpus runs in shards (`testkit::run_shards`), each with an oracle
 //! process of its own. `CALCS_FILTER=<substring>` limits the builds run.
 
+use engine::build::Build;
 use engine::calc_override::Override;
 use engine::calculator::{CalcOutput, MiscCalculator};
+use engine::item::Item;
 use engine::tree::NodeType;
 use equivalence::oracle::{J, diff, output_json, parse};
 use equivalence::typed_build::TypedData;
@@ -26,13 +28,31 @@ use std::collections::BTreeMap;
 const NODES: usize = 3;
 
 /// An override of the sample, typed and as the oracle request's case
-struct Case {
+struct Case<'t> {
     name: String,
     typed: Override,
     oracle: Value,
+    /// The build whose result under the override upstream gives as well,
+    /// where the order of its `pairs` decides
+    other: Option<Build<'t>>,
 }
 
-fn cases(b: &engine::build::Build) -> Vec<Case> {
+/// The build with Weapon 2 taken off, when its weapon uses both hand slots:
+/// put into Weapon 1 too, each copy disables the other, and `calcs.initEnv`
+/// keeps the one that `pairs(itemDisablers)` doesn't reach first
+fn one_of_both<'t>(b: &Build<'t>, item: &Item) -> Option<Build<'t>> {
+    item.raw.contains("Uses both hand slots").then(|| {
+        let mut b = b.clone();
+        for slot in &mut b.items.ordered_slots {
+            if slot.slot_name == "Weapon 2" {
+                slot.sel_item_id = 0.0;
+            }
+        }
+        b
+    })
+}
+
+fn cases<'t>(b: &Build<'t>) -> Vec<Case<'t>> {
     let spec = &b.spec;
     let lnode = |i: usize| json!(spec.nodes[i].id);
     let litem = |id: f64| json!(id);
@@ -59,6 +79,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             name: format!("add {}", spec.nodes[i].id),
             typed: Override::default().add_node(i),
             oracle: table(vec![("addNodes", json!([lnode(i)]))]),
+            other: None,
         });
     }
     let removes: Vec<usize> = by_id
@@ -73,6 +94,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             name: format!("remove {}", spec.nodes[i].id),
             typed: Override::default().remove_node(i),
             oracle: table(vec![("removeNodes", json!([lnode(i)]))]),
+            other: None,
         });
     }
     if let [a, b, ..] = removes[..] {
@@ -90,6 +112,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             name: "remove two, add one".into(),
             typed,
             oracle: table(lua),
+            other: None,
         });
     }
     let tab = &b.items;
@@ -109,6 +132,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
                     ..Override::default()
                 },
                 oracle: table(vec![("repSlotName", json!(slot))]),
+                other: None,
             });
         }
     }
@@ -121,6 +145,10 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
                     ..Override::default()
                 },
                 oracle: table(vec![("repSlotName", json!(slot)), ("repItem", litem(id))]),
+                other: tab
+                    .item(id)
+                    .filter(|_| slot == "Weapon 1")
+                    .and_then(|item| one_of_both(b, item)),
             });
         }
     }
@@ -149,6 +177,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             name: format!("toggle {key} {n}"),
             typed,
             oracle: table(vec![(key, litem(id))]),
+            other: None,
         });
     }
     out.push(Case {
@@ -158,6 +187,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             ..Override::default()
         },
         oracle: table(vec![("conditions", json!(["Onslaught"]))]),
+        other: None,
     });
     out
 }
@@ -246,7 +276,21 @@ fn differences(
             }
         };
         match calc.calculate(&case.typed, true) {
-            Ok(got) => compare_outputs(&case.name, &got, want, &mut fail),
+            Ok(got) => {
+                let mut d = Vec::new();
+                compare_outputs(&case.name, &got, want, &mut d);
+                if let Some(other) = case.other.as_ref().filter(|_| !d.is_empty()) {
+                    let mut second = Vec::new();
+                    match calc.calculate_on(other, &case.typed, true) {
+                        Ok(got) => compare_outputs(&case.name, &got, want, &mut second),
+                        Err(e) => second.push(format!("{}: typed failed: {e}", case.name)),
+                    }
+                    if second.is_empty() {
+                        d.clear();
+                    }
+                }
+                fail.extend(d);
+            }
             Err(e) => fail.push(format!("{}: typed failed: {e}", case.name)),
         }
     }
