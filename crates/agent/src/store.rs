@@ -62,6 +62,19 @@ pub struct Entry {
     pub trailers: Vec<(String, String)>,
 }
 
+/// A build's file, changed by another program since the store last read
+/// or wrote it
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outside {
+    /// What the file holds; `None` when it isn't text
+    pub xml: Option<String>,
+    /// Its version in the history, if one was made
+    pub commit: Option<String>,
+    /// Whether the user's edits still waited to be committed: they are now,
+    /// before the other program's version
+    pub waiting: bool,
+}
+
 pub type Result<T> = std::result::Result<T, String>;
 
 /// Keeps builds and their history. No method deletes a build or rewrites
@@ -83,6 +96,26 @@ pub trait Store {
     fn log(&self, id: &BuildId, n: usize) -> Result<Vec<Entry>>;
     /// The build's XML at a version
     fn read_version(&self, id: &BuildId, version: &str) -> Result<String>;
+    /// A build's current XML, read to open it ([`Store::read`]): changes
+    /// made while nobody had it open become a version of their own first
+    fn open(&mut self, id: &BuildId) -> Result<Option<String>> {
+        self.read(id)
+    }
+    /// What another program wrote to an open build's file since the last
+    /// look, told once; a version of its own in the history by then
+    fn outside(&mut self, _id: &BuildId) -> Result<Option<Outside>> {
+        Ok(None)
+    }
+    /// The outside version last told of isn't loaded, so the next save goes
+    /// over it: makes sure it is kept, and says where
+    fn keep_outside(&mut self, _id: &BuildId) -> Result<String> {
+        Ok("in the history".into())
+    }
+    /// The outside version the last save found and went on top of, if any,
+    /// told once: its version, and where it is kept
+    fn overtaken(&mut self, _id: &BuildId) -> Option<(Option<String>, String)> {
+        None
+    }
     /// The build's session closed while idle: commit what waits (the
     /// user's coalesced edits) and let go of what is kept for it
     fn closed(&mut self, _id: &BuildId) {}
