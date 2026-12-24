@@ -32,6 +32,8 @@ enum NameFor {
     New,
     Rename(String),
     Copy(String),
+    /// Duplicate Loadout, which upstream does not have (`loadout_parts.rs`)
+    Duplicate,
 }
 
 /// The name popup (`BasicLoadoutPopup`)
@@ -240,18 +242,32 @@ impl<'d> TypedSession<'d> {
         Ok(())
     }
 
+    /// `control` of `build.duplicateLoadout`: the name popup of a copy of
+    /// the open loadout
+    pub(super) fn open_duplicate_loadout(&mut self) -> Result<()> {
+        // A tree or set renamed since the last sync
+        self.loadout.synced = self.compute_loadouts();
+        self.open_loadout().ok_or("no loadout is open")?;
+        self.open_loadout_name(NameFor::Duplicate);
+        self.refresh_item_popups();
+        Ok(())
+    }
+
     /// `BasicLoadoutPopup(options)`
     fn open_loadout_name(&mut self, action: NameFor) {
         let buf = match &action {
             NameFor::New => "New Loadout".to_string(),
             NameFor::Rename(title) | NameFor::Copy(title) => title.clone(),
+            NameFor::Duplicate => self.duplicate_name(),
         };
+        // Upstream's names wait for a change
+        let save_enabled = matches!(action, NameFor::Duplicate);
         self.editor.popups.insert(
             0,
             ItemPopup::LoadoutName(Box::new(LoadoutName {
                 action,
                 buf,
-                save_enabled: false,
+                save_enabled,
             })),
         );
     }
@@ -262,8 +278,12 @@ impl<'d> TypedSession<'d> {
                 NameFor::New => "New Loadout",
                 NameFor::Rename(_) => "Rename Loadout",
                 NameFor::Copy(_) => "Copy Loadout",
+                NameFor::Duplicate => "Duplicate Loadout",
             },
-            "lines": [],
+            "lines": match p.action {
+                NameFor::Duplicate => self.duplicate_lines(),
+                _ => vec![],
+            },
             "buttons": save_cancel(p.save_enabled),
             "controls": [name_edit(&p.buf)],
         })
@@ -285,7 +305,10 @@ impl<'d> TypedSession<'d> {
         match (name, req["text"].as_str()) {
             ("edit", Some(t)) => {
                 p.buf = t.to_string();
-                p.save_enabled = self.loadout_name_free(t);
+                p.save_enabled = match p.action {
+                    NameFor::Duplicate => self.duplicate_name_free(t),
+                    _ => self.loadout_name_free(t),
+                };
                 Ok(())
             }
             _ => Err(format!("{NOT_PORTED}: control popup.{name}")),
@@ -298,6 +321,7 @@ impl<'d> TypedSession<'d> {
             NameFor::New => self.new_loadout(&p.buf)?,
             NameFor::Rename(old) => self.rename_loadout(old, &p.buf)?,
             NameFor::Copy(source) => self.copy_loadout(source, &p.buf)?,
+            NameFor::Duplicate => self.duplicate_loadout(&p.buf)?,
         }
         self.reset_loadouts_popup(false);
         Ok(())

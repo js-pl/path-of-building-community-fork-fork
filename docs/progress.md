@@ -448,6 +448,18 @@ What remains for the full migration, in order:
    of mods with the same value, the reminder text a tattoo wipes from the
    tree's own node, and the item name mods lose to the report's copies.
 
+   Loadouts beyond upstream's (`session::typed::loadout_parts`): Duplicate
+   (`build.duplicateLoadout`) copies the open loadout under a new name, as
+   sets upstream reads as a loadout. The only set of a kind stays shared
+   when other loadouts use it, where upstream's Copy takes those off the
+   list, and the tree keeps its bloodline. The tests open the results in
+   upstream (`loadouts_are_duplicated`).
+   `compareLoadout` (`compare_loadout`) puts another loadout beside the
+   build in the Compare tab: a copy of the build switched to it, made again
+   when the tab is asked after an edit. The test compares its views with
+   upstream's of the build saved with that loadout open
+   (`loadouts_are_compared`).
+
    Tooltips, notes and the party view are typed
    (`session::typed::tooltip`, `node_tooltip`, `item_tooltip`, `notes`,
    `party`): `socketGroupTooltip` (`SkillsTab:AddSocketGroupTooltip`;
@@ -1213,11 +1225,10 @@ What the engine and the session answer `not ported: ...` for, by area
   Buy similar, with the `controls` and tooltips of their buttons.
 - **Downloading a linked build** in the session: a party link's Go starts
   a download that never answers, as upstream's headless one. The web app
-  downloads the code itself where the site lets it: only rentry.co sends
-  `access-control-allow-origin`; pobb.in, pastebin.com, poe.ninja and
-  poedb.tw do not, so a page cannot read them and links to the raw code to
-  paste. Downloading from those needs a server between (for example a
-  route of `pob host` that fetches the sites of `BuildSiteTools.lua` only).
+  downloads the code itself: on `pob host` through the host, from all of
+  upstream's sites; in the browser alone where the site lets it, which is
+  only rentry.co (`access-control-allow-origin`), and for the others it
+  links to the raw code to paste.
 - **Where upstream fails too** (`(upstream fails)`): rebuilding cluster
   subgraphs that shared an id; an enemy level without a monster accuracy.
   Also copying a loadout to a name with a new link id, deleting one beside

@@ -1,10 +1,10 @@
 import type { BuildLink } from "../engine/buildSites";
 
-// What to do about a link whose site lets no other page read it
+// What to do about a link whose build could not be downloaded
 export function BuildLinkNote({ link }: { link: BuildLink }) {
   return (
     <span class="error" role="alert">
-      {link.label} does not let this page download the build.{" "}
+      The build could not be downloaded from {link.label}.{" "}
       <a href={link.raw} target="_blank" rel="noreferrer">
         Open its code
       </a>

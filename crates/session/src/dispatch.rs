@@ -224,10 +224,19 @@ impl<'d> Dispatcher<'d> {
             let e = format!("control {path} is behind a popup");
             return Some(json!({ "error": e }).to_string());
         }
-        if req["compare"] == true
-            && let Some(r) = self.compared_tree_request(&req, json)
+        if of_compare(&req)
+            && let Some(s) = &mut self.typed
+            && let Err(e) = s.refresh_compared()
         {
-            return Some(r);
+            self.typed_error = Some(e);
+            return None;
+        }
+        if req["compare"] == true {
+            let r = self.compared_tree_request(&req, json);
+            // One that failed is not the open tree's
+            if r.is_some() || self.typed_error.is_some() {
+                return r;
+            }
         }
         match req["cmd"].as_str()? {
             "loadXml" => {
@@ -240,6 +249,7 @@ impl<'d> Dispatcher<'d> {
                 let r = self.load(data, xml, name, json);
                 if let (Some(s), Some(tab)) = (&mut self.typed, kept) {
                     s.compare = Some(tab);
+                    s.compared_stale = true;
                 }
                 r
             }
@@ -471,6 +481,10 @@ impl<'d> Dispatcher<'d> {
                 };
                 let label = req["label"].as_str().map(String::from);
                 self.edit(json, |s| s.compare_import(&xml, label.as_deref()))
+            }
+            "compareLoadout" => {
+                let name = req["name"].as_str()?.to_string();
+                self.edit(json, |s| s.compare_loadout(&name))
             }
             "compareSkills" => view(&mut self.typed_error, self.typed.as_ref()?.compare_skills()),
             "compareItems" => view(&mut self.typed_error, self.typed.as_mut()?.compare_items()),
@@ -838,11 +852,19 @@ impl<'d> Dispatcher<'d> {
         let r = match req["cmd"].as_str()? {
             "clickNode" => {
                 let id = id(req)?;
-                return self.edit(json, |s| s.compare_entry_mut()?.click_node(id));
+                return self.edit(json, |s| {
+                    let e = s.compare_entry_mut()?;
+                    e.check_not_compared()?;
+                    e.click_node(id)
+                });
             }
             "selectMastery" => {
                 let (id, effect) = (id(req)?, req["effect"].as_f64()?);
-                return self.edit(json, |s| s.compare_entry_mut()?.select_mastery(id, effect));
+                return self.edit(json, |s| {
+                    let e = s.compare_entry_mut()?;
+                    e.check_not_compared()?;
+                    e.select_mastery(id, effect)
+                });
             }
             "tree" => self.typed.as_ref()?.compare_entry().and_then(|e| e.tree()),
             "treeState" => (self.typed.as_ref()?.compare_entry()).and_then(|e| e.tree_state()),
@@ -876,6 +898,7 @@ impl<'d> Dispatcher<'d> {
         // again, on the build as it was
         let before = self.data.lazy_files.then(|| self.typed.clone()).flatten();
         let typed = self.typed.as_mut()?;
+        typed.compared_stale |= changes_build(&req);
         typed.keep_groups();
         let r = f(typed).or_else(|e| match req["cmd"] == "control" {
             true => typed.unhandled_control(&req, e),
@@ -942,6 +965,37 @@ impl<'d> Dispatcher<'d> {
             }
         }
     }
+}
+
+/// Whether a request is about the Compare tab, whose loadouts must be as the
+/// build has them now
+fn of_compare(req: &J) -> bool {
+    let compare = |v: &J| v.as_str().is_some_and(|p| p.starts_with("compare"));
+    compare(&req["cmd"])
+        || compare(&req["path"])
+        || req["compare"] == true
+        || req["against"] == "build"
+        || req["paths"]
+            .as_array()
+            .is_some_and(|p| p.iter().any(compare))
+}
+
+/// Whether an edit may change the open build, not only the one it is
+/// compared with
+fn changes_build(req: &J) -> bool {
+    let path = req["path"].as_str().unwrap_or_default();
+    let cmd = req["cmd"].as_str().unwrap_or_default();
+    let beside = ["compareLoadout", "compareImport"].contains(&cmd)
+        || req["compare"] == true
+        || [
+            "compare.cmp",
+            "compare.cfg_c_",
+            "compare.compare",
+            "compare.removeBtn",
+        ]
+        .iter()
+        .any(|p| path.starts_with(p));
+    !beside && !READ_ONLY.contains(&cmd)
 }
 
 /// A view's answer; why the typed engine has none
