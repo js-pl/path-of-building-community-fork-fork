@@ -12,8 +12,10 @@
 //! The corpus runs in shards (`testkit::run_shards`), each with an oracle
 //! process of its own. `CALCS_FILTER=<substring>` limits the builds run.
 
+use engine::build::Build;
 use engine::calc_override::Override;
 use engine::calculator::{CalcOutput, MiscCalculator};
+use engine::item::Item;
 use engine::tree::NodeType;
 use equivalence::oracle::{J, diff, output_json, parse};
 use equivalence::typed_build::TypedData;
@@ -26,22 +28,31 @@ use std::collections::BTreeMap;
 const NODES: usize = 3;
 
 /// An override of the sample, typed and as the oracle request's case
-struct Case {
+struct Case<'t> {
     name: String,
     typed: Override,
     oracle: Value,
-    /// Whether upstream itself answers differently from run to run: an item
-    /// that uses both hand slots, worn in both, disables itself both ways,
-    /// and which of the two stays follows `pairs(itemDisablers)` over the
-    /// slots' names, which LuaJIT seeds per process
-    seeded: bool,
+    /// The build whose result under the override upstream gives as well,
+    /// where the order of its `pairs` decides
+    other: Option<Build<'t>>,
 }
 
-/// Fresh oracles asked for a build that differs only in its `seeded` cases:
-/// each of upstream's two answers comes about every other time
-const SEEDED_ORACLES: usize = 12;
+/// The build with Weapon 2 taken off, when its weapon uses both hand slots:
+/// put into Weapon 1 too, each copy disables the other, and `calcs.initEnv`
+/// keeps the one that `pairs(itemDisablers)` doesn't reach first
+fn one_of_both<'t>(b: &Build<'t>, item: &Item) -> Option<Build<'t>> {
+    item.raw.contains("Uses both hand slots").then(|| {
+        let mut b = b.clone();
+        for slot in &mut b.items.ordered_slots {
+            if slot.slot_name == "Weapon 2" {
+                slot.sel_item_id = 0.0;
+            }
+        }
+        b
+    })
+}
 
-fn cases(b: &engine::build::Build) -> Vec<Case> {
+fn cases<'t>(b: &Build<'t>) -> Vec<Case<'t>> {
     let spec = &b.spec;
     let lnode = |i: usize| json!(spec.nodes[i].id);
     let litem = |id: f64| json!(id);
@@ -68,7 +79,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             name: format!("add {}", spec.nodes[i].id),
             typed: Override::default().add_node(i),
             oracle: table(vec![("addNodes", json!([lnode(i)]))]),
-            seeded: false,
+            other: None,
         });
     }
     let removes: Vec<usize> = by_id
@@ -83,7 +94,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             name: format!("remove {}", spec.nodes[i].id),
             typed: Override::default().remove_node(i),
             oracle: table(vec![("removeNodes", json!([lnode(i)]))]),
-            seeded: false,
+            other: None,
         });
     }
     if let [a, b, ..] = removes[..] {
@@ -101,7 +112,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             name: "remove two, add one".into(),
             typed,
             oracle: table(lua),
-            seeded: false,
+            other: None,
         });
     }
     let tab = &b.items;
@@ -121,7 +132,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
                     ..Override::default()
                 },
                 oracle: table(vec![("repSlotName", json!(slot))]),
-                seeded: false,
+                other: None,
             });
         }
     }
@@ -134,10 +145,10 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
                     ..Override::default()
                 },
                 oracle: table(vec![("repSlotName", json!(slot)), ("repItem", litem(id))]),
-                seeded: slot == "Weapon 1"
-                    && tab
-                        .item(id)
-                        .is_some_and(|i| i.raw.contains("Uses both hand slots")),
+                other: tab
+                    .item(id)
+                    .filter(|_| slot == "Weapon 1")
+                    .and_then(|item| one_of_both(b, item)),
             });
         }
     }
@@ -166,7 +177,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             name: format!("toggle {key} {n}"),
             typed,
             oracle: table(vec![(key, litem(id))]),
-            seeded: false,
+            other: None,
         });
     }
     out.push(Case {
@@ -176,7 +187,7 @@ fn cases(b: &engine::build::Build) -> Vec<Case> {
             ..Override::default()
         },
         oracle: table(vec![("conditions", json!(["Onslaught"]))]),
-        seeded: false,
+        other: None,
     });
     out
 }
@@ -265,20 +276,25 @@ fn differences(
             }
         };
         match calc.calculate(&case.typed, true) {
-            Ok(got) => compare_outputs(&case.name, &got, want, &mut fail),
+            Ok(got) => {
+                let mut d = Vec::new();
+                compare_outputs(&case.name, &got, want, &mut d);
+                if let Some(other) = case.other.as_ref().filter(|_| !d.is_empty()) {
+                    let mut second = Vec::new();
+                    match calc.calculate_on(other, &case.typed, true) {
+                        Ok(got) => compare_outputs(&case.name, &got, want, &mut second),
+                        Err(e) => second.push(format!("{}: typed failed: {e}", case.name)),
+                    }
+                    if second.is_empty() {
+                        d.clear();
+                    }
+                }
+                fail.extend(d);
+            }
             Err(e) => fail.push(format!("{}: typed failed: {e}", case.name)),
         }
     }
     fail
-}
-
-/// Whether all differences are in cases upstream answers by its seed
-fn only_seeded(fail: &[String], cases: &[Case]) -> bool {
-    fail.iter().all(|f| {
-        cases
-            .iter()
-            .any(|c| c.seeded && f.starts_with(&format!("{}: ", c.name)))
-    })
 }
 
 /// Shards of the corpus, each with an oracle of its own
@@ -353,17 +369,13 @@ fn run_shard(k: usize, n: usize) {
         // clears a triggered granted skill's level cost), so a build loaded
         // earlier can change the oracle's answers: a build that differs is
         // asked of a fresh oracle, and aligned when that one agrees
-        let mut tries = 0;
-        while !fail.is_empty()
-            && (tries == 0 || tries < SEEDED_ORACLES && only_seeded(&fail, &cases))
-        {
-            tries += 1;
+        if !fail.is_empty() {
             oracle = Session::oracle(&upstream_src()).unwrap_or_else(|e| panic!("{e}"));
             let (base, answers) =
                 ask(&oracle, &id, &xml, &cases).unwrap_or_else(|e| panic!("{id}: oracle: {e}"));
-            fail = differences(&calc, &cases, &base, &answers);
-            if fail.is_empty() {
+            if differences(&calc, &cases, &base, &answers).is_empty() {
                 aligned.push(id.clone());
+                fail.clear();
             }
         }
         if !fail.is_empty() {
