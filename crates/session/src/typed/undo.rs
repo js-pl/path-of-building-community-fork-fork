@@ -2,7 +2,7 @@
 //! spec): `UndoHandler` with `PassiveSpec:CreateUndoState` and
 //! `RestoreUndoState`, and `newBuild`.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{Result, TypedData, TypedSession};
 use serde_json::{Value as J, json};
@@ -56,17 +56,25 @@ impl TypedSession<'_> {
         }
     }
 
+    /// The active spec's key in `undo`: its index, or 0 for one that was
+    /// deleted from the list and is still active
+    fn undo_key(&self) -> usize {
+        self.spec_position().unwrap_or(0)
+    }
+
     /// `spec:AddUndoState()`
     pub(super) fn add_undo_state(&mut self) {
         let s = self.undo_state();
-        let list = self.undo.entry(self.specs.0).or_default();
+        let key = self.undo_key();
+        let list = self.undo.entry(key).or_default();
         list.insert(0, s);
         list.truncate(101);
     }
 
     /// `undo`: `spec:Undo()` when there is a state to go back to
     pub fn undo(&mut self) -> Result<J> {
-        let list = self.undo.entry(self.specs.0).or_default();
+        let key = self.undo_key();
+        let list = self.undo.entry(key).or_default();
         if list.len() < 2 {
             return Ok(json!([]));
         }
@@ -80,7 +88,8 @@ impl TypedSession<'_> {
             // `PassiveSpec::new` selects class 0, as upstream's constructor
             _ => return Err("invariant: a spec without a class".into()),
         };
-        let list = self.undo.get_mut(&self.specs.0).unwrap();
+        let key = self.undo_key();
+        let list = self.undo.get_mut(&key).unwrap();
         list.drain(..2);
         let b = &mut self.build;
         let spec = std::sync::Arc::make_mut(&mut b.spec);

@@ -7,7 +7,7 @@
 //! before sorting; [`LjMap`] keeps LuaJIT's, so ties come out the same.
 //! The Abyss jewels' search is not ported yet.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::timeless_search::FindTimeless;
 use super::{NOT_PORTED, Result, TypedSession, UPSTREAM_ERROR};
@@ -711,8 +711,8 @@ const JEWELS: [JewelText; 6] = [
                 "Bathed in the blood of {} sacrificed in the name of Xibaqua",
             ),
             (
-                "Ahuana (Immortal Ambition)",
-                "Bathed in the blood of {} sacrificed in the name of Ahuana",
+                "Mazcotl (Immortal Ambition)",
+                "Bathed in the blood of {} sacrificed in the name of Mazcotl",
             ),
         ],
         "Passives in radius are Conquered by the Vaal",

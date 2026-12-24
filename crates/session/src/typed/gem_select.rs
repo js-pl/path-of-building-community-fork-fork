@@ -5,7 +5,7 @@
 //! `engine::compare::gem_power`) and the list's order (`BuildList("")`,
 //! `SortGemList`).
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::{Result, TypedSession, num};
 use engine::calc_env::{CalcMode, init_env};
@@ -140,6 +140,9 @@ impl<'d> TypedSession<'d> {
                             .secondary_granted_effect
                             .as_ref()
                             .is_none_or(|s| s.support);
+                }
+                if e.imbued_only {
+                    return false;
                 }
                 let (all, normal, exc) = (
                     opts.show == "ALL",

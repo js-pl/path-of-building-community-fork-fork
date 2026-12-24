@@ -7,7 +7,7 @@
 //! get their lists only when the tab draws: headless they are empty, and
 //! selecting in them changes nothing.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::item_popups::ItemPopup;
 use super::{NOT_PORTED, Result, TypedSession};
@@ -296,10 +296,12 @@ impl TypedSession<'_> {
         for (i, v) in versions.iter().enumerate() {
             if v != version {
                 self.switch_spec(i + 1)?;
+                self.sync_loadouts()?;
                 self.convert_spec(version, true, false)?;
             }
         }
         self.switch_spec(current)?;
+        self.sync_loadouts()?;
         self.ui.unsaved = true;
         self.rebuild()
     }
@@ -308,6 +310,7 @@ impl TypedSession<'_> {
     /// and made active (the old one removed with `remove`), without the
     /// calculation; its version
     fn convert_spec(&mut self, version: &str, remove: bool, ignore_sub: bool) -> Result<String> {
+        self.check_active_spec()?;
         let mut version = version.to_string();
         let cur = self.build.spec.tree.version.to_string();
         if !ignore_sub
@@ -372,10 +375,11 @@ impl TypedSession<'_> {
                 .collect();
             let new = self.other_specs[active - 1].take().ok_or("no spec")?;
             self.build.spec = new;
-            self.spec_activated()?;
+            self.spec_activated();
         } else {
             self.switch_spec(active + 1)?;
         }
+        self.sync_loadouts()?;
         Ok(version)
     }
 }

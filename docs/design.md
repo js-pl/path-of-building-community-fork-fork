@@ -405,7 +405,7 @@ each optimisation's numbers are in `docs/progress.md`.
 5. **Full frontend.** Skills, items (including crafting), config, notes, party,
    compare and the remaining features. Character import via OAuth, then trade.
    Done: skills (socket groups, gems, main skill, Full DPS), items (slots,
-   item sets, items from text, unique and rare templates, tooltips, and
+   item sets, items from text, unique, rare and viscera templates, tooltips, and
    crafting with upstream's item editor: bases, affixes, variants, quality,
    influences, catalysts, cluster jewels, enchants, anoints, corruption),
    config, notes, party, tree (with upstream's art for trees from 3.20,

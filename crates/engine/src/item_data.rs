@@ -369,6 +369,9 @@ pub struct ItemData {
     /// `data.clusterJewels.orbitOffsets`: by proxy node, the offset of each
     /// size index
     pub cluster_orbit_offsets: HashMap<u32, HashMap<i64, i64>>,
+    /// `data.clusterJewels.blightcoreNotableIndex`: by the passive a Putrid
+    /// Seed grows, which of its anoints (from 1) the passive allocates
+    pub blightcore_notable_index: HashMap<u32, usize>,
     pub mod_scalability: HashMap<String, Vec<Scalability>>,
     pub high_precision_mods: HashMap<(String, String), f64>,
     /// `data.itemTagSpecial` and `data.itemTagSpecialExclusionPattern`:
@@ -677,6 +680,11 @@ impl ItemData {
             }
             d.cluster_orbit_offsets.insert(proxy as u32, offsets);
         }
+        for (k, v) in pairs(&get(&cj, "blightcoreNotableIndex")) {
+            let Key::Int(node) = k else { continue };
+            d.blightcore_notable_index
+                .insert(node as u32, number(&v)? as usize);
+        }
         for (k, v) in pairs(&get(data, "modScalability")) {
             let list = array(&v)
                 .iter()
@@ -897,6 +905,7 @@ impl Codec for ItemData {
         self.cluster_jewels.put(w);
         self.cluster_notable_sort_order.put(w);
         self.cluster_orbit_offsets.put(w);
+        self.blightcore_notable_index.put(w);
         self.mod_scalability.put(w);
         self.high_precision_mods.put(w);
         self.item_tag_special.put(w);
@@ -974,6 +983,7 @@ impl Codec for ItemData {
             cluster_jewels: Codec::get(r)?,
             cluster_notable_sort_order: Codec::get(r)?,
             cluster_orbit_offsets: Codec::get(r)?,
+            blightcore_notable_index: Codec::get(r)?,
             mod_scalability: Codec::get(r)?,
             high_precision_mods: Codec::get(r)?,
             item_tag_special: Codec::get(r)?,

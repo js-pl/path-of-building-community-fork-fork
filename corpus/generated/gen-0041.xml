@@ -35,7 +35,7 @@
 		<PlayerStat stat="Dex" value="64"/>
 		<PlayerStat stat="ReqDex" value="173"/>
 		<PlayerStat stat="Int" value="342"/>
-		<PlayerStat stat="ReqInt" value="116"/>
+		<PlayerStat stat="ReqInt" value="129"/>
 		<PlayerStat stat="Devotion" value="0"/>
 		<PlayerStat stat="TotalEHP" value="2748.2870683704"/>
 		<PlayerStat stat="PhysicalMaximumHitTaken" value="3936"/>
@@ -156,9 +156,9 @@
 	</Calcs>
 	<Config activeConfigSet="1">
 		<ConfigSet id="1">
+			<Input boolean="true" name="conditionSingleBleed"/>
 			<Input boolean="true" name="enemyConditionHitByColdDamage"/>
-			<Input boolean="true" name="harbingerOfTimeSlipstream"/>
-			<Input name="multiplierRuptureStacks" number="7"/>
+			<Input name="multiplierBeenHitRecently" number="2"/>
 			<Placeholder name="ScorchStacks" number="1"/>
 			<Placeholder name="ShockStacks" number="1"/>
 			<Placeholder name="aspectOfLunarisLunarProtection" number="8"/>
@@ -512,8 +512,9 @@ Your Critical Strikes do not deal extra Damage during Effect
 			<ModRange id="7" range="0.5"/>
 			<ModRange id="8" range="0.5"/>
 		</Item>
-		<ItemSet id="1" useSecondWeaponSet="nil">
+		<ItemSet id="1" title="Default" useSecondWeaponSet="nil">
 			<Slot itemId="6" itemPbURL="" name="Amulet"/>
+			<Slot itemId="0" itemPbURL="" name="Arm"/>
 			<Slot itemId="9" itemPbURL="" name="Belt"/>
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 1"/>
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 2"/>
@@ -521,6 +522,7 @@ Your Critical Strikes do not deal extra Damage during Effect
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 4"/>
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 5"/>
 			<Slot itemId="0" itemPbURL="" name="Belt Abyssal Socket 6"/>
+			<Slot itemId="0" itemPbURL="" name="Body"/>
 			<Slot itemId="3" itemPbURL="" name="Body Armour"/>
 			<Slot itemId="0" itemPbURL="" name="Body Armour Abyssal Socket 1"/>
 			<Slot itemId="0" itemPbURL="" name="Body Armour Abyssal Socket 2"/>
@@ -549,6 +551,7 @@ Your Critical Strikes do not deal extra Damage during Effect
 			<Slot itemId="0" itemPbURL="" name="Gloves Abyssal Socket 6"/>
 			<Slot itemId="0" itemPbURL="" name="Graft 1"/>
 			<Slot itemId="0" itemPbURL="" name="Graft 2"/>
+			<Slot itemId="0" itemPbURL="" name="Head"/>
 			<Slot itemId="2" itemPbURL="" name="Helmet"/>
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 1"/>
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 2"/>
@@ -556,6 +559,7 @@ Your Critical Strikes do not deal extra Damage during Effect
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 4"/>
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 5"/>
 			<Slot itemId="0" itemPbURL="" name="Helmet Abyssal Socket 6"/>
+			<Slot itemId="0" itemPbURL="" name="Leg"/>
 			<Slot itemId="7" itemPbURL="" name="Ring 1"/>
 			<Slot itemId="8" itemPbURL="" name="Ring 2"/>
 			<Slot itemId="0" itemPbURL="" name="Ring 3"/>
@@ -598,14 +602,14 @@ Your Critical Strikes do not deal extra Damage during Effect
 			<Skill enabled="true" includeInFullDPS="nil" label="Main" mainActiveSkill="1" mainActiveSkillCalcs="1">
 				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SkillGemDreadBanner" level="21" nameSpec="Dread Banner" quality="0" skillId="DreadBanner" variantId="DreadBanner"/>
 				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemRapidDecay" level="20" nameSpec="Swift Affliction" quality="20" skillId="SupportSwiftAffliction" variantId="SupportSwiftAffliction"/>
-				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemGenerosityPlus" level="6" nameSpec="Awakened Generosity" quality="0" skillId="SupportAwakenedGenerosity" variantId="SupportAwakenedGenerosity"/>
+				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemCurseOnHitPlus" level="6" nameSpec="Awakened Hextouch" quality="0" skillId="SupportAwakenedHextouch" variantId="SupportAwakenedHextouch"/>
 				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemStun" level="21" nameSpec="Stun" quality="0" skillId="SupportStun" variantId="SupportStun"/>
-				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemBonechill" level="20" nameSpec="Bonechill" quality="23" skillId="SupportBonechill" variantId="SupportBonechill"/>
+				<Gem count="1" enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gems/SupportGemBrutality" level="20" nameSpec="Brutality" quality="23" skillId="SupportBrutality" variantId="SupportBrutality"/>
 			</Skill>
 		</SkillSet>
 	</Skills>
 	<Tree activeSpec="1">
-		<Spec ascendClassId="1" classId="3" clusterHashFormatVersion="2" masteryEffects="{2828,11521},{26608,12747},{28680,50906},{43818,21468}" nodes="367,739,1031,1957,2292,2828,3089,4184,4397,4432,5456,5462,6728,6949,7388,7503,7938,8135,8948,9432,9650,10490,11128,11420,11551,11659,12246,12250,12379,14021,15081,15711,17018,17569,17579,17821,18378,19374,19635,20142,20987,21075,21330,21678,21934,21958,22062,22088,24229,25222,25970,26585,26608,27096,27203,27611,27929,28680,30225,31344,31875,31984,32024,32210,32417,33296,33755,33779,33864,34157,34423,34661,35214,35706,36542,36678,36774,37569,38148,38176,38805,38900,39648,39841,40075,42760,42795,43818,44183,44184,44562,44723,44955,44983,47251,47949,48118,48124,48362,49651,50029,52502,54447,54657,55332,55643,56029,57226,57264,57404,59650,60145,60388,60398,60554,62504,63447,64401" secondaryAscendClassId="16" treeVersion="3_29">
+		<Spec ascendClassId="1" classId="3" clusterHashFormatVersion="2" masteryEffects="{2828,11521},{26608,12747},{28680,50906},{43818,21468}" nodes="367,739,1031,1957,2292,2828,3089,4184,4397,4432,5456,5462,6728,6949,7388,7503,7938,8135,8948,9432,9650,10490,11128,11420,11551,11659,12246,12250,12379,14021,15081,15711,17018,17569,17579,17821,18378,19374,19635,20142,20987,21075,21330,21678,21934,21958,22062,22088,24229,25222,25970,26585,26608,27096,27203,27611,27929,28680,30225,31344,31875,31984,32024,32210,32417,33296,33755,33779,33864,34157,34423,34661,35214,35706,36542,36678,36774,37569,38148,38176,38805,38900,39648,39841,40075,42760,42795,43818,44183,44184,44562,44723,44955,44983,47251,47949,48118,48124,48362,49651,50029,52502,54447,54657,55332,55643,56029,57226,57264,57404,59650,60145,60388,60398,60554,62504,63447,64401" secondaryAscendClassId="16" treeVersion="3_30">
 			<URL>
 				https://www.pathofexile.com/passive-skill-tree/AAAABgNBcwFvAuMEBwelCPQLDAwREFgRLRFQFVAVVhpIGyUc3B1PHwIfxyL0JNglsij6K3gsnC0fLYsv1i_aMFs2xTrpPV9CekShRKtFnUuuTLNOrlH7UlNTUlSuVa5VxlYuVkhepWKGZXJn2WfwadhqQ2vbbRlwCHYRenB8g3zwfRh90n6hghCD24PzhEiFbYZ3h2WLeo6-j0aPppLBlQSVIJeVl_Sa4JuhnIunCKcrqyqsl6yYrhKus6-br7e4k7tNu_a7_LzqwfPDbc0W1YHYJNlb2t3fit-w4DzpAurx6-Tr7uyK9Cj31_uRAAQtAQsMMctn8MbacAhT3Ksq
 			</URL>

@@ -193,6 +193,8 @@ State at the handoff:
   group it grants next to a slam and a spell (257). CI runs each gem,
   item, socket group and main skill in one of its templates (287
   variants); `TRIGGERS_FULL=1` runs them in all (1008, half an hour).
+  `MODS_LINES=<file>` adds the lines of a file to the mod variants, such
+  as the uniques' lines a sync changed.
   `mods_match_upstream` gives builds mod lines as custom modifiers.
 
 What remains for the full migration, in order:
@@ -215,7 +217,8 @@ What remains for the full migration, in order:
    (`engine::compare`, see Done); the typed session sorts the anoint
    popup and the Skills tab's gem dropdown (`gemList` of a group's gem
    slot, `session::typed::gem_select`) and the Items tab's item databases
-   (`controls` of `items.uniqueDB`, `items.rareDB` and their inputs:
+   (`controls` of `items.uniqueDB`, `items.rareDB`, `items.visceraDB` and
+   their inputs:
    `ItemDBControl`'s filters, list and sort by a stat, a database flask
    or tincture toggled through `Override::toggle_item`, the leagues and
    item types `LoadLeaguesAndTypes` adds when the list is first used, and
@@ -677,8 +680,8 @@ What remains for the full migration, in order:
      drop-downs' lists, `UpdateAffixControl` without the sort by power,
      and `UpdateClusterJewelControls`/`CraftClusterJewel`, which craft a
      crafted cluster jewel again; `Item:Craft` is `engine::item_craft`),
-     `itemDb` (`main.uniqueDB` and `main.rareDB`: `data.uniques` and
-     `data.rares` with the uniques of `Generated.lua`, made in
+     `itemDb` (`main.uniqueDB`, `main.rareDB` and `main.visceraDB`:
+     `data.uniques`, `data.rares` and `data.viscera` with the uniques of `Generated.lua`, made in
      `gamedata::uniques` from the importer's literals of the file, and
      its tree-dependent ones from the typed tree; Pearl of Tsoatha's
      lines come from a port of `describeStats` for its one stat
@@ -741,7 +744,7 @@ What remains for the full migration, in order:
      loadout filter (with `buildMode:SyncLoadouts`'s loadouts), Sort, Del
      Unused, Del All and Delete with their confirmations, and a row's
      tooltip; the item databases' rows (`items.uniqueDB`,
-     `items.rareDB`): a click with Ctrl (added and equipped) or twice
+     `items.rareDB`, `items.visceraDB`): a click with Ctrl (added and equipped) or twice
      (edited), and their tooltips with a database item's source. The
      translated session's `control` clicks any list's row
      (`SelectIndex`, then `OnSelClick` with the keys held) and
@@ -1325,6 +1328,12 @@ instantiate per worker, so it dominates regardless of the link.
 The typed port keeps upstream's results but not its shared mutable state;
 the tests align these:
 
+- An item tooltip's comparison without the item calculates on the build's
+  own gems, so a skill only usable then (Dominating Blow without the bow)
+  gets its first minion written on its gem, and hovering an item changes
+  the saved file. The typed tooltips change no build; the session test
+  leaves the oracle's extra `skillMinion` out
+  (`compare_saves_after_hovers`).
 - `hasGlobalEffect` is set when a calculation first looks a skill's stat
   up in `data.skillStatMap` (`skillStatMapMeta`, `processMod`), so it
   depends on what the process calculated before: a fresh process's first
@@ -1398,6 +1407,24 @@ the tests align these:
 - the build's `EstimatePlayerProgress` sets the level of the auto mode
   after a calculation and rebuilds the configuration's mods without
   calculating again: the shown outputs are the previous level's
+- the Manage Loadouts popup: deleting the active loadout when it is the
+  first leaves its deleted tree as the build's tree until another is
+  chosen, and a reorder keeps the active tree's number, so another tree is
+  the active one of the list than the build's (`TypedSession::specs`,
+  `other_specs`); a copy or a custom loadout named with another link id
+  fails half-way, as does deleting beside a loadout whose tree is of an
+  older version, whose title the look-up does not find (`not ported: ...
+  (upstream fails)`)
+- the item list's loadout filter leaves out the loadouts drop-down's New
+  Loadout, which is Manage now: `^7^7Manage` is among its loadouts
+- the spectre library filters the list its sort works on in place: the
+  order without a search is the last sorts' (ties), and the row a search
+  selects is the first before it is sorted. A gem level that is no number
+  fails once a spectre was selected
+- a gem slot's name typed short of a gem's name changes the slot's gem
+  without a calculation; the outputs' `ReqStrItem.sourceGem` is that gem,
+  so upstream's last outputs name the new one: typed, the one calculated
+  (`skills_gem_select_match`)
 - `pairs` over string keys (and over `tree.nodes`, whose string key `root`
   mixes in) follows LuaJIT's string hash, seeded per process: upstream
   itself gives these in another order from run to run. The typed engine

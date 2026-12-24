@@ -6,6 +6,7 @@
 use super::ctx::closure;
 use super::val::*;
 use super::{Ctx, Port};
+use crate::mods::{ModValue, Sym, record};
 
 pub(super) const PORTS: &[Port] = &[
     Port {
@@ -22,6 +23,11 @@ pub(super) const PORTS: &[Port] = &[
         key: "specialModList[\"([%+%-]%d+)%%? to (%a+) of all (.+) gems\"]",
         hash: 0xa19df17002211df2,
         f: all_gems_property,
+    },
+    Port {
+        key: "specialModList[\"curse enemies with (.-) on hit if (%d+) (%a+) items are equipped\"]",
+        hash: 0x69d287f0b68ae84e,
+        f: curse_on_hit_with_influence,
     },
 ];
 
@@ -114,4 +120,29 @@ fn all_gems_property(c: &Ctx, a: &[V]) -> Vec<V> {
         vec![],
         vec![first(c.mod_(vec![s("GemProperty"), s("LIST"), v]))],
     )]
+}
+
+/// ModParser.lua:3436
+fn curse_on_hit_with_influence(c: &Ctx, a: &[V]) -> Vec<V> {
+    let (curse, count, influence) = (arg(a, 1), arg(a, 2), arg(a, 3));
+    let options = tbl(vec![(s("noSupports"), V::Bool(true))], vec![]);
+    let mods = first(c.trigger_extra_skill(vec![curse, n(1.0), options]));
+    let V::Mod(m) = index(&mods, &n(1.0)) else {
+        return vec![mods];
+    };
+    let mut m = (*m).clone();
+    if let ModValue::Record(r) = &mut m.value {
+        let multiplier = concat(&first(c.first_to_upper(vec![influence])), &s("Item"));
+        let requirement = record([
+            (
+                "multiplier",
+                String::from_utf8_lossy(&to_bytes(&multiplier))
+                    .as_ref()
+                    .into(),
+            ),
+            ("count", to_number(&count).unwrap_or(f64::NAN).into()),
+        ]);
+        r.fields.push((Sym::new("itemRequirement"), requirement));
+    }
+    vec![tbl(vec![], vec![V::Mod(std::sync::Arc::new(m))])]
 }

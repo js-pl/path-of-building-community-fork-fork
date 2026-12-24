@@ -4,7 +4,7 @@
 //! the item warnings and the aspects in use (`buildMode:RefreshStatList`,
 //! `RefreshSkillSelectControls`).
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::calc::{ENEMY, PLAYER};
 use crate::calc_items::ItemWarnings;
@@ -135,11 +135,13 @@ pub const ITEM_QUERIES: &[(&str, bool, &str)] = &[
     ("INC", false, "OmniAttributeRequirements"),
     ("INC", false, "FlaskDuration"),
     ("INC", true, "FlaskEffect"),
+    ("INC", true, "IronFlaskEffect"),
     ("INC", true, "MagicUtilityFlaskEffect"),
     ("INC", false, "FlaskRecoveryRate"),
     ("INC", false, "FlaskLifeRecovery"),
     ("MORE", false, "FlaskLifeRecovery"),
     ("INC", false, "FlaskLifeRecoveryRate"),
+    ("MORE", false, "FlaskLifeRecoveryRate"),
     ("BASE", false, "LifeFlaskInstantRecovery"),
     ("MORE", false, "FlaskLifeRecoveryLowLife"),
     ("FLAG", false, "LifeFlaskAppliesToEnergyShield"),

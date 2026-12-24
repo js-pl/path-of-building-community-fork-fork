@@ -6,7 +6,48 @@ import { ColorText, stripColors } from "./ColorText";
 import { Check, Select, Text } from "./Field";
 import { textLines, useTips } from "./Tooltip";
 
-export type SetControl = (path: string, change: { sel?: number; text?: string; state?: boolean; click?: boolean; val?: number }) => void;
+export type SetControl = (path: string, change: { sel?: number; text?: string; state?: boolean; click?: boolean; doubleClick?: boolean; moveTo?: number; val?: number }) => void;
+
+// The lists whose rows cannot be dragged into another order
+const FIXED_LISTS = ["MinionSearchListControl", "SpawnListControl"];
+
+// A list's rows: a click selects one, a double click acts on it, and
+// dragging it onto another moves it there
+function ListView({ path, c, set }: { path: string; c: Control; set: SetControl }) {
+  const drag = "application/x-pob-row";
+  const move = (e: DragEvent, to: number) => {
+    const [from, row] = (e.dataTransfer?.getData(drag) ?? "").split("\n");
+    if (from !== path || Number(row) === to) return;
+    // Before the row dropped on, or after it when it comes from above
+    set(path, { sel: Number(row), moveTo: Number(row) < to ? to + 1 : to });
+  };
+  return (
+    <ul class="list-rows" role="listbox">
+      {(c.list ?? []).map((l, i) => (
+        <li
+          key={i}
+          role="option"
+          aria-selected={c.sel === i + 1}
+          tabIndex={0}
+          draggable={!FIXED_LISTS.includes(c.class)}
+          onClick={() => set(path, { sel: i + 1, click: true })}
+          onDblClick={() => set(path, { sel: i + 1, click: true, doubleClick: true })}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") set(path, { sel: i + 1, click: true });
+          }}
+          onDragStart={(e) => e.dataTransfer?.setData(drag, `${path}\n${i + 1}`)}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            move(e, i + 1);
+          }}
+        >
+          <ColorText text={l} />
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function ControlView({ path, c, set, label }: { path: string; c?: Control; set: SetControl; label?: string }) {
   const tips = useTips(c?.tooltip);
@@ -63,10 +104,19 @@ export function ControlView({ path, c, set, label }: { path: string; c?: Control
         {stripColors(c.label ?? "")}
       </button>
     );
+  } else if (c.class.endsWith("ListControl") && c.list) {
+    return (
+      <div class="control list-control">
+        {c.label ? <span class="control-label">{stripColors(c.label)}</span> : null}
+        <ListView path={path} c={c} set={set} />
+      </div>
+    );
   } else {
     return null;
   }
-  const text = label ?? (c.class !== "ButtonControl" ? c.label : undefined);
+  // A check box upstream draws an icon in has its name as its tooltip only
+  const named = c.label || (c.class === "CheckBoxControl" ? about?.split("\n")[0] : undefined);
+  const text = label ?? (c.class !== "ButtonControl" ? named : undefined);
   return (
     <>
       <label class="control" {...(c.tooltip ? tips.on("", () => textLines(c.tooltip!)) : {})}>

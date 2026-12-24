@@ -4,7 +4,7 @@
 //! (`SkillsTab:AddSocketGroupTooltip`): `socketGroupTooltip` of
 //! `oracle/api.lua`.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::display_stats::{Ctx, Stat};
 use super::{NOT_PORTED, Result, TypedSession, num};
@@ -324,6 +324,10 @@ impl TypedSession<'_> {
         let source = match (group.source_item, group.source_node) {
             (Some(id), _) => Some(item_source(id)?),
             (None, Some(id)) => Some(("NORMAL".into(), node_name(id)?)),
+            // The curses custom modifiers grant
+            _ if group.source.as_deref() == Some("Config") => {
+                Some(("NORMAL".into(), "Custom Modifiers".into()))
+            }
             _ => None,
         };
         if let Some((rarity, name)) = source {

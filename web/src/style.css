@@ -555,6 +555,46 @@ dialog.modal::backdrop {
 .modal p.muted {
   margin: 0 0 10px;
 }
+.list-rows {
+  list-style: none;
+  margin: 4px 0;
+  padding: 2px;
+  max-height: 220px;
+  min-height: 24px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.list-rows li {
+  padding: 2px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.list-rows li:hover {
+  background: var(--accent-soft);
+}
+.list-rows li[aria-selected="true"] {
+  background: var(--accent-soft);
+  outline: 1px solid var(--accent);
+}
+.control.list-control {
+  display: block;
+}
+.minion-stats h4 {
+  margin: 8px 0 4px;
+}
+.minion-stats dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+.minion-stats dt {
+  color: var(--muted);
+}
+.minion-stats dd {
+  margin: 0;
+}
 @keyframes modal-in {
   from {
     opacity: 0;
