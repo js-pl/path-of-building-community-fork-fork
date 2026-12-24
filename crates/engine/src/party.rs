@@ -10,7 +10,7 @@
 use crate::actor::OutVal;
 use crate::mods::convert::{Converter, DKey, Dyn, Kind};
 use crate::mods::tag::{Names, Sockets, Tag, TagKind};
-use crate::mods::{Mod, ModType, ModValue, Record, Sym};
+use crate::mods::{Mod, ModType, ModValue, Sym};
 use crate::pat;
 use crate::xml::{Element, Node};
 use std::borrow::Cow;
@@ -534,7 +534,8 @@ fn parse_list(list: &mut BuffList, text: &str, buff_type: &str, ctx: &Ctx) -> Re
                         Some(ModValue::Str(s)) => s.to_string(),
                         Some(ModValue::Bool(true)) => "true".into(),
                         Some(ModValue::Number(n)) => pat::num(*n),
-                        _ => return Err("not ported: a party buff without its effect type".into()),
+                        // `list[nil] = ...`
+                        _ => return Err("table index is nil (a party buff's effect type)".into()),
                     };
                 }
             }
@@ -905,70 +906,114 @@ fn tag_fields(t: &Tag) -> (String, Vec<(String, ModValue)>) {
     (kind, m)
 }
 
-/// Lua's `tostring` of a mod value that is not a table
-fn tostring(v: &ModValue) -> Result<String> {
-    Ok(match v {
+/// Lua's `tostring` of a mod value that is not a table. A function's
+/// address differs by process: here it is always 0.
+fn tostring(v: &ModValue) -> String {
+    match v {
         ModValue::Bool(b) => b.to_string(),
         ModValue::Number(n) => pat::num(*n),
         ModValue::Str(s) => s.to_string(),
-        _ => return Err("not ported: formatting a table".into()),
-    })
-}
-
-/// Sorted parameter names, `type` first (`formatTag`, `formatValue`)
-fn sorted(fields: &[(String, ModValue)], have_type: bool) -> Vec<&(String, ModValue)> {
-    let mut out: Vec<&(String, ModValue)> = fields.iter().collect();
-    out.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-    if have_type {
-        out.retain(|f| f.0 != "type");
+        ModValue::Func(_) => "function: 0x00000000".into(),
+        ModValue::Mod(_) | ModValue::Record(_) | ModValue::List(_) => "table: 0x00000000".into(),
     }
-    out
 }
 
-/// `modLib.formatTag` of a table with these fields (and the type, if any)
-fn format_fields(kind: Option<&str>, fields: &[(String, ModValue)]) -> Result<String> {
+/// A table's entries as `formatTag` and `formatValue` visit them (`type`
+/// first, then sorted by name), or none for a value that is not a table
+fn entries(v: &ModValue) -> Result<Option<Vec<(String, ModValue)>>> {
+    let mut fields: Vec<(String, ModValue)> = match v {
+        ModValue::Record(r) => r
+            .fields
+            .iter()
+            .map(|(k, v)| (k.as_str().to_string(), v.clone()))
+            .collect(),
+        // Number keys sort as numbers
+        ModValue::List(l) => {
+            let numbered = l.iter().enumerate();
+            return Ok(Some(
+                numbered
+                    .map(|(i, v)| ((i + 1).to_string(), v.clone()))
+                    .collect(),
+            ));
+        }
+        ModValue::Mod(m) => {
+            if !m.tags.is_empty() {
+                // `table.sort` of the tags' keys and the fields' names
+                return Err("attempt to compare string with number".into());
+            }
+            let number = |n: u32| ModValue::Number(f64::from(n));
+            let mut f = vec![
+                ("name", ModValue::Str(m.name.as_str().into())),
+                ("type", ModValue::Str(m.typ.name().into())),
+                ("value", m.value.clone()),
+                ("flags", number(m.flags)),
+                ("keywordFlags", number(m.keyword_flags)),
+            ];
+            if let Some(s) = &m.source {
+                f.push(("source", ModValue::Str(s.clone())));
+            }
+            f.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+        }
+        _ => return Ok(None),
+    };
+    sort_fields(&mut fields);
+    Ok(Some(fields))
+}
+
+/// `type` first, then by name
+fn sort_fields(fields: &mut [(String, ModValue)]) {
+    fields.sort_by(|a, b| {
+        let key = |f: &(String, ModValue)| f.0 != "type";
+        (key(a), a.0.as_bytes()).cmp(&(key(b), b.0.as_bytes()))
+    });
+}
+
+/// `modLib.formatTag` of a table with these entries
+fn format_fields(fields: &[(String, ModValue)]) -> Result<String> {
+    let table = |v: &ModValue| -> Result<String> {
+        let fields = entries(v)?.ok_or("bad argument #1 to 'pairs' (table expected)")?;
+        format_fields(&fields)
+    };
     let mut parts = Vec::new();
-    if let Some(k) = kind {
-        parts.push(format!("type={k}"));
-    }
-    for (k, v) in sorted(fields, kind.is_some()) {
-        let v = match v {
-            ModValue::List(l) if l.is_empty() => "{}".to_string(),
-            ModValue::List(l) => match &l[0] {
-                ModValue::Record(_) | ModValue::List(_) | ModValue::Mod(_) => {
-                    return Err("not ported: formatting a list of tags".into());
+    for (k, v) in fields {
+        let text = match v {
+            // `modLib.formatTags` of a list of tables
+            ModValue::List(l) if matches!(l.first(), Some(x) if is_table(x)) => {
+                let tags: Vec<String> = l.iter().map(table).collect::<Result<_>>()?;
+                format!("{{{}}}", tags.join(","))
+            }
+            ModValue::List(l) if !l.is_empty() => {
+                if let Some(i) = l
+                    .iter()
+                    .position(|x| !matches!(x, ModValue::Number(_) | ModValue::Str(_)))
+                {
+                    let i = i + 1;
+                    return Err(format!("invalid value at index {i} in table for 'concat'"));
                 }
-                _ => format!(
-                    "{{{}}}",
-                    l.iter()
-                        .map(tostring)
-                        .collect::<Result<Vec<_>>>()?
-                        .join(",")
-                ),
-            },
-            ModValue::Record(r) => format!("{{{}}}", format_record(r)?),
-            v => tostring(v)?,
+                let list: Vec<String> = l.iter().map(tostring).collect();
+                format!("{{{}}}", list.join(","))
+            }
+            v if is_table(v) => format!("{{{}}}", table(v)?),
+            v => tostring(v),
         };
-        parts.push(format!("{k}={v}"));
+        parts.push(format!("{k}={text}"));
     }
     Ok(parts.join("/"))
 }
 
-fn format_record(r: &Record) -> Result<String> {
-    let fields: Vec<(String, ModValue)> = r
-        .fields
-        .iter()
-        .filter(|(k, _)| k.as_str() != "type")
-        .map(|(k, v)| (k.as_str().to_string(), v.clone()))
-        .collect();
-    let kind = r.get("type").map(tostring).transpose()?;
-    format_fields(kind.as_deref(), &fields)
+fn is_table(v: &ModValue) -> bool {
+    matches!(
+        v,
+        ModValue::Record(_) | ModValue::List(_) | ModValue::Mod(_)
+    )
 }
 
 /// `modLib.formatTag`
 pub fn format_tag(t: &Tag) -> Result<String> {
-    let (kind, fields) = tag_fields(t);
-    format_fields(Some(&kind), &fields)
+    let (kind, mut fields) = tag_fields(t);
+    fields.push(("type".into(), ModValue::Str(kind.as_str().into())));
+    sort_fields(&mut fields);
+    format_fields(&fields)
 }
 
 /// `ModFlag` and `KeywordFlag`, by name
@@ -979,35 +1024,15 @@ pub struct Flags<'a> {
 
 /// `modLib.formatValue`
 fn format_value(v: &ModValue, fl: &Flags) -> Result<String> {
-    let entries: Vec<(String, ModValue)> = match v {
-        ModValue::Record(r) => r
-            .fields
-            .iter()
-            .map(|(k, v)| (k.as_str().to_string(), v.clone()))
-            .collect(),
-        ModValue::List(l) => {
-            // Number keys sort as numbers
-            let parts: Vec<String> = l
-                .iter()
-                .enumerate()
-                .map(|(i, x)| Ok(format!("{}={}", i + 1, format_value(x, fl)?)))
-                .collect::<Result<_>>()?;
-            return Ok(format!("{{{}}}", parts.join("/")));
-        }
-        ModValue::Mod(_) => return Err("not ported: formatting a mod as a value".into()),
-        ModValue::Func(_) => return Err("not ported: formatting a function".into()),
-        v => return tostring(v),
+    let Some(fields) = entries(v)? else {
+        return Ok(tostring(v));
     };
-    let have_type = entries.iter().any(|(k, _)| k == "type");
     let mut parts = Vec::new();
-    if let Some((_, t)) = entries.iter().find(|(k, _)| k == "type") {
-        parts.push(format!("type={}", format_value(t, fl)?));
-    }
-    for (k, x) in sorted(&entries, have_type) {
-        match (k.as_str(), x) {
-            ("mod", ModValue::Mod(m)) => parts.push(format!("mod=[{}]", format_mod(m, fl)?)),
-            _ => parts.push(format!("{k}={}", format_value(x, fl)?)),
-        }
+    for (k, x) in &fields {
+        parts.push(match (k.as_str(), x) {
+            ("mod", ModValue::Mod(m)) => format!("mod=[{}]", format_mod(m, fl)?),
+            _ => format!("{k}={}", format_value(x, fl)?),
+        });
     }
     Ok(format!("{{{}}}", parts.join("/")))
 }
@@ -1166,7 +1191,7 @@ impl BuffExports {
             }
             buf.push_str(name);
             match entry {
-                AuraExport::Other(l) if name == "otherEffects" => {
+                AuraExport::Other(l) => {
                     for (inner, b) in sorted(l) {
                         for m in &b.mods {
                             buf.push_str(&format!(
@@ -1176,9 +1201,6 @@ impl BuffExports {
                             ));
                         }
                     }
-                }
-                AuraExport::Other(_) => {
-                    return Err("not ported: exported buffs under another name".into());
                 }
                 AuraExport::Buff(b) => {
                     if name != "extraAura" && name != "otherEffects" {
@@ -1245,6 +1267,36 @@ mod tests {
             .into_iter()
             .map(|(k, v)| (k.to_string(), v))
             .collect()
+    }
+
+    /// The texts `modLib.formatSourceMod` gives on LuaJIT for values that
+    /// `tests/format_mods.rs` finds no mod of upstream's data with
+    #[test]
+    fn table_values_format_as_upstream() {
+        let f = flags();
+        let fl = Flags {
+            mod_flags: &f,
+            keyword_flags: &f,
+        };
+        let list = |v: ModValue| Mod::new("Foo", ModType::List, v, Some("s"));
+        let inner = Mod::new("Damage", ModType::Inc, 5.0, Some("src"));
+        let tagged = inner.clone().tag(Tag::condition("X"));
+        assert_eq!(
+            format_source_mod(&list(ModValue::Mod(Box::new(inner))), &fl).unwrap(),
+            "{type=INC/flags=0/keywordFlags=0/name=Damage/source=src/value=5}|s|Foo|LIST|-|-|-"
+        );
+        assert_eq!(
+            format_source_mod(&list(ModValue::Mod(Box::new(tagged))), &fl).unwrap_err(),
+            "attempt to compare string with number"
+        );
+        let ramp = list(ModValue::Number(1.0)).tag(Tag {
+            kind: TagKind::DistanceRamp(vec![(35.0, 0.0), (70.0, 1.0)]),
+            global_limit: None,
+        });
+        assert_eq!(
+            format_source_mod(&ramp, &fl).unwrap(),
+            "1|s|Foo|LIST|-|-|type=DistanceRamp/ramp={1=35/2=0,1=70/2=1}"
+        );
     }
 
     #[test]
