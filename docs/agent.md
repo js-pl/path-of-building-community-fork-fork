@@ -817,7 +817,10 @@ Step 7's second part:
   changed): the tab when it is picked, the node hovered last on the
   Tree tab, the item selected on Items (`{"item": id}`; `{"slot": name}`
   is taken too), the socket group selected on Skills (`{"group": n,
-  "gem"?: n}`). Ids only: the host keeps a tab of the UI's own and a
+  "gem"?: n}`), the cell whose breakdown is open on Calcs (`{"calc":
+  [section, subsection, row, column]}`, as the engine's `breakdown` takes
+  it; none once it is closed), the option used last on Config
+  (`{"option": var}`). Ids only: the host keeps a tab of the UI's own and a
   selection of those shapes (`agent::ui::selection`), and drops
   anything else. Showing another build clears the selection.
 - **"The build the UI shows"** is the build of the client the user used
@@ -826,8 +829,12 @@ Step 7's second part:
 - **The answer** names things as the other verbs do: a node `Name #id`
   with its kind and whether it is allocated; an item by slot and base
   with the engine's lines (`items`' fields) and whether it is equipped;
-  a group as `skills` gives it, with whether it is the main one. The
-  author's text (the item's name, the group's label) only under
+  a group as `skills` gives it, with whether it is the main one; a calcs
+  cell by its row and section with its value and the breakdown's formula,
+  not the breakdown's tables, which name items; an option as `config`
+  gives it (value, choices) and whether it is set. The
+  author's text (the item's name, the group's label, text typed into an
+  option) only under
   `untrusted`. A build outside the caller's grant is not named, nor is
   its tab or selection.
 - **The UI moves no grant (decided by the owner: the builds an agent
@@ -851,8 +858,7 @@ Step 7's second part:
   `crates/host/tests/web.rs` (the reports, the hellos with and without
   `ui_build`, the admin request), and the Skills tab's context in
   `web/tests/host-smoke.mjs`.
-- Not yet: the Calcs tab's selection and the Config tab's options as
-  selections; a hovered item or gem (only the selected ones).
+- Not yet: a hovered item or gem (only the selected ones).
 
 ### Built: MCP
 
