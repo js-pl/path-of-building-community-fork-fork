@@ -277,7 +277,9 @@ of them, so each difference is one between the translation and LuaJIT):
     (the oracle gives the comparison in two of four runs). The two slots
     disable each other, and `calcs.initEnv` breaks the cycle from the slot
     `pairs(itemDisablers)` gives first; against the oracle the weapon
-    slots' comparisons of such tooltips are left out. `calculator.rs` puts
+    slots' comparisons of such tooltips are left out, and so are the ring
+    slots' for Thief's Torment ("Can't use other Rings") in both of them
+    (gen-0010; Ring 1 in 9 of 12 runs, Ring 2 in the others). `calculator.rs` puts
     such a weapon into both slots too (The Goddess Scorned in gen-0004)
     and accepts either copy's survival, no other result;
   - Destructive Aspiration's "Minion Attack and Cast Speed" nodes

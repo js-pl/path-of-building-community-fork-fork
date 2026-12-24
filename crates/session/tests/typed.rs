@@ -218,13 +218,16 @@ fn unordered(v: &mut J) {
                     }
                 }
                 // A weapon that uses both hand slots compared in a weapon
-                // slot while the other holds one too: each disables the
-                // other, and `calcs.initEnv` breaks the cycle starting from
+                // slot while the other holds one too, or a ring that forbids
+                // other rings in a ring slot: each disables the other, and `calcs.initEnv` breaks the cycle starting from
                 // the slot `pairs(itemDisablers)` gives first
                 if k == "lines"
                     && let J::Array(a) = x
-                    && a.iter()
-                        .any(|l| l["text"] == "^x8888FFUses both hand slots")
+                    && let Some(slots) = a.iter().find_map(|l| match l["text"].as_str()? {
+                        "^x8888FFUses both hand slots" => Some(" Weapon "),
+                        "^x8888FFCan't use other Rings" => Some(" Ring "),
+                        _ => None,
+                    })
                 {
                     let text = |l: &J| l["text"].as_str().unwrap_or("").to_string();
                     let header = |t: &str| {
@@ -236,7 +239,7 @@ fn unordered(v: &mut J) {
                     for l in a.drain(..) {
                         let t = text(&l);
                         if header(&t) || l.get("separator").is_some() {
-                            dropping = header(&t) && t.contains(" Weapon ");
+                            dropping = header(&t) && t.contains(slots);
                         }
                         if !dropping {
                             keep.push(l);
