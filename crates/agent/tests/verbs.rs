@@ -397,6 +397,34 @@ fn anointed_by_the_editor(d: &'static TypedData, notables: &[&str]) -> String {
         .to_string()
 }
 
+/// The corpus build with a rare belt of one prefix and one suffix as its
+/// item 10, whatever belt the corpus generator gave it
+fn with_rare_belt() -> String {
+    const BELT: &str = "<Item id=\"10\">
+Rarity: RARE
+Belt
+Leather Belt
+Crafted: true
+Prefix: {range:0.5}IncreasedLife7
+Prefix: None
+Prefix: None
+Suffix: {range:0.5}Strength7
+Suffix: None
+Suffix: None
+LevelReq: 52
+Implicits: 1
+{tags:resource,life}{range:0.5}+(25-40) to maximum Life
+{tags:attribute}{suffix}+40 to Strength
+{tags:resource,life}{prefix}+107 to maximum Life
+";
+    let mut xml = corpus(BUILD);
+    let start = xml.find("<Item id=\"10\"").unwrap();
+    let end = start + xml[start..].find("</Item>").unwrap();
+    xml.replace_range(start..end, BELT);
+    assert!(xml.contains("<Slot itemId=\"10\" itemPbURL=\"\" name=\"Belt\"/>"));
+    xml
+}
+
 /// The build's XML after the item editor's own controls craft an item:
 /// `steps` are commands, or a drop-down of the popup with the text of the
 /// entry to pick
@@ -407,7 +435,7 @@ fn crafted_by_the_editor(d: &'static TypedData, id: u64, steps: &[J]) -> String 
         assert!(r.get("error").is_none(), "{req}: {r}");
         r["ok"].clone()
     };
-    run(json!({ "cmd": "loadXml", "xml": corpus(BUILD), "name": "RF" }));
+    run(json!({ "cmd": "loadXml", "xml": with_rare_belt(), "name": "RF" }));
     run(json!({ "cmd": "setDisplayItem", "id": id }));
     for step in steps {
         let Some(text) = step["pick"].as_str() else {
@@ -493,7 +521,7 @@ fn craft_mods(d: &'static TypedData) {
             "Belt",
             10,
             "corrupted",
-            "Rarity of Items",
+            "Cannot be Poisoned",
             "displayItemCorrupt",
             "implicit1",
         ),
@@ -514,7 +542,7 @@ fn craft_mods(d: &'static TypedData) {
             "modSelect",
         ),
     ] {
-        let mut a = agent(d, corpus(BUILD));
+        let mut a = agent(d, with_rare_belt());
         let c = find(&mut a, slot, source, query);
         let r = ok(
             &mut a,
@@ -542,7 +570,7 @@ fn craft_mods(d: &'static TypedData) {
         );
     }
     // A second bench mod replaces the first; null takes it off
-    let mut a = agent(d, corpus(BUILD));
+    let mut a = agent(d, with_rare_belt());
     let dex = find(&mut a, "Belt", "bench", "to Dexterity");
     let fire = find(&mut a, "Belt", "bench", "to Fire Resistance");
     let bench = |m: &J| json!({ "verb": "craft", "slot": "Belt", "source": "bench", "mod": m });
