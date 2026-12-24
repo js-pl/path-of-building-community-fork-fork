@@ -255,6 +255,39 @@ pub struct GrantedSkill {
     pub source: String,
     pub triggered: bool,
     pub trigger_chance: Option<f64>,
+    /// `itemRequirement`: the multiplier and the count it needs
+    pub item_requirement: Option<(Arc<str>, f64)>,
+}
+
+impl GrantedSkill {
+    /// The skill an `ExtraSkill` mod's value grants, none for an unknown one
+    pub fn from_mod(v: &ModValue, source: &str) -> Result<Option<GrantedSkill>> {
+        let ModValue::Record(r) = v else {
+            return Err(format!("ExtraSkill value {v:?}"));
+        };
+        if matches!(r.get("name"), Some(ModValue::Str(n)) if &**n == "Unknown") {
+            return Ok(None);
+        }
+        let opt_num = |k: &str| r.get(k).and_then(ModValue::as_number);
+        Ok(Some(GrantedSkill {
+            skill_id: match r.get("skillId") {
+                Some(ModValue::Str(s)) => Some(s.clone()),
+                _ => None,
+            },
+            level: opt_num("level"),
+            no_supports: r.get("noSupports").is_some_and(ModValue::truthy),
+            source: source.to_string(),
+            triggered: r.get("triggered").is_some_and(ModValue::truthy),
+            trigger_chance: opt_num("triggerChance"),
+            item_requirement: match r.get("itemRequirement") {
+                Some(ModValue::Record(q)) => match (q.get("multiplier"), q.get("count")) {
+                    (Some(ModValue::Str(m)), Some(ModValue::Number(n))) => Some((m.clone(), *n)),
+                    _ => None,
+                },
+                _ => None,
+            },
+        }))
+    }
 }
 
 /// Named values, as upstream's `weaponData`, `armourData`, `flaskData`,
@@ -2704,24 +2737,8 @@ impl Item {
         }
         self.granted_skills = vec![];
         for v in list_values(&base_list, "ExtraSkill")? {
-            let ModValue::Record(r) = v else {
-                return Err(format!("ExtraSkill value {v:?}"));
-            };
-            if matches!(r.get("name"), Some(ModValue::Str(n)) if &**n == "Unknown") {
-                continue;
-            }
-            let opt_num = |k: &str| r.get(k).and_then(ModValue::as_number);
-            self.granted_skills.push(GrantedSkill {
-                skill_id: match r.get("skillId") {
-                    Some(ModValue::Str(s)) => Some(s.clone()),
-                    _ => None,
-                },
-                level: opt_num("level"),
-                no_supports: r.get("noSupports").is_some_and(ModValue::truthy),
-                source: source.clone(),
-                triggered: r.get("triggered").is_some_and(ModValue::truthy),
-                trigger_chance: opt_num("triggerChance"),
-            });
+            self.granted_skills
+                .extend(GrantedSkill::from_mod(&v, &source)?);
         }
         let socket_count = calc_num(&mut base_list, "SocketCount", ModType::Base, 0)?;
         self.abyssal_socket_count =

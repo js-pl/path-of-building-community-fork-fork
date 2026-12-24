@@ -70,7 +70,6 @@ pub struct Actor {
     /// What `GetStat` reads of the actor's active skills
     pub reserving_skills: Vec<ReservingSkill>,
     /// `actor.ManaEfficiency`
-    pub mana_efficiency: Option<f64>,
     /// `actor.player`, `actor.enemy` and `actor.parent`, by index
     pub player: Option<usize>,
     pub enemy: Option<usize>,
@@ -194,7 +193,6 @@ impl Actors for EnvActors<'_> {
                 if total == 0.0 {
                     return Some(0.0);
                 }
-                let mut reserved = 0.0;
                 if let Some(cfg) = cfg {
                     for skill in &actor.reserving_skills {
                         let has = |n: &Option<Arc<str>>| {
@@ -207,22 +205,21 @@ impl Actors for EnvActors<'_> {
                             } else {
                                 skill.life_reserved_base
                             };
-                            reserved = (base.unwrap_or(0.0) / total * 100.0).floor();
-                            break;
+                            let reserved = (base.unwrap_or(0.0) / total * 100.0).floor();
+                            return Some(if 100.0 < reserved { 100.0 } else { reserved });
                         }
                     }
                 }
-                Some(if 100.0 < reserved { 100.0 } else { reserved })
+                // Not of a reserving skill: "for each 5% of Life Reserved"
+                // is of the total Life reserved
+                mana.then_some(0.0)
             }
             "ManaUnreserved" => {
                 let v = out("ManaUnreserved")?;
                 if v.is_nan() {
                     out("Mana")
                 } else if v < 0.0 {
-                    let pct = out("ManaUnreservedPercent").unwrap_or(f64::NAN);
-                    let eff = actor.mana_efficiency.unwrap_or(f64::NAN);
-                    let before = (pct.abs() + 100.0) * ((100.0 + eff) / 100.0);
-                    Some(out("Mana").unwrap_or(f64::NAN) * (before.ceil() / 100.0))
+                    Some(0.0)
                 } else {
                     None
                 }

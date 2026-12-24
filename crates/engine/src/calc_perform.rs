@@ -112,6 +112,15 @@ enum ReqRow {
 /// Buffs by name, in the order they were first merged
 pub(crate) type BuffMap = Vec<(String, Vec<Mod>, bool)>;
 
+/// Which shrine buffs to apply: Massive Shrines ("life"), the others
+/// ("rest") or all
+#[derive(Clone, Copy, PartialEq)]
+enum ShrineStage {
+    Life,
+    Rest,
+    All,
+}
+
 /// `mergeBuff(src, destTable, destKey)`: takes the highest value of each
 /// mod with the same parameters
 pub(crate) fn merge_buff(src: &[Mod], dest: &mut BuffMap, key: &str) -> Result<()> {
@@ -249,6 +258,8 @@ pub struct Perform<'a> {
     pub uncancellable: [f64; 2],
     /// `actor.appliedEnemyModifiers` of each actor: the mods added
     pub(crate) applied_enemy_modifiers: Vec<Vec<Mod>>,
+    /// The active Animated Guardian, by index in `minions`
+    guardian: Option<usize>,
     /// The curses in their slots (`env.curseSlots`): their names, and
     /// their mods on the enemy in a calculation with breakdowns
     pub curse_slots: Vec<(String, Option<Vec<Mod>>)>,
@@ -761,6 +772,7 @@ pub fn perform<'a>(mut env: Env, input: PerformInput<'a>) -> Result<Perform<'a>>
         reserved: [(0.0, 0.0); 2],
         uncancellable: [0.0; 2],
         applied_enemy_modifiers: vec![Vec::new(), Vec::new(), Vec::new()],
+        guardian: None,
         buff_exports: None,
         curse_slots: Vec::new(),
         has_guaranteed_bonechill: false,
@@ -817,7 +829,20 @@ impl<'a> Perform<'a> {
         }
         self.create_minions()?;
         if let Some(m) = self.env_minion {
-            self.init_minion_mod_db(m)?;
+            self.init_minion_mod_db(m, false)?;
+        }
+        let main = self.main();
+        for (m, minion) in self.minions.iter().enumerate() {
+            if minion.minion.typ == "AnimatedArmour"
+                && minion.skill < self.n_player
+                && !self.has_flag(minion.skill, "disable")
+                && (self.guardian.is_none() || minion.skill == main)
+            {
+                self.guardian = Some(m);
+            }
+        }
+        if let Some(g) = self.guardian.filter(|g| self.env_minion != Some(*g)) {
+            self.add_minion_items(g);
         }
         self.update_reserving_skills();
 
@@ -886,6 +911,28 @@ impl<'a> Perform<'a> {
         self.apply_enemy_modifiers(PLAYER, true)?;
         if let Some(a) = self.minion_actor() {
             self.apply_enemy_modifiers(a, true)?;
+        }
+        if let Some(g) = self.guardian.filter(|_| self.env.mode.effective) {
+            let actor = self.minions[g].actor;
+            if self.env_minion != Some(g) {
+                self.apply_enemy_modifiers(actor, true)?;
+            }
+            let db = self.c.db(actor);
+            for (v, m) in self.c.tabulate(db, Some(Base), None, &["ScorchBase"])? {
+                let effect = number(&v)? * self.c.calc_mod(db, None, &["EnemyScorchEffect"])?;
+                self.c.add(
+                    pdb,
+                    new_mod(
+                        "ScorchOverride",
+                        Base,
+                        effect,
+                        m.source.as_deref(),
+                        0,
+                        0,
+                        vec![],
+                    ),
+                );
+            }
         }
         self.apply_enemy_modifiers(ENEMY, true)?;
 
@@ -1149,6 +1196,7 @@ impl<'a> Perform<'a> {
         self.life_mana_reservation(PLAYER, !mana_lightning)?;
 
         if mode.combat {
+            self.shrines(pdb, ShrineStage::Rest)?;
             self.merge_tinctures()?;
         }
 
@@ -1661,6 +1709,9 @@ impl<'a> Perform<'a> {
         let rate_inc = self
             .c
             .inc(pdb, None, &[&format!("Flask{typ}RecoveryRate")])?;
+        let rate_more = self
+            .c
+            .more(pdb, None, &[&format!("Flask{typ}RecoveryRate")])?;
         let mut total = base
             * (1.0 - inst / 100.0)
             * (1.0 + rec_inc / 100.0)
@@ -1668,7 +1719,8 @@ impl<'a> Perform<'a> {
             * (1.0 + flask_dur_inc / 100.0);
         let flask_dur = dur * (1.0 + flask_dur_inc / 100.0)
             / (1.0 + flask_total_rate_inc / 100.0)
-            / (1.0 + rate_inc / 100.0);
+            / (1.0 + rate_inc / 100.0)
+            / rate_more;
         let low_life_more = self.c.more(pdb, None, &["FlaskLifeRecoveryLowLife"])?;
         if low_life_more > 1.0 {
             total *= if l == "life" {
@@ -1794,6 +1846,18 @@ impl<'a> Perform<'a> {
             let item_effect = field_num(fd, "effectInc").unwrap_or(0.0);
             let mut flask_effect_inc = effect_inc + item_effect;
             let mut non_player_inc = effect_inc_non_player + item_effect;
+            let type_effect = match base_name.as_str() {
+                "Iron Flask" => Some("IronFlaskEffect"),
+                "Granite Flask" => Some("GraniteFlaskEffect"),
+                "Ruby Flask" => Some("RubyFlaskEffect"),
+                "Sapphire Flask" => Some("SapphireFlaskEffect"),
+                "Topaz Flask" => Some("TopazFlaskEffect"),
+                _ => None,
+            };
+            if let Some(name) = type_effect {
+                flask_effect_inc += self.c.inc(pdb, Some(&player), &[name])?;
+                non_player_inc += self.c.inc(pdb, None, &[name])?;
+            }
             if item.rarity == "MAGIC" && !(flask.life.is_some() || flask.mana.is_some()) {
                 flask_effect_inc += effect_inc_magic;
                 non_player_inc += effect_inc_magic_non_player;
@@ -2141,6 +2205,8 @@ impl<'a> Perform<'a> {
             "LowestOfMaximumLifeAndMaximumMana",
             m_min(life, mana),
         );
+        self.c
+            .set_out(actor, "MaximumLifeManaDifference", (life - mana).abs());
         Ok(())
     }
 
@@ -2310,7 +2376,16 @@ impl<'a> Perform<'a> {
             if self.c.base(db, None, &["EnemySapChance"])? > 0.0 || alt(self)? {
                 self.c.set_cond(db, "CanInflictSap", true);
             }
-            self.shrines(db)?;
+            // Massive Shrines add Life, so they come before the life pool;
+            // the player's others follow after the life reservation
+            self.shrines(
+                db,
+                if actor == PLAYER {
+                    ShrineStage::Life
+                } else {
+                    ShrineStage::All
+                },
+            )?;
         }
         if mode.effective {
             let main_list = self.lists[main].list;
@@ -2438,8 +2513,8 @@ impl<'a> Perform<'a> {
         Ok(())
     }
 
-    /// The shrine buffs of `doActorAttribsConditions`
-    fn shrines(&mut self, db: StoreId) -> Result<()> {
+    /// `doActorShrineBuffs(actor, stage)`
+    fn shrines(&mut self, db: StoreId, stage: ShrineStage) -> Result<()> {
         let effect = 1.0
             + self
                 .c
@@ -2452,6 +2527,20 @@ impl<'a> Perform<'a> {
         let lesser_accel = self.c.flag(db, None, &["LesserAccelerationShrine"])?
             && !self.c.flag(db, None, &["AccelerationShrine"])?;
         let shrines: Vec<Shrine> = vec![
+            (
+                "MassiveShrine",
+                vec![
+                    ("Life", Inc, fl(40.0), 0),
+                    ("AreaOfEffect", Inc, fl(40.0), 0),
+                ],
+            ),
+            (
+                "LesserMassiveShrine",
+                vec![
+                    ("Life", Inc, fl(20.0), 0),
+                    ("AreaOfEffect", Inc, fl(20.0), 0),
+                ],
+            ),
             (
                 "AccelerationShrine",
                 vec![
@@ -2502,13 +2591,6 @@ impl<'a> Perform<'a> {
                 ],
             ),
             (
-                "MassiveShrine",
-                vec![
-                    ("Life", Inc, fl(40.0), 0),
-                    ("AreaOfEffect", Inc, fl(40.0), 0),
-                ],
-            ),
-            (
                 "ReplenishingShrine",
                 vec![
                     ("ManaRegen", Inc, 200.0 * effect, 0),
@@ -2555,13 +2637,6 @@ impl<'a> Perform<'a> {
                 ],
             ),
             (
-                "LesserMassiveShrine",
-                vec![
-                    ("Life", Inc, fl(20.0), 0),
-                    ("AreaOfEffect", Inc, fl(20.0), 0),
-                ],
-            ),
-            (
                 "LesserReplenishingShrine",
                 vec![
                     ("ManaRegen", Inc, 100.0 * effect, 0),
@@ -2602,6 +2677,10 @@ impl<'a> Perform<'a> {
             ),
         ];
         for (flag, mods) in shrines {
+            let massive = matches!(flag, "MassiveShrine" | "LesserMassiveShrine");
+            if (stage == ShrineStage::Life && !massive) || (stage == ShrineStage::Rest && massive) {
+                continue;
+            }
             let on = if flag == "LesserAccelerationShrine" {
                 lesser_accel
             } else {
@@ -2696,6 +2775,22 @@ impl<'a> Perform<'a> {
                     },
                 );
             }
+            for k in ["LifeReservationEfficiency", "ManaReservationEfficiency"] {
+                use crate::breakdown::{Breakdown, Col};
+                b.set(
+                    k,
+                    Breakdown::table(vec![
+                        Col::new("Skill", "skillName"),
+                        Col::new("Inc/red", "inc"),
+                        Col::new("More/less", "more"),
+                        Col::new("Efficiency", "total"),
+                    ]),
+                );
+            }
+        }
+        for k in ["LifeReservationEfficiency", "ManaReservationEfficiency"] {
+            let v = self.c.inc(pdb, None, &[k, "ReservationEfficiency"])?;
+            self.c.set_out(PLAYER, k, v);
         }
         for i in 0..self.n_player {
             if self.sd_truthy(i, "requiresManaReservation")
@@ -2795,9 +2890,6 @@ impl<'a> Perform<'a> {
                 let eff_names: Vec<&str> = eff_names.iter().map(|s| s.as_str()).collect();
                 let eff = m_max(self.c.inc(list, Some(&cfg), &eff_names)?, -100.0);
                 let eff_more = self.c.more(list, Some(&cfg), &eff_names)?;
-                if name == "Mana" {
-                    self.c.actors.actors[PLAYER].mana_efficiency = Some(eff);
-                }
                 let mut flat = match self.sd(i, &format!("{name}ReservationFlatForced")) {
                     Some(v) => number(v)?,
                     None => {
@@ -2831,6 +2923,30 @@ impl<'a> Perform<'a> {
                 {
                     flat *= n + 1.0;
                     pct *= n + 1.0;
+                }
+                if self.has_bd(PLAYER) && (flat != 0.0 || pct != 0.0) {
+                    use crate::breakdown::Cell;
+                    let total = round(1.0 / ((1.0 + eff / 100.0) * eff_more), 4.0);
+                    let row = vec![
+                        (
+                            "skillName",
+                            Cell::Str(self.skill(i).active_effect.granted_effect.name.clone()),
+                        ),
+                        ("inc", sf!("%+d%%", eff).into()),
+                        (
+                            "more",
+                            if eff_more != 1.0 {
+                                format!("x {}", crate::pat::num(eff_more)).into()
+                            } else {
+                                Cell::Bool(false)
+                            },
+                        ),
+                        ("total", format!("x {}", crate::pat::num(total)).into()),
+                    ];
+                    self.bd(PLAYER)
+                        .unwrap()
+                        .existing(eff_names[0])?
+                        .push_row(row);
                 }
                 let more = resource_more * generic_more;
                 let row = |p: &Self, base: crate::breakdown::Cell, total| {
@@ -3085,6 +3201,24 @@ impl<'a> Perform<'a> {
             &["Str", "Dex", "Int"]
         };
         let table = self.requirements_table();
+        // A gem's own skill can have modifiers of its requirements
+        let mut mults = Vec::new();
+        for (_, _, _, row) in &table {
+            let skill = match *row {
+                ReqRow::Item(_) => None,
+                ReqRow::Gem(g, k) => {
+                    (0..self.n_player).find(|&i| self.skill(i).active_effect.src == Some((g, k)))
+                }
+            };
+            mults.push(match skill {
+                Some(i) => self.c.calc_mod(
+                    self.lists[i].list,
+                    Some(&self.cfg(i)),
+                    &["GlobalAttributeRequirements"],
+                )?,
+                None => req_mult,
+            });
+        }
         for &attr in attrs {
             let battr = if omni.is_some() { "Omni" } else { attr };
             let mut best = 0.0;
@@ -3094,9 +3228,9 @@ impl<'a> Perform<'a> {
             for (k, (vals, _, _, row)) in table.iter().enumerate() {
                 let Some(&v) = vals.get(attr) else { continue };
                 if v > 0.0 {
-                    let mut req = (v * req_mult).floor();
+                    let mut req = (v * mults[k]).floor();
                     if let Some(o) = omni {
-                        req = ((v * req_mult).floor() * (1.0 / (o - 1.0))).floor();
+                        req = (req * (1.0 / (o - 1.0))).floor();
                     }
                     if req > best {
                         best = req;
@@ -3397,10 +3531,6 @@ impl<'a> Perform<'a> {
             if f(self, use_flag)? {
                 let v = ov(self, &k)?.unwrap_or(out(self, &format!("{k}Max")));
                 set(self, &k, v);
-                if charge == "Endurance" && f(self, "CanGainBrineCharges")? {
-                    let v = out(self, "BrineChargesMax");
-                    set(self, "BrineCharges", v);
-                }
             }
             if f(self, convert)? {
                 let v = m_max(
@@ -3421,6 +3551,13 @@ impl<'a> Perform<'a> {
             }
             let v = m_max(out(self, &k) - out(self, &format!("{k}Min")), 0.0);
             set(self, &format!("Removable{k}"), v);
+        }
+        if f(self, "UseBrineCharges")?
+            && f(self, "CanGainBrineCharges")?
+            && !f(self, "EnduranceChargesConvertToBrutalCharges")?
+        {
+            let v = ov(self, "BrineCharges")?.unwrap_or(out(self, "BrineChargesMax"));
+            set(self, "BrineCharges", v);
         }
         for (k, flag) in [
             ("SiphoningCharges", "UseSiphoningCharges"),
@@ -3595,12 +3732,13 @@ impl<'a> Perform<'a> {
                 }
                 None => 0.0,
             };
-            if self.c.base(db, None, &["MinimumFortification"])? > 0.0 || allied_fortify > 0.0 {
+            let has_fortify = self.c.flag(db, None, &["Fortified"])?
+                || self.c.base(db, None, &["Multiplier:Fortification"])? > 0.0;
+            let minimum_fortify = self.c.base(db, None, &["MinimumFortification"])?;
+            if minimum_fortify > 0.0 || allied_fortify > 0.0 {
                 self.c.set_cond(db, "Fortified", true);
             }
-            if self.c.flag(db, None, &["Fortified"])?
-                || self.c.base(db, None, &["Multiplier:Fortification"])? > 0.0
-            {
+            if has_fortify || self.c.cond(db, "Fortified") {
                 let skill_list = main.map_or(db, |m| self.lists[m].list);
                 let skill_cfg = main.map(|m| self.cfg(m));
                 let max_stacks = m_max(
@@ -3616,23 +3754,22 @@ impl<'a> Perform<'a> {
                     if self.c.flag(db, None, &["Condition:HaveMaxFortification"])? {
                         max_stacks
                     } else {
-                        self.c.base(db, None, &["MinimumFortification"])?
+                        minimum_fortify
                     },
                     max_stacks,
                 );
+                let default_stacks = if has_fortify || allied_fortify > 0.0 {
+                    max_stacks
+                } else {
+                    min_stacks
+                };
                 let over = self.c.override_num(db, None, &["FortificationStacks"])?;
-                let stacks = m_min(over.unwrap_or(max_stacks), max_stacks);
+                let stacks = m_min(over.unwrap_or(default_stacks), max_stacks);
                 let inc_dur = self.c.inc(skill_list, None, &["FortifyDuration"])?;
                 self.c.set_out(actor, "MaximumFortification", max_stacks);
                 self.c.set_out(actor, "MinimumFortification", min_stacks);
-                self.c.set_out(
-                    actor,
-                    "RemovableFortification",
-                    m_min(
-                        max_stacks - min_stacks,
-                        over.unwrap_or(max_stacks) - min_stacks,
-                    ),
-                );
+                self.c
+                    .set_out(actor, "RemovableFortification", stacks - min_stacks);
                 self.c.set_out(actor, "FortificationStacks", stacks);
                 self.c.set_out(
                     actor,
@@ -6370,6 +6507,42 @@ impl<'a> Perform<'a> {
             }
         }
 
+        // The Guardian's extra auras
+        if let Some(g) = self.guardian.filter(|_| self.env.mode.buffs) {
+            let gdb = self.c.db(self.minions[g].actor);
+            let on_self = ["BuffEffectOnSelf", "AuraEffectOnSelf"];
+            for v in self.c.list(gdb, None, &["ExtraAura"])? {
+                let ModValue::Record(r) = &v else { continue };
+                let Some(ModValue::Mod(m)) = r.get("mod") else {
+                    continue;
+                };
+                let only_allies = r.get("onlyAllies").is_some_and(ModValue::truthy);
+                let affects_allies = !self.c.flag(gdb, None, &["SelfAurasCannotAffectAllies"])?;
+                let mut targets = Vec::new();
+                if affects_allies && !self.c.flag(pdb, None, &["AlliesAurasCannotAffectSelf"])? {
+                    targets.push(pdb);
+                }
+                if let Some((e, _, mdb, hostile)) = minion {
+                    let applies = if e == g {
+                        !only_allies
+                    } else {
+                        affects_allies
+                            && !hostile
+                            && !self.c.flag(mdb, None, &["AlliesAurasCannotAffectSelf"])?
+                    };
+                    if applies {
+                        targets.push(mdb);
+                    }
+                }
+                for db in targets {
+                    let inc = self.c.inc(db, None, &on_self)?;
+                    let more = self.c.more(db, None, &on_self)?;
+                    self.c
+                        .scale_add_list(db, std::slice::from_ref(m), (1.0 + inc / 100.0) * more);
+                }
+            }
+        }
+
         // The party members' extra auras
         let extra = self.input.party.aura.group("extraAura");
         if extra.is_some_and(|g| g.vaal.is_some()) {
@@ -6800,7 +6973,7 @@ impl<'a> Perform<'a> {
                     None => {
                         let actor = self.minions[m].actor;
                         if self.env_minion != Some(m) {
-                            self.init_minion_mod_db(m)?;
+                            self.init_minion_mod_db(m, self.guardian == Some(m))?;
                             let (list, cfg) = (self.lists[i].list, self.cfg(i));
                             self.add_minion_modifiers(list, &cfg, m)?;
                             for (_, l, _) in self.merged_buffs.0.clone() {

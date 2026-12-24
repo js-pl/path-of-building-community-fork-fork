@@ -693,7 +693,7 @@ pub fn init_mod_db(d: &SetupData, db: &mut Store, mode: BuffMode) {
             )),
     );
     db.add(
-        Mod::new("ActionSpeed", ModType::More, -10.0, Some("Base"))
+        Mod::new("ActionSpeed", ModType::Inc, -10.0, Some("Base"))
             .tag(Tag::condition("MalignantMadness"))
             .tag(Tag::other(
                 "GlobalEffect",

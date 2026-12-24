@@ -85,7 +85,8 @@ pub fn setup_tree(
     let removed = |id: u32| input.ovr.remove_granted.contains(&id);
     let mut granted_passives = BTreeSet::new();
     // Anoints and the like
-    for passive in db_list(db, "GrantedPassive")? {
+    let from_nodes = crate::mods::list::list(input.node_mods, "GrantedPassive")?;
+    for passive in db_list(db, "GrantedPassive")?.into_iter().chain(from_nodes) {
         let ModValue::Str(name) = passive else {
             continue;
         };

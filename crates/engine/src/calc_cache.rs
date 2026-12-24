@@ -219,7 +219,6 @@ impl Recalc for Recalculator<'_, '_> {
         let mut copy = crate::calc_skills::copy_active_skill(
             &ext.skill,
             &env.groups,
-            &env.skills.from_item,
             &crate::calc_skills::ActorWeapons::new(&weapons),
             data.skills,
         );

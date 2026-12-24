@@ -304,6 +304,17 @@ fn weapon_flags<'d>(
     let all_1h = weapon.get("countsAsAll1H").is_some_and(ModValue::truthy);
     for types in weapon_types {
         let has = |t: &str| types.iter().any(|x| x == t);
+        // Hide of the Vendigo replaces the weapon's type in this check
+        if let Some(ModValue::Record(using)) = weapon.get("asThoughUsing") {
+            if !using
+                .fields
+                .iter()
+                .any(|(t, v)| v.truthy() && has(t.as_str()))
+            {
+                return (None, Some(info));
+            }
+            continue;
+        }
         if !has(&typ)
             && (!all_1h
                 || ![
@@ -602,8 +613,18 @@ fn build_skill_mod_list(
             out.disable_reason = Some("Main Hand weapon is not usable with this skill".into());
         }
         if !flags.contains("forceMainHand") {
-            let (w2, w2_info) = weapon_flags(&actor_weapons[1], &weapon_types, input);
+            let (mut w2, mut w2_info) = weapon_flags(&actor_weapons[1], &weapon_types, input);
             let typ = |w: &Fields| w.get("type").cloned();
+            // The unarmed off hand (Hollow Palm Technique) attacks with the
+            // skills the main hand can use as though with another weapon
+            if w2.is_none()
+                && w1.is_some()
+                && actor_weapons[0].contains_key("asThoughUsing")
+                && typ(&actor_weapons[1]) == Some("None".into())
+                && !has_type("DualWieldOnly")
+            {
+                (w2, w2_info) = weapon_flags(&actor_weapons[1], &[], input);
+            }
             let all_1h = |w: &Fields| w.get("countsAsAll1H").is_some_and(ModValue::truthy);
             if let Some(w2f) = w2 {
                 if has_type("DualWieldRequiresDifferentTypes")

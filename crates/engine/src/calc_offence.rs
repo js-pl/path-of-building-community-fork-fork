@@ -2130,7 +2130,7 @@ impl<'a> Perform<'a> {
                     ];
                     let inc = self.c.inc(list, c, &names)?;
                     let more = self.c.more(list, c, &names)?;
-                    if inc != 0.0 && more != 1.0 {
+                    if inc != 0.0 || more != 1.0 {
                         let eff = self.c.calc_mod(
                             list,
                             c,

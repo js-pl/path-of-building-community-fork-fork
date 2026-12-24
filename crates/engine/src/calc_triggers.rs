@@ -63,6 +63,8 @@ pub(crate) struct TriggerConfig {
     pub custom_handler: Option<fn(&mut Perform) -> Result<()>>,
     /// `minimumCostPerUse`: the cost stat a source must pay per use
     pub minimum_cost: Option<(&'static str, f64)>,
+    /// `ignoreRepeats`: repeats are part of the same use of the source
+    pub ignore_repeats: bool,
     /// `sourceName`: the source's name in the breakdown
     pub source_name: Option<String>,
     /// The skill whose active effect stands for the trigger's
@@ -806,6 +808,7 @@ impl<'a> Perform<'a> {
                     trigger_chance: Some(self.c.base(pdb, None, &[chance])?),
                     trigger_name: Some(name.into()),
                     minimum_cost: Some((stat, self.c.base(pdb, None, &[min])?)),
+                    ignore_repeats: true,
                     trigger_skill_cond: Some(|_, _| true),
                     ..TriggerConfig::default()
                 }
@@ -830,6 +833,20 @@ impl<'a> Perform<'a> {
                 triggered_skill_cond: Some(|p, s| {
                     p.sd_truthy(s, "triggeredByUnique") && p.slot_match(s)
                 }),
+                ..TriggerConfig::default()
+            },
+            "temporal mirage" => TriggerConfig {
+                trigger_on_use: true,
+                trigger_skill_cond: Some(|p, s| {
+                    p.has_type(s, "Movement") && p.has_type(s, "Attack")
+                }),
+                triggered_skill_cond: Some(|p, s| p.sd_truthy(s, "triggeredByTemporalMirage")),
+                ..TriggerConfig::default()
+            },
+            "the covetous dark" => TriggerConfig {
+                ignore_repeats: true,
+                trigger_skill_cond: Some(|p, s| p.has_type(s, "Melee")),
+                triggered_skill_cond: Some(|p, s| p.sd_truthy(s, "triggeredByCovetousDark")),
                 ..TriggerConfig::default()
             },
             "seven teachings" => TriggerConfig {
@@ -1023,6 +1040,7 @@ impl<'a> Perform<'a> {
             "ghostly artillery" => TriggerConfig {
                 source_weapon: true,
                 trigger_on_use: true,
+                ignore_repeats: true,
                 trigger_skill_cond: Some(|p, s| p.has_type(s, "Attack")),
                 ..TriggerConfig::default()
             },
@@ -1490,15 +1508,15 @@ impl<'a> Perform<'a> {
         if !self.sd_truthy(main, "ignoresTickRate") && stored.is_some_and(|s| s > 1.0) {
             self.sd_set(main, "ignoresTickRate", true);
         }
-        if self.sd_truthy(main, "triggeredByManaSpent") {
-            let s = source.ok_or("attempt to index a nil value (local 'source')")?;
-            let repeats = 1.0 + self.c.base(self.lists[s].list, None, &["RepeatCount"])?;
+        if let Some(s) = source.filter(|_| config.ignore_repeats) {
+            let cfg = self.cfg(s);
+            let repeats = 1.0
+                + self
+                    .c
+                    .base(self.lists[s].list, Some(&cfg), &["RepeatCount"])?;
             trig_rate = trig_rate.map(|r| r / repeats);
             if bd && repeats > 1.0 {
-                esr_l.push(sf!(
-                    "/%d ^8(repeated attacks/casts do not count as they don't use mana)",
-                    repeats
-                ));
+                esr_l.push(sf!("/%d ^8(repeated attacks/casts do not count)", repeats));
             }
         }
         let melee_source = source.is_some_and(|s| self.has_type(s, "Melee"));
@@ -2093,7 +2111,6 @@ impl<'a> Perform<'a> {
                     crate::calc_skills::can_support(
                         &crate::calc_skills::SkillEffect::new(g.granted_effect.clone(), None, 0.0),
                         self.skill(i),
-                        &self.env.skills.from_item,
                         &self.env.groups,
                         &weapons,
                         self.input.data.skills,
@@ -2306,7 +2323,6 @@ impl<'a> Perform<'a> {
         crate::calc_skills::can_support(
             &effect,
             skill,
-            &self.env.skills.from_item,
             &self.env.groups,
             &weapons,
             self.input.data.skills,

@@ -31,38 +31,6 @@ end
 
 headless.start()
 
--- Build codes: zlib streams, as SimpleGraphic's (headless upstream has no
--- implementation)
-local ffi = require("ffi")
-ffi.cdef[[
-unsigned long compressBound(unsigned long sourceLen);
-int compress2(uint8_t *dest, unsigned long *destLen, const uint8_t *source, unsigned long sourceLen, int level);
-int uncompress(uint8_t *dest, unsigned long *destLen, const uint8_t *source, unsigned long sourceLen);
-]]
-local zlib = ffi.load("z")
-
-function Deflate(data)
-	local len = ffi.new("unsigned long[1]", zlib.compressBound(#data))
-	local buf = ffi.new("uint8_t[?]", len[0])
-	assert(zlib.compress2(buf, len, data, #data, 9) == 0, "Deflate failed")
-	return ffi.string(buf, len[0])
-end
-
-function Inflate(data)
-	local size = math.max(#data * 4, 1024)
-	while size < 2 ^ 31 do
-		local len = ffi.new("unsigned long[1]", size)
-		local buf = ffi.new("uint8_t[?]", size)
-		local r = zlib.uncompress(buf, len, data, #data)
-		if r == 0 then
-			return ffi.string(buf, len[0])
-		elseif r ~= -5 then -- Z_BUF_ERROR: the buffer is too small
-			return nil
-		end
-		size = size * 4
-	end
-end
-
 local api = dofile(oracleDir .. "/api.lua")
 local first = api.handle('{"cmd":"newBuild"}')
 assert(first:match('^{"ok"'), "newBuild failed: " .. first)

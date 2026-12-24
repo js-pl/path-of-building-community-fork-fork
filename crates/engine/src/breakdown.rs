@@ -569,6 +569,8 @@ pub struct EffMult<'a> {
     pub use_res: bool,
     pub invert_chance: Option<f64>,
     pub effective_resist: Option<f64>,
+    /// The inverted resistance before penetration
+    pub inverted_resist: f64,
 }
 
 /// `breakdown.effMult(...)`
@@ -593,8 +595,13 @@ pub fn eff_mult(a: EffMult) -> Vec<String> {
                 a.resist - a.pen
             ));
             out.push(sf!(
-                "%g%% ^8(inverted hit after penetration)",
-                -a.resist - a.pen
+                "%g%% ^8(inverted hit after penetration%s)",
+                a.inverted_resist - a.pen,
+                if a.inverted_resist != -a.resist {
+                    ", capped at 100% resistance"
+                } else {
+                    ""
+                }
             ));
             out.push(sf!(
                 "= %g%% ^8(weighted average from %.0f%% inversion chance)",

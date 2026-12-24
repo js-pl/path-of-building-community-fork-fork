@@ -860,6 +860,7 @@ impl<'a> Perform<'a> {
                         use_res: true,
                         invert_chance: None,
                         effective_resist: None,
+                        inverted_resist: 0.0,
                     });
                     self.bd(o.actor).unwrap().set_lines("BleedEffMult", l);
                 }
@@ -1724,10 +1725,10 @@ impl<'a> Perform<'a> {
             self.set_po(o, "ChillDurationMod", (1.0 + inc_d / 100.0) * more_d);
             let chill = &self.data().non_damaging_ailment["Chill"];
             let (max, default) = (chill.max, chill.default.unwrap_or(f64::NAN));
-            let max = self
-                .c
-                .override_num(list, None, &["ChillMax"])?
-                .unwrap_or(max);
+            let max = match self.c.override_num(list, None, &["ChillMax"])? {
+                Some(v) => v,
+                None => max + self.c.base(list, None, &["ChillMax"])?,
+            };
             let source = m_min(max, (default * effect).floor());
             self.set_po(o, "ChillSourceEffect", source);
             if let Some(b) = self.bd(o.actor) {

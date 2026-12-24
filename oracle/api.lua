@@ -659,7 +659,10 @@ local function plainOutput(v, key)
 	end
 	local out = { }
 	for k, x in pairs(v) do
-		out[k] = plainOutput(x, k)
+		-- As json.lua: the active skill object of a gem's requirement
+		if k ~= "sourceSkill" then
+			out[k] = plainOutput(x, k)
+		end
 	end
 	return out
 end

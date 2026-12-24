@@ -831,6 +831,7 @@ impl TypedSession<'_> {
                             .item
                             .and_then(|id| tab.item(id))
                             .is_some_and(|it| it.armour_data.is_some())
+                            && slots[i].base > 0.0
                     })
                     .collect()
             } else {

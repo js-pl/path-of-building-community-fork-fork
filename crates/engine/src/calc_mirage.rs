@@ -449,11 +449,14 @@ impl<'a> Perform<'a> {
         if self.sd_truthy(main, "triggeredBySacredWisps") {
             let mut chance = None;
             let mut count = None;
+            let mut summoned = None;
             for k in 0..self.n_player {
                 if self.skill_name(k) == "Summon Sacred Wisps" {
                     let l = self.lists[k].list;
                     chance = Some(self.c.base(l, Some(&cfg), &["SacredWispsChance"])?);
                     count = Some(self.c.base(l, Some(&cfg), &["SacredWispsMaxCount"])?);
+                    let own = self.cfg(k);
+                    summoned = Some(2.0 + self.c.base(l, Some(&own), &["SacredWispsSummoned"])?);
                     break;
                 }
             }
@@ -470,7 +473,10 @@ impl<'a> Perform<'a> {
             let mods = self.mods_mut(main);
             if mods.info_message.is_none() {
                 let n = count.map_or("nil".into(), crate::pat::num);
-                mods.info_message = Some(format!("{n} Sacred Wisps using {name}"));
+                let summoned = crate::pat::num(summoned.unwrap_or(f64::NAN));
+                mods.info_message = Some(format!(
+                    "{n} Sacred Wisps using {name} ({summoned} summoned per trigger)"
+                ));
             }
             self.mirage = Some(Mirage {
                 name: name.clone(),

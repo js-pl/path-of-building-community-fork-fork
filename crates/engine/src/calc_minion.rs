@@ -226,7 +226,6 @@ impl<'a> Perform<'a> {
                 let mut skill = crate::calc_skills::create_minion_skill(
                     effect,
                     self.skill(i),
-                    &self.env.skills.from_item,
                     &weapons,
                     skill_data,
                 );
@@ -321,8 +320,9 @@ impl<'a> Perform<'a> {
     }
 
     /// `initMinionModDB(env, activeSkill, output)`: the minion's base mods,
-    /// its data's and skill's, and the items it uses
-    pub(crate) fn init_minion_mod_db(&mut self, m: usize) -> Result<()> {
+    /// its data's and skill's, and the items it uses unless they are
+    /// already in its database
+    pub(crate) fn init_minion_mod_db(&mut self, m: usize, items_loaded: bool) -> Result<()> {
         let pdb = self.pdb();
         let (i, actor) = (self.minions[m].skill, self.minions[m].actor);
         let minion = self.minions[m].minion.clone();
@@ -347,14 +347,15 @@ impl<'a> Perform<'a> {
         }
         self.c.add(db, src("Life", Base, life.floor(), "Base"));
         if let Some(es) = num("energyShield") {
-            let table = if minion.hostile {
+            let table = if minion.hostile || self.has_flag(i, "spectre") {
                 minion.life_table
             } else {
                 "monsterAllyLifeTable"
             };
-            let mut es = self.level_table(table, level).unwrap_or(f64::NAN)
-                * num("life").unwrap_or(f64::NAN)
-                * es;
+            let mut es = (self.level_table(table, level).unwrap_or(f64::NAN)
+                * num("life").unwrap_or(f64::NAN))
+            .floor()
+                * (es * (self.data().game_constant("EnergyShieldRatioOfLife") / 100.0));
             if minion.hostile {
                 es *= map_mult;
             }
@@ -558,41 +559,8 @@ impl<'a> Perform<'a> {
             let w = player_item(self, "Weapon 1").ok_or("no main hand weapon")?;
             self.c.add_list(db, &slot_mods(w, 0));
         }
-        if minion.item_set.is_some() || minion.uses.is_some() {
-            let uses = minion.uses.clone().unwrap_or_default();
-            let tab = self.input.tab;
-            let set = minion
-                .item_set
-                .and_then(|id| tab.item_sets.get(&(id as i64)));
-            for slot in &tab.ordered_slots {
-                if !uses.contains(&slot.slot_name) {
-                    continue;
-                }
-                let item_id = match set {
-                    Some(set) => {
-                        let name = if slot.weapon_set == Some(1) && set.use_second_weapon_set {
-                            format!("{} Swap", slot.slot_name)
-                        } else {
-                            slot.slot_name.clone()
-                        };
-                        set.slots.get(&name).map(|s| s.sel_item_id)
-                    }
-                    None => self.c.actors.actors[PLAYER]
-                        .item_list
-                        .get(&slot.slot_name)
-                        .copied(),
-                };
-                let Some(id) = item_id else { continue };
-                let Some(item) = tab.item(id) else { continue };
-                self.c.actors.actors[actor]
-                    .item_list
-                    .insert(slot.slot_name.clone(), id);
-                let mods = match &item.mod_list {
-                    Some(l) => l.clone(),
-                    None => slot_mods(item, slot.slot_num.unwrap_or(1.0) as usize - 1),
-                };
-                self.c.add_list(db, &mods);
-            }
+        if !items_loaded {
+            self.add_minion_items(m);
         }
         let str_added = self.c.base(pdb, None, &["StrengthAddedToMinions"])?;
         if str_added > 0.0 {
@@ -602,12 +570,67 @@ impl<'a> Perform<'a> {
         Ok(())
     }
 
+    /// `addMinionItems(env, minion)`
+    pub(crate) fn add_minion_items(&mut self, m: usize) {
+        let actor = self.minions[m].actor;
+        let db = self.c.db(actor);
+        let minion = &self.minions[m].minion;
+        let Some(uses) = minion.uses.clone() else {
+            return;
+        };
+        let tab = self.input.tab;
+        let set = minion
+            .item_set
+            .and_then(|id| tab.item_sets.get(&(id as i64)));
+        for slot in &tab.ordered_slots {
+            if !uses.contains(&slot.slot_name) {
+                continue;
+            }
+            let mut name = slot.slot_name.clone();
+            let item_id = match set {
+                Some(set) => {
+                    if slot.weapon_set == Some(1) && set.use_second_weapon_set {
+                        name.push_str(" Swap");
+                    }
+                    set.slots.get(&name).map(|s| s.sel_item_id)
+                }
+                None => self.c.actors.actors[PLAYER].item_list.get(&name).copied(),
+            };
+            let Some(id) = item_id else { continue };
+            let Some(item) = tab.item(id) else { continue };
+            let mods = match &item.mod_list {
+                Some(l) => l.clone(),
+                None => item
+                    .slot_mod_list
+                    .as_ref()
+                    .and_then(|l| l.get(slot.slot_num.unwrap_or(1.0) as usize - 1))
+                    .cloned()
+                    .unwrap_or_default(),
+            };
+            self.c.actors.actors[actor].item_list.insert(name, id);
+            self.c.add_list(db, &mods);
+        }
+    }
+
     /// `calcs.defence`, `calcs.buildDefenceEstimations`, `calcs.triggers`
     /// and `calcs.offence` of `env.minion`, after the player's
     pub fn minion_calcs(&mut self) -> Result<()> {
         let Some(actor) = self.minion_actor() else {
             return Ok(());
         };
+        let pdb = self.pdb();
+        if self
+            .c
+            .flag(pdb, None, &["MinionsGainYourSpellSuppressionChance"])?
+        {
+            let v = self
+                .c
+                .out(PLAYER, "SpellSuppressionChance")
+                .unwrap_or(f64::NAN);
+            let db = self.c.db(actor);
+            self.c
+                .add(db, src("SpellSuppressionChance", Base, v, "Player"));
+        }
         self.defence(actor)?;
         self.defence_estimations(actor)?;
         self.triggers(actor)?;

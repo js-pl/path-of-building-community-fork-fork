@@ -494,6 +494,16 @@ fn apply_special(val: &mut [(f64, f64, &'static str)], k: &str, v: usize) -> Res
         "display_indexable_non_active_support" => {
             return Err("a support's name by its index (Data.PearlSupports)".into());
         }
+        "atlas_exile_citadel_index"
+        | "elder_guardian_index"
+        | "fishing_hook_type"
+        | "fishing_lure_type"
+        | "minion_doubling_type"
+        | "passive_jewel_radius"
+        | "pelagic_pearl_slot"
+        | "shaper_apparition_ability" => {
+            return Err("a value's name (Data.StatDescriptionFormatters)".into());
+        }
         // `reminderstring`, `canonical_line`, ...: nothing; an unknown
         // function only prints a message
         _ => {}
