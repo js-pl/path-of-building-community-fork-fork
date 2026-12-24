@@ -8409,3 +8409,146 @@ fn loadouts_are_duplicated() {
     opens_in_upstream(&mut d, &mut s, &names, "older tree", &mut out);
     assert!(out.is_empty(), "{}", out.join("\n"));
 }
+
+/// Comparing with another loadout, ours: the views are those upstream's
+/// Compare tab shows of the build saved with that loadout open, and follow
+/// the edits of the build
+#[test]
+fn loadouts_are_compared() {
+    let data = data();
+    let oracle = session();
+    let mut out = Vec::new();
+    for id in ["gen-0001", "gen-0013"] {
+        let s = &mut session::Dispatcher::typed(data);
+        ask(s, json!({"cmd": "loadXml", "xml": corpus_build(id)}));
+        let duplicate = json!({"cmd": "control", "path": "build.duplicateLoadout", "click": true});
+        ask(s, duplicate);
+        ask(
+            s,
+            json!({"cmd": "control", "path": "popup.edit", "text": "Mapping"}),
+        );
+        ask(s, json!({"cmd": "popupButton", "name": "save"}));
+        // Of its own: another main skill's groups, an item less, options
+        ask(s, json!({"cmd": "removeSocketGroup", "index": 2}));
+        ask(
+            s,
+            json!({"cmd": "equipItem", "slot": "Body Armour", "id": 0}),
+        );
+        ask(
+            s,
+            json!({"cmd": "control", "path": "config.enemyIsBoss", "sel": 1}),
+        );
+        choose_loadout(s, "Default");
+        let was = loadout_views(s);
+        ask(s, json!({"cmd": "compareLoadout", "name": "Mapping"}));
+        let views = |s: &mut session::Dispatcher, label: &str, out: &mut Vec<String>| {
+            // The same comparison upstream makes: both files saved from the
+            // build, one with each loadout open
+            let saved =
+                |s: &mut session::Dispatcher| ask(s, json!({"cmd": "saveXml"}))["xml"].clone();
+            let mine = saved(s);
+            let own = loadouts(s).1.unwrap();
+            let mut copy = session::Dispatcher::typed(data);
+            ask(&mut copy, json!({"cmd": "loadXml", "xml": mine}));
+            choose_loadout(&mut copy, "Mapping");
+            let theirs = saved(&mut copy);
+            for r in [
+                json!({"cmd": "loadXml", "xml": mine}),
+                json!({"cmd": "compareImport", "xml": theirs, "label": "Loadout: Mapping"}),
+            ] {
+                let tr = answer(oracle.request(&r.to_string()), "oracle");
+                assert!(tr.get("error").is_none(), "{label}: {tr}");
+            }
+            for r in [
+                json!({"cmd": "compareSummary"}),
+                json!({"cmd": "compareSkills"}),
+                json!({"cmd": "compareItems"}),
+                json!({"cmd": "compareConfig"}),
+                json!({"cmd": "compareCalcs", "onlyDifferences": true}),
+                json!({"cmd": "treeState", "compare": true}),
+            ] {
+                let typed = answer(s.request(&r.to_string()), "typed");
+                assert!(typed.get("error").is_none(), "{id} {label} {r}: {typed}");
+                let tr = answer(oracle.request(&r.to_string()), "oracle");
+                diff(&typed, &tr, &format!("{id} {label} {r}"), out);
+            }
+            let c = ask(s, json!({"cmd": "compare"}));
+            assert_eq!(c["loadout"], json!({"mine": own, "theirs": "Mapping"}));
+            assert_eq!(c["builds"], json!(["Loadout: Mapping"]));
+            assert!(c["controls"].get("compare.compareItemSetSelect").is_none());
+        };
+        views(s, "compared", &mut out);
+        same(&loadout_views(s), &was, "comparing changes nothing", id);
+        // The loadout changed elsewhere, then the build's level
+        choose_loadout(s, "Mapping");
+        ask(s, json!({"cmd": "equipItem", "slot": "Helmet", "id": 0}));
+        choose_loadout(s, "Default");
+        ask(
+            s,
+            json!({"cmd": "control", "path": "build.characterLevel", "text": "70"}),
+        );
+        views(s, "edited", &mut out);
+        // Its skill selectors stay as chosen
+        let main = |s: &mut session::Dispatcher| {
+            ask(s, json!({"cmd": "compare"}))["controls"]["compare.cmpSocketGroup"]["sel"].clone()
+        };
+        let pick = |i: u32| json!({"cmd": "control", "path": "compare.cmpSocketGroup", "sel": i});
+        for i in [2, 1, 2] {
+            ask(s, pick(i));
+        }
+        assert_eq!(main(s), 2);
+        ask(
+            s,
+            json!({"cmd": "control", "path": "build.characterLevel", "text": "71"}),
+        );
+        assert_eq!(main(s), 2, "{id}");
+        // Changing it here is refused
+        for r in [
+            json!({"cmd": "control", "path": "compare.cfg_c_enemyIsBoss", "sel": 2}),
+            json!({"cmd": "control", "path": "compare.compareSpecSelect", "sel": 1}),
+            json!({"cmd": "clickNode", "id": 1, "compare": true}),
+        ] {
+            let v = answer(s.request(&r.to_string()), "typed");
+            let e = v["error"].as_str().unwrap_or_default();
+            assert!(e.contains("switch to the loadout 'Mapping'"), "{r}: {v}");
+        }
+        // Its item is worn here as the same one
+        let items = |s: &mut session::Dispatcher| {
+            let i = ask(s, json!({"cmd": "items"}));
+            i["items"].as_array().unwrap().len()
+        };
+        let n = items(s);
+        ask(s, json!({"cmd": "equipItem", "slot": "Boots", "id": 0}));
+        ask(
+            s,
+            json!({"cmd": "compareCopyItem", "slot": "Boots", "use": true}),
+        );
+        assert_eq!(items(s), n);
+        same(&loadout_views(s)[..1], &was[..1], "the boots back on", id);
+        // Compared once; gone with its name
+        ask(s, json!({"cmd": "compareLoadout", "name": "Mapping"}));
+        assert_eq!(
+            ask(s, json!({"cmd": "compare"}))["builds"],
+            json!(["Loadout: Mapping"])
+        );
+        let xml = ask(s, json!({"cmd": "saveXml"}))["xml"].clone();
+        let xml = xml.as_str().unwrap().replace("\"Mapping\"", "\"Bossing\"");
+        ask(
+            s,
+            json!({"cmd": "loadXml", "xml": xml, "keepCompare": true}),
+        );
+        assert_eq!(ask(s, json!({"cmd": "compare"}))["builds"], json!([]));
+        let r = json!({"cmd": "compareLoadout", "name": "Mapping"}).to_string();
+        let v = answer(s.request(&r), "typed");
+        assert!(
+            v["error"].as_str().unwrap().contains("no loadout Mapping"),
+            "{v}"
+        );
+    }
+    assert!(
+        out.is_empty(),
+        "{} differ\n{}",
+        out.len(),
+        out[..out.len().min(40)].join("\n")
+    );
+}
