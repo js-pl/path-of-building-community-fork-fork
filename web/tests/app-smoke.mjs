@@ -359,6 +359,7 @@ async function loadouts(page, touch) {
     await loadout(page, name);
     await page.waitForFunction(([t, same]) => (document.querySelector(".points").textContent === t) === same, [used, name === own]);
   }
+<<<<<<< HEAD
   // A copy of it, which says what it copies
   await drop.selectOption({ label: "Duplicate..." });
   const copy = page.getByRole("dialog", { name: "Duplicate Loadout" });
@@ -367,6 +368,8 @@ async function loadouts(page, touch) {
   await press(copy.getByRole("button", { name: "Save" }));
   await copy.waitFor({ state: "detached" });
   await loadout(page, "Bossing copy");
+=======
+>>>>>>> origin/main
 }
 
 // Manage Spectres at the minion's choice: one searched, added and chosen

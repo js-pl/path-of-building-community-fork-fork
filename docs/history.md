@@ -6,6 +6,9 @@ an agent edits a build directly, so nothing it does may lose one, and the
 history comes before any verb that changes a build. It is built as
 `crates/history` and stands alone: XML in, versions out, no session.
 
+A review of it, whose proposals the owner accepted, says what comes next
+and why: [history-review.md](history-review.md).
+
 ## Decided
 
 - **The installed git.** The history is written by running the git the
@@ -41,6 +44,12 @@ history comes before any verb that changes a build. It is built as
   without another, before any agent step, and on close or drop.
 - **The history only grows.** Nothing resets, rebases or force-pushes.
   `restore` commits the old version on top, so a restore can be undone too.
+- **One writer.** `pob host` locks `host.lock` in its builds directory
+  (`host::lock`, an operating system lock, gone with its process even
+  after a crash), so a second host on it stops with a message, whatever
+  its socket. `pob history <dir> commit` and `restore` take the same lock
+  and refuse while a host has the directory. Two PCs on one synced folder
+  aren't covered by it.
 - **Backup.** `push(remote)` pushes `main` to a URL, a path or a remote's
   name, never forced. Off unless the caller asks for it.
 
