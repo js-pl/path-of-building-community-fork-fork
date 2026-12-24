@@ -2437,6 +2437,29 @@ impl Item {
         base.is_some_and(|b| b.sub_type.as_deref() == Some("Blightcore"))
     }
 
+    /// `ItemsTab:getAnoint(item)`: the names of the nodes the item allocates,
+    /// or grows, lowercase, for a Putrid Seed
+    pub fn anoints(&self) -> Vec<String> {
+        let blightcore = self.is_blightcore();
+        [
+            &self.enchant_mod_lines,
+            &self.scourge_mod_lines,
+            &self.implicit_mod_lines,
+            &self.explicit_mod_lines,
+            &self.crucible_mod_lines,
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            if let Some((start, _)) = crate::pat::find(&m.line, "Allocates ([a-zA-Z ]+)") {
+                return Some(m.line[start + "Allocates ".len()..].to_string());
+            }
+            let line = blightcore.then(|| crate::pat::lower(&m.line))?;
+            capture(&line, "^1 added passive skill is (.+)$")
+        })
+        .collect()
+    }
+
     /// Applies the mod magnitude lines to the lines they scale
     fn apply_mod_magnitudes(&mut self, ctx: &ItemContext) -> Result<()> {
         for mm in self.mod_magnitude_mods.clone() {

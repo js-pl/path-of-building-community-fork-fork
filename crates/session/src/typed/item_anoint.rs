@@ -13,7 +13,7 @@ use engine::calculator::MiscCalculator;
 use engine::compare;
 use engine::item::{Item, ModLine};
 use engine::parallel::Threads;
-use engine::pat::{capture, gsub, is_match, lower, match_or_pattern};
+use engine::pat::{gsub, is_match, lower, match_or_pattern};
 use engine::power::{PowerStat, mod_key, power_stats};
 use engine::tree::Node;
 use serde_json::{Value as J, json};
@@ -44,31 +44,6 @@ pub struct AnointPopup {
     list: Vec<u32>,
     /// `selValue`: the selected notable
     sel: Option<u32>,
-}
-
-/// `ItemsTab:getAnoint(item)`: the names of the nodes the item allocates,
-/// or grows, lowercase, for a Putrid Seed
-pub(super) fn anoints(item: &Item) -> Vec<String> {
-    let mut out = Vec::new();
-    let blightcore = item.is_blightcore();
-    for list in [
-        &item.enchant_mod_lines,
-        &item.scourge_mod_lines,
-        &item.implicit_mod_lines,
-        &item.explicit_mod_lines,
-        &item.crucible_mod_lines,
-    ] {
-        for m in list {
-            if let Some((start, _)) = engine::pat::find(&m.line, "Allocates ([a-zA-Z ]+)") {
-                out.push(m.line[start + "Allocates ".len()..].to_string());
-            } else if blightcore
-                && let Some(name) = capture(&lower(&m.line), "^1 added passive skill is (.+)$")
-            {
-                out.push(name);
-            }
-        }
-    }
-    out
 }
 
 impl<'d> TypedSession<'d> {
@@ -259,7 +234,11 @@ impl<'d> TypedSession<'d> {
         let save = match self.anoint_node(p) {
             Some(node) => format!("Anoint {}", node.dn),
             None => {
-                let current = self.display_item.as_ref().map(anoints).unwrap_or_default();
+                let current = self
+                    .display_item
+                    .as_ref()
+                    .map(Item::anoints)
+                    .unwrap_or_default();
                 match current.get(p.slot.wrapping_sub(1)) {
                     Some(name) => format!("Remove {name}"),
                     None => "No Anoint".to_string(),
@@ -328,7 +307,7 @@ impl<'d> TypedSession<'d> {
                     );
                     return Ok(());
                 }
-                if anoints(display).iter().any(|a| *a == *n.dn) {
+                if display.anoints().iter().any(|a| *a == *n.dn) {
                     tip.add_line(
                         14.0,
                         &format!(
