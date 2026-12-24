@@ -136,7 +136,12 @@ end
 -- time by key, one of the orders `pairs` gives (upstream weighs the first
 -- of the entries sharing a trade mod id in `pairs` order, which LuaJIT
 -- seeds per process). The weights are sorted by trade mod id
--- (crates/equivalence/tests/mod_weights.rs)
+-- (crates/equivalence/tests/mod_weights.rs). With `query`, the options of
+-- the search itself (`listed`, its index in the popup's list, and
+-- `includeMirrored`, `maxPrice`, `maxPriceType`, `maxLevel`, `sockets`,
+-- `links`, `includeAllWEMods`, `requiredMods`, `blockedMods`), a case also
+-- answers `FinishQuery`'s search: `query`, its JSON as the link has it, and
+-- `queryError`, or `queryFailed` with upstream's own error
 local function oracleModWeights(req)
 	local ok, res = pcall(function()
 		loadBuildFromXML(req.xml, req.id or "weights")
@@ -178,6 +183,9 @@ local function oracleModWeights(req)
 					jewelType = c.jewelType,
 					special = c.special and { itemName = c.special },
 				}
+				for k, v in pairs(c.query or { }) do
+					options[k] = v
+				end
 				local slot = c.slot and build.itemsTab.slots[c.slot]
 				assert(slot or not c.slot, "no slot " .. tostring(c.slot))
 				gen.calcContext = { }
@@ -192,13 +200,50 @@ local function oracleModWeights(req)
 					end
 				end
 				gen.calcContext.co = nil
-				table.sort(gen.modWeights, function(a, b)
+				-- `FinishQuery` adds and sorts
+				local weights = { unpack(gen.modWeights) }
+				local query, queryError, queryFailed
+				if c.query then
+					gen.tradeTypeIndex = c.query.listed
+					gen.requesterCallback = function(_, queryTable, err)
+						query, queryError = dkjson.encode(queryTable), err
+					end
+					-- The Watcher's Eye mods by key too
+					local addMoreWEMods = gen.addMoreWEMods
+					gen.addMoreWEMods = function(self)
+						local luaPairs = pairs
+						pairs = function(t)
+							local keys = { }
+							for k in luaPairs(t) do
+								keys[#keys + 1] = k
+							end
+							table.sort(keys)
+							local i = 0
+							return function()
+								i = i + 1
+								return keys[i], t[keys[i]]
+							end
+						end
+						local okAdd, err = pcall(addMoreWEMods, self)
+						pairs = luaPairs
+						assert(okAdd, err)
+					end
+					local okQuery, err = pcall(gen.FinishQuery, gen)
+					gen.addMoreWEMods = nil
+					if not okQuery then
+						queryFailed = tostring(err)
+					end
+				end
+				table.sort(weights, function(a, b)
 					return a.tradeModId < b.tradeModId
 				end)
 				return {
 					category = gen.calcContext.itemCategory,
 					baseStatValue = gen.calcContext.baseStatValue,
-					weights = gen.modWeights,
+					weights = weights,
+					query = query,
+					queryError = queryError,
+					queryFailed = queryFailed,
 				}
 			end)
 			answer.cases[i] = okCase and result or { error = tostring(result) }

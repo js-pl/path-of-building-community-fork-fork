@@ -58,6 +58,7 @@ pub mod spec;
 pub mod spec_cluster;
 pub mod stat_describer;
 pub mod timeless;
+pub mod trade_query;
 pub mod tree;
 pub mod xml;
 

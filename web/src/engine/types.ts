@@ -141,6 +141,20 @@ export type Items = {
   activeItemSet: number;
 };
 
+type Named = { id: string; label: string };
+
+export type TradeOptions = {
+  listed: Named[];
+  currencies: Named[];
+  realms: Named[];
+  stats: { stat: string; label: string }[];
+  statWeights: { stat: string; weight: number }[];
+};
+
+export type TradeStat = { line: string; weight: number; gain: number; tradeId: string };
+
+export type TradeLink = { url: string; minWeight: number; stats: TradeStat[]; leftOut: TradeStat[] };
+
 export type ConfigVar = Control & { var: string; value: unknown };
 
 export type Config = {
