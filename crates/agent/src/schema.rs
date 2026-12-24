@@ -81,7 +81,7 @@ fn constraints() -> J {
     json!({
         "type": "array",
         "maxItems": 30,
-        "description": "hard constraints: \"res_capped\", \"requirements\", \"reservation\", \"no_new_warnings\", {\"stat\": \"Life\", \"min\": 5000}, {\"stat\": ..., \"max\": ...}, {\"keep\": \"TotalEHP\"} (no lower than now), {\"points\": 5} (at most 5 more passive points), \"keystones\" (those allocated now kept), {\"keystone\": \"Iron Reflexes\"} (allocated)",
+        "description": "hard constraints: \"res_capped\", \"requirements\", \"reservation\", \"no_new_warnings\", {\"stat\": \"Life\", \"min\": 5000}, {\"stat\": ..., \"max\": ...}, {\"keep\": \"TotalEHP\"} (no lower than now), {\"points\": 5} (at most 5 more passive points), \"keystones\" (those allocated now kept), {\"keystone\": \"Iron Reflexes\"} (allocated), \"immunities\" (those the build has now kept), {\"immune\": \"Freeze\"} (an ailment, Stun, Curse, CorruptedBlood, ...: 100% to avoid it)",
         "items": { "type": ["string", "object"] },
     })
 }
