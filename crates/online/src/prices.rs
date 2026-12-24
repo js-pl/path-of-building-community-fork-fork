@@ -8,7 +8,7 @@
 //! of its own, and works from what it has when it can't. [`rates`] makes
 //! prices of the hours.
 
-use crate::ggg::{Endpoints, Ggg, Refusal};
+use crate::ggg::{Ggg, Refusal};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as J, json};
 use std::collections::{BTreeMap, HashMap};
@@ -608,11 +608,6 @@ fn fetch(ggg: &Ggg, hour: i64) -> Got {
         eprintln!("pob host: the prices: {e}");
         Refusal::Unread(e)
     })
-}
-
-/// Prices from the public API, for `contact`
-pub fn source(contact: &str) -> Result<Arc<Ggg>, String> {
-    Ggg::new(Endpoints::default(), contact).map(Arc::new)
 }
 
 #[cfg(test)]

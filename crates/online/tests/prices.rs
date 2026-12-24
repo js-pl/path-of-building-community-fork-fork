@@ -45,7 +45,7 @@ fn exchange(a: &Asked) -> Reply {
 }
 
 fn on(p: &mut Prices, port: u16) {
-    let ggg = Ggg::new(Endpoints::fake(port), "me@example.org").unwrap();
+    let ggg = Ggg::new(Endpoints::fake(port), "me@example.org", None).unwrap();
     p.set(Some(Arc::new(ggg)));
 }
 

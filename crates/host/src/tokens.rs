@@ -13,6 +13,7 @@
 //! ```
 
 use agent::Grant;
+pub use online::random;
 use serde_json::{Value as J, json};
 use std::path::{Path, PathBuf};
 
@@ -94,16 +95,6 @@ fn hex(bytes: &[u8]) -> String {
 
 fn sha256(s: &str) -> String {
     hex(ring::digest::digest(&ring::digest::SHA256, s.as_bytes()).as_ref())
-}
-
-/// `n` random bytes from the system
-pub fn random(n: usize) -> Result<Vec<u8>, String> {
-    use ring::rand::SecureRandom;
-    let mut buf = vec![0; n];
-    ring::rand::SystemRandom::new()
-        .fill(&mut buf)
-        .map_err(|_| "no randomness from the system".to_string())?;
-    Ok(buf)
 }
 
 /// The tokens file

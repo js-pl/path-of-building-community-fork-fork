@@ -718,7 +718,7 @@ fn serve_host(
         h.set_prices_dir(d.join("prices"));
     }
     if let Err(e) = h.set_online(online) {
-        eprintln!("pob host: no currency prices: {e}");
+        eprintln!("pob host: nothing is asked of GGG: {e}");
     }
     stop_on_signal(msgs.clone());
     if let Some(w) = web {

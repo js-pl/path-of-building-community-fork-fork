@@ -6,6 +6,20 @@ use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// A value for a query, a form or one part of a path: everything but the
+/// unreserved characters in percent signs
+pub fn encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// What a client allows
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -75,6 +89,20 @@ impl Client {
             r = r.header(*k, *v);
         }
         self.read(r.call())
+    }
+
+    /// Sends a form
+    pub fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<Answer, String> {
+        let body: Vec<String> = form
+            .iter()
+            .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+            .collect();
+        self.read(
+            self.agent
+                .post(url)
+                .content_type("application/x-www-form-urlencoded")
+                .send(body.join("&")),
+        )
     }
 
     fn read(

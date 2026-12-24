@@ -16,6 +16,7 @@
 use crate::http::{Request, Response, finish, read_request, reason, write_response};
 use crate::ui::Msg;
 use crate::ws::{self, Message, Out};
+use online::same;
 use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -52,15 +53,6 @@ pub fn new_key() -> Result<String, String> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect())
-}
-
-/// Equal, in time that doesn't depend on where they differ
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len()
-        && a.bytes()
-            .zip(b.bytes())
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-            == 0
 }
 
 fn content_type(path: &Path) -> &'static str {

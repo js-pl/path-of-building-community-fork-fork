@@ -16,6 +16,7 @@
 //! ← {"event": "commit", "build": "RF", "version": 4, "name": "2b3c4d5e6f"}   your edits were committed: another name
 //! ← {"event": "history", "build": "RF", "error": "git ...: ..."}   the history fails (`null`: works again)
 //! ← {"event": "prices"}   newer currency prices came, or why none did: `prices` has them
+//! ← {"event": "login"}    the login with GGG changed: `loginState` has it
 //! ```
 //!
 //! On connecting, a client is sent `{"event": "hello", ...}` with the
@@ -31,6 +32,8 @@ use crate::store::{AGENTS_DIR, Page};
 use crate::ws::Out;
 use agent::engine::{OPENS_A_BUILD, committed_json, event_json};
 use agent::{Agent, BuildId, Owner, Store};
+use online::ggg::{Endpoints, Ggg};
+use online::login::{Character, Later, Login};
 use online::prices::Prices;
 use serde_json::{Value as J, json};
 use session::Dispatcher;
@@ -38,7 +41,7 @@ use session::typed::TypedData;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// What the engine thread is asked
@@ -109,6 +112,27 @@ pub struct Host<'d> {
     pub settings: Option<std::path::PathBuf>,
     /// The currency prices, shared with the agents' verb
     prices: Rc<RefCell<Prices>>,
+    /// The user's login with GGG, which only the UI reaches: no verb and
+    /// no admin request does
+    login: Login,
+    /// Who asks GGG, by contact and client id
+    api: Option<((String, String), Arc<Ggg>)>,
+    /// The clients' requests that wait for GGG
+    asked: Vec<Asked>,
+}
+
+/// A client's request that is answered once GGG has
+struct Asked {
+    client: u64,
+    id: J,
+    then: Then,
+}
+
+enum Then {
+    /// The account's characters
+    List(Later<Vec<Character>>),
+    /// A character for the build shown when it was asked for
+    Import(BuildId, Later<String>),
 }
 
 type R<T> = Result<T, String>;
@@ -155,6 +179,9 @@ impl<'d> Host<'d> {
             backup,
             agent,
             prices,
+            login: Login::default(),
+            api: None,
+            asked: Vec::new(),
             data,
             clients: BTreeMap::new(),
             active: None,
@@ -169,8 +196,9 @@ impl<'d> Host<'d> {
     /// when they have waited long enough
     pub fn run(&mut self, msgs: mpsc::Receiver<Msg>) {
         loop {
-            // Soon when calls wait for a search job's answer
-            let wait = if self.agent.waiting() { 20 } else { 500 };
+            // Soon when calls wait for a search job's answer, or GGG's
+            let soon = self.agent.waiting() || !self.asked.is_empty();
+            let wait = if soon { 20 } else { 500 };
             match msgs.recv_timeout(Duration::from_millis(wait)) {
                 Ok(Msg::Stop) => break,
                 Ok(m) => self.handle(m),
@@ -184,6 +212,7 @@ impl<'d> Host<'d> {
             self.broadcast();
             self.poll_backup();
             self.poll_prices();
+            self.poll_login();
         }
         self.agent.store_mut().close();
         // The commits just made too
@@ -204,20 +233,83 @@ impl<'d> Host<'d> {
         *self.prices.borrow_mut() = Prices::new(dir);
     }
 
-    /// Asks GGG for what the settings say from now on, which is nothing
-    /// without a contact
+    /// Asks GGG for what the settings say from now on: nothing without a
+    /// contact. Another contact or client id ends the login there was.
     pub fn set_online(&mut self, s: &settings::OnlineSettings) -> R<()> {
-        self.prices.borrow_mut().set(None);
-        if s.prices {
-            let source = online::prices::source(&s.contact)?;
-            self.prices.borrow_mut().set(Some(source));
-        }
+        let id = Some(s.client_id.as_str()).filter(|i| !i.is_empty());
+        let who = (s.contact.clone(), s.client_id.clone());
+        let kept = self.api.take().filter(|(w, _)| s.wanted() && *w == who);
+        let api = match kept {
+            Some((_, a)) => Some(a),
+            None if !s.wanted() => None,
+            None => match Ggg::new(Endpoints::default(), &s.contact, id) {
+                Ok(a) => Some(Arc::new(a)),
+                Err(e) => {
+                    self.ask_at(None, false);
+                    return Err(e);
+                }
+            },
+        };
+        self.ask_at(api.clone(), s.prices);
+        self.api = api.map(|a| (who, a));
         Ok(())
     }
 
-    /// The prices from another source: a test's
-    pub fn set_prices_source(&mut self, source: std::sync::Arc<online::ggg::Ggg>) {
-        self.prices.borrow_mut().set(Some(source));
+    /// Asks `api` from now on, for prices too if `prices`; [`Host::set_online`]
+    /// makes the real one, a test its own
+    pub fn ask_at(&mut self, api: Option<Arc<Ggg>>, prices: bool) {
+        self.prices.borrow_mut().set(api.clone().filter(|_| prices));
+        self.login.set(api);
+    }
+
+    /// Goes on with what waits for GGG: answers the clients that asked for
+    /// characters, and tells all when the login changed
+    pub fn poll_login(&mut self) {
+        use mpsc::TryRecvError::{Disconnected, Empty};
+        let gone = || Err("the request ended by itself".to_string());
+        for a in std::mem::take(&mut self.asked) {
+            let answer = match &a.then {
+                Then::List(rx) => match rx.try_recv() {
+                    Err(Empty) => None,
+                    Err(Disconnected) => Some(gone()),
+                    Ok(r) => Some(r.map(|c| json!({ "characters": c }))),
+                },
+                Then::Import(build, rx) => match rx.try_recv() {
+                    Err(Empty) => None,
+                    Err(Disconnected) => Some(gone()),
+                    Ok(r) => {
+                        let build = build.clone();
+                        Some(r.and_then(|c| self.import_character(&build, &c)))
+                    }
+                },
+            };
+            match answer {
+                None => self.asked.push(a),
+                Some(Ok(v)) => self.send(a.client, &json!({ "id": a.id, "ok": v })),
+                Some(Err(e)) => self.send(a.client, &json!({ "id": a.id, "error": e })),
+            }
+        }
+        if self.login.take_news() {
+            for k in self.clients.keys() {
+                self.send(*k, &json!({ "event": "login" }));
+            }
+        }
+    }
+
+    /// Puts a character into a build, as the user's step: `character` is
+    /// GGG's documented `character` object as JSON text, which the session
+    /// command `importCharacter` turns into the build. The one place where
+    /// the login and the import meet.
+    fn import_character(&mut self, build: &BuildId, character: &str) -> R<J> {
+        let req = json!({ "cmd": "importCharacter", "character": character });
+        let mut a = self.agent.engine(build, &req);
+        match a["error"].as_str() {
+            Some(e) if e.contains(session::typed::NOT_PORTED) => {
+                Err("this version can't make a build of a character yet".into())
+            }
+            Some(e) => Err(e.to_string()),
+            None => Ok(a["ok"].take()),
+        }
     }
 
     /// Tells the clients when prices came
@@ -303,11 +395,13 @@ impl<'d> Host<'d> {
                 self.send(client, &hello);
             }
             Msg::Ui { client, text } => {
-                let answer = self.ui(client, &text);
-                self.send(client, &answer);
+                if let Some(answer) = self.ui(client, &text) {
+                    self.send(client, &answer);
+                }
             }
             Msg::Close { client } => {
                 self.clients.remove(&client);
+                self.asked.retain(|a| a.client != client);
                 if self.active == Some(client) {
                     self.active = None;
                 }
@@ -512,11 +606,11 @@ impl<'d> Host<'d> {
         Ok(id)
     }
 
-    /// Answers a client's message
-    fn ui(&mut self, client: u64, text: &str) -> J {
+    /// Answers a client's message; `None` when [`Host::poll_login`] does
+    fn ui(&mut self, client: u64, text: &str) -> Option<J> {
         let msg: J = match serde_json::from_str(text) {
             Ok(v) => v,
-            Err(e) => return json!({ "error": format!("not JSON: {e}") }),
+            Err(e) => return Some(json!({ "error": format!("not JSON: {e}") })),
         };
         // The user uses this client, unless it only looks again on a timer
         if !msg["host"].as_str().is_some_and(|h| POLLED.contains(&h))
@@ -525,12 +619,38 @@ impl<'d> Host<'d> {
             c.seen = Instant::now();
             self.active = Some(client);
         }
-        let mut answer = match self.ui_answer(client, &msg) {
-            Ok(v) => v,
-            Err(e) => json!({ "error": e }),
+        let mut answer = match self.ask_ggg(client, &msg) {
+            Some(Ok(then)) => {
+                let id = msg["id"].clone();
+                self.asked.push(Asked { client, id, then });
+                return None;
+            }
+            Some(Err(e)) => json!({ "error": e }),
+            None => match self.ui_answer(client, &msg) {
+                Ok(v) => v,
+                Err(e) => json!({ "error": e }),
+            },
         };
         answer["id"] = msg["id"].clone();
-        answer
+        Some(answer)
+    }
+
+    /// The host requests GGG answers: `characters`, and `importCharacter`
+    /// with the `name` of one of them, into the build shown
+    fn ask_ggg(&mut self, client: u64, msg: &J) -> Option<R<Then>> {
+        let now = online::now();
+        match msg["host"].as_str()? {
+            "characters" => Some(self.login.characters(now).map(Then::List)),
+            "importCharacter" => Some((|| {
+                let shown = self.clients.get(&client).and_then(|c| c.build.clone());
+                let build = shown.ok_or("no build is open")?;
+                let name = msg["args"]["name"]
+                    .as_str()
+                    .ok_or("importCharacter names a character")?;
+                Ok(Then::Import(build, self.login.character(name, now)?))
+            })()),
+            _ => None,
+        }
     }
 
     fn ui_answer(&mut self, client: u64, msg: &J) -> R<J> {
@@ -753,6 +873,7 @@ impl<'d> Host<'d> {
                     ("history.backup", "backup"),
                     ("online.prices", "prices"),
                     ("online.contact", "contact"),
+                    ("online.clientId", "clientId"),
                 ] {
                     let v = match &req[field] {
                         J::Null => continue,
@@ -761,7 +882,7 @@ impl<'d> Host<'d> {
                     };
                     s.set(key, &v).map_err(|e| e.to_string())?;
                 }
-                if s.online.prices {
+                if s.online.wanted() {
                     online::ggg::check_contact(&s.online.contact)?;
                 }
                 s.save(&path).map_err(|e| e.to_string())?;
@@ -781,6 +902,18 @@ impl<'d> Host<'d> {
                     self.set_online(&s.online)?;
                 }
                 self.settings_json(&path, &s)?
+            }
+            // The login with GGG: where it stands, the address the user
+            // logs in at, and its end. The event `login` tells of changes.
+            "loginState" => {
+                let mut v = self.login.state(online::now());
+                v["notice"] = json!(online::NOTICE);
+                v
+            }
+            "login" => json!({ "url": self.login.start()? }),
+            "logOut" => {
+                self.login.log_out();
+                json!({})
             }
             // Newer ones being fetched are told of with an event, `prices`
             "prices" => {
@@ -835,6 +968,7 @@ impl<'d> Host<'d> {
             "backup": h.backup,
             "prices": s.online.prices,
             "contact": s.online.contact,
+            "clientId": s.online.client_id,
             "found": git,
             "active": self.agent.store().has_history(),
         }))

@@ -1,5 +1,6 @@
 //! What the host asks GGG for: nothing until the user turns it on, then
-//! the same prices for the UI and an agent, from a fake server.
+//! the same prices for the UI and an agent, and a login that only the UI
+//! has, from a fake server.
 
 #[path = "../../online/tests/fake/mod.rs"]
 mod fake;
@@ -70,6 +71,29 @@ impl Ui {
         }
     }
 
+    /// A request GGG answers: its answer once polled
+    fn later(&mut self, what: &str, args: J) -> J {
+        let text = json!({ "id": 2, "host": what, "args": args }).to_string();
+        self.h.handle(Msg::Ui { client: 1, text });
+        self.polled(|v| v["id"] == 2)
+    }
+
+    /// The next message like this, polling as the host's loop does
+    fn polled(&mut self, is: impl Fn(&J) -> bool) -> J {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(Instant::now() < end, "no such message");
+            self.h.poll_prices();
+            self.h.poll_login();
+            if let Ok(Out::Text(t)) = self.out.recv_timeout(Duration::from_millis(10)) {
+                let v = serde_json::from_str(&t).unwrap();
+                if is(&v) {
+                    return v;
+                }
+            }
+        }
+    }
+
     fn agent(&mut self, req: J) -> J {
         let (tx, rx) = mpsc::channel();
         self.h.handle(Msg::Agent(Call {
@@ -82,9 +106,9 @@ impl Ui {
     }
 }
 
-#[test]
-fn prices_for_the_ui_and_an_agent() {
-    let dir = temp("prices");
+/// A host on a build of its own, with a page open
+fn host(name: &str) -> (Ui, PathBuf) {
+    let dir = temp(name);
     let builds = dir.join("builds");
     std::fs::create_dir_all(builds.join("RF")).unwrap();
     std::fs::copy(
@@ -98,7 +122,12 @@ fn prices_for_the_ui_and_an_agent() {
     h.set_prices_dir(dir.join("prices"));
     let (tx, out) = mpsc::channel();
     h.handle(Msg::Open { client: 1, out: tx });
-    let mut ui = Ui { h, out };
+    (Ui { h, out }, dir)
+}
+
+#[test]
+fn prices_for_the_ui_and_an_agent() {
+    let (mut ui, dir) = host("prices");
 
     // Off, and not on without a contact
     assert_eq!(ui.host("prices", json!({}))["ok"], json!({ "on": false }));
@@ -113,22 +142,13 @@ fn prices_for_the_ui_and_an_agent() {
     let r = ui.host("setSettings", set);
     assert_eq!(r["ok"]["contact"], "me@example.org", "{r}");
     let f = Fake::new(exchange);
-    let ggg = Ggg::new(Endpoints::fake(f.port), "me@example.org").unwrap();
-    ui.h.set_prices_source(Arc::new(ggg));
+    let ggg = Ggg::new(Endpoints::fake(f.port), "me@example.org", None).unwrap();
+    ui.h.ask_at(Some(Arc::new(ggg)), true);
 
     // Asked for once wanted, and told when they came
     let r = ui.host("prices", json!({}));
     assert_eq!(r["ok"]["fetching"], true, "{r}");
-    let end = Instant::now() + Duration::from_secs(20);
-    let event = loop {
-        assert!(Instant::now() < end, "no event");
-        ui.h.poll_prices();
-        match ui.out.recv_timeout(Duration::from_millis(10)) {
-            Ok(Out::Text(t)) => break serde_json::from_str::<J>(&t).unwrap(),
-            _ => continue,
-        }
-    };
-    assert_eq!(event, json!({ "event": "prices" }));
+    ui.polled(|v| *v == json!({ "event": "prices" }));
     let r = ui.host("prices", json!({ "league": "Made Up" }));
     assert_eq!(r["ok"]["chaos_per_divine"], 150.0, "{r}");
     let r = ui.agent(json!({ "verb": "prices", "names": ["Divine Orb", "Mageblood"] }));
@@ -145,4 +165,96 @@ fn prices_for_the_ui_and_an_agent() {
     assert!(r.get("error").is_none(), "{r}");
     assert_eq!(ui.host("prices", json!({}))["ok"], json!({ "on": false }));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_login_only_the_ui_has() {
+    const ACCESS: &str = "made-up-access";
+    let (mut ui, dir) = host("login");
+    // No client id, no login; and it takes a contact
+    let r = ui.host("loginState", json!({}));
+    assert_eq!(r["ok"]["available"], false, "{r}");
+    let r = ui.host("login", json!({}));
+    assert!(r["error"].as_str().unwrap().contains("client id"), "{r}");
+    let r = ui.host("setSettings", json!({ "clientId": "made-up" }));
+    assert!(r["error"].as_str().unwrap().contains("contact"), "{r}");
+    let set = json!({ "clientId": "made-up", "contact": "me@example.org" });
+    let r = ui.host("setSettings", set);
+    assert_eq!(r["ok"]["clientId"], "made-up", "{r}");
+    let r = ui.host("loginState", json!({}));
+    assert_eq!(r["ok"]["available"], true, "{r}");
+
+    let f = Fake::new(|a| {
+        let body = match a.line.as_str() {
+            "POST /oauth/token" => json!({ "access_token": ACCESS, "token_type": "bearer" }),
+            "GET /api/character" => json!({ "characters": [{ "name": "MadeUp" }] }),
+            _ => json!({ "character": { "name": "MadeUp", "level": 1 } }),
+        };
+        (200, String::new(), body.to_string())
+    });
+    let ggg = Ggg::new(Endpoints::fake(f.port), "me@example.org", Some("made-up")).unwrap();
+    ui.h.ask_at(Some(Arc::new(ggg)), false);
+    let r = ui.later("characters", json!({}));
+    assert_eq!(r["error"], "not logged in");
+
+    // The browser logs in and comes back
+    let r = ui.host("login", json!({}));
+    let url = r["ok"]["url"].as_str().unwrap().to_string();
+    let of = |k: &str| {
+        let q = url.split_once(&format!("{k}=")).unwrap().1;
+        q.split('&').next().unwrap().to_string()
+    };
+    let redirect = of("redirect_uri").replace("%3A", ":").replace("%2F", "/");
+    let at = redirect.trim_start_matches("http://");
+    let at = at.trim_end_matches("/callback");
+    let mut s = std::net::TcpStream::connect(at).unwrap();
+    let state = of("&state");
+    std::io::Write::write_all(
+        &mut s,
+        format!("GET /callback?code=abc&state={state} HTTP/1.1\r\nHost: {at}\r\n\r\n").as_bytes(),
+    )
+    .unwrap();
+    let mut page = String::new();
+    std::io::Read::read_to_string(&mut s, &mut page).unwrap();
+    assert!(page.contains("Logged in"), "{page}");
+    ui.polled(|v| *v == json!({ "event": "login" }));
+    let r = ui.host("loginState", json!({}));
+    assert_eq!(r["ok"]["loggedIn"], true, "{r}");
+
+    let r = ui.later("characters", json!({}));
+    assert_eq!(r["ok"]["characters"][0]["name"], "MadeUp", "{r}");
+    // Fetched and handed to `importCharacter`
+    let r = ui.later("importCharacter", json!({ "name": "MadeUp" }));
+    assert!(r.get("ok").is_some() || r["error"].is_string(), "{r}");
+    assert_eq!(f.asked().last().unwrap().line, "GET /api/character/MadeUp");
+    let r = ui.later("importCharacter", json!({ "name": "Other" }));
+    assert!(r["error"].as_str().unwrap().contains("no character"), "{r}");
+
+    // No verb for it, and the token is in no file
+    for verb in ["login", "loginState", "characters", "importCharacter"] {
+        let r = ui.agent(json!({ "verb": verb }));
+        assert!(r["error"].as_str().unwrap().contains("no verb"), "{r}");
+    }
+    no_file_has(&dir, ACCESS);
+
+    // Logged out, nothing more is asked for
+    ui.host("logOut", json!({}));
+    let r = ui.host("loginState", json!({}));
+    assert_eq!(r["ok"]["loggedIn"], false, "{r}");
+    let n = f.asked().len();
+    assert!(ui.later("characters", json!({}))["error"].is_string());
+    assert_eq!(f.asked().len(), n);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn no_file_has(dir: &std::path::Path, text: &str) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            no_file_has(&p, text);
+        } else {
+            let b = std::fs::read(&p).unwrap();
+            assert!(!String::from_utf8_lossy(&b).contains(text), "{p:?}");
+        }
+    }
 }
