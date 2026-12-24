@@ -1369,6 +1369,15 @@ label.inline {
   background: var(--accent-soft);
   color: var(--accent);
 }
+.mark-unsandboxed {
+  margin-left: 6px;
+  font-size: 0.8em;
+  padding: 1px 6px;
+  border: 1px solid var(--error);
+  border-radius: 999px;
+  white-space: nowrap;
+  color: var(--error);
+}
 .agents-tab .agent-dir {
   margin: 8px 0 16px;
 }

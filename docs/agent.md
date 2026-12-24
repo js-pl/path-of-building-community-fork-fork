@@ -1035,8 +1035,13 @@ where the design above was silent:
   Podman, `pob agent` says how to install it or to use `--no-container`.
 - `--clean` moves the run's agent directory to the trash when it ends
   ([above](#built-the-web-app-on-the-host)).
-- Not built yet: the Agents tab's
-  "unsandboxed" mark for `--no-container` connections; Docker; changing the defaults in the host's config (today they
+- **The mark for `--no-container`**: it runs `pob mcp --unsandboxed`,
+  whose hello says `"unsandboxed": true`, and the Agents tab and `pob
+  agents connections` mark the connection as unsandboxed. It is
+  information for the user, and changes nothing the connection may do.
+  Only connections known to be unsandboxed have it: a harness set up with
+  `pob agents install` or a token may run in a sandbox of the user's own.
+- Not built yet: Docker; changing the defaults in the host's config (today they
   are fixed, except `--allow`).
 
 The commands, on each platform:
