@@ -129,9 +129,8 @@ impl Source {
 
     /// The uniques `Generated.lua` adds when it loads, in its order
     fn generated_uniques(&self) -> Result<Vec<String>> {
-        let path = self.src_dir.join(GENERATED);
-        let src = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut im = self.importer();
+        let src = im.read(GENERATED).map_err(|e| e.to_string())?;
         let names = [
             "megalomaniac",
             "forbiddenShako",
@@ -633,9 +632,9 @@ fn long_string_after(src: &[u8], call: &str) -> Result<String> {
 }
 
 /// The `[[...]]` literals of the file after `start`, in order, as Lua
-/// reads them (a newline right after `[[` is dropped, CRLF is a newline)
+/// reads them (a newline right after `[[` is dropped)
 fn long_strings_after(src: &[u8], start: &str) -> Result<Vec<String>> {
-    let s = String::from_utf8_lossy(src).replace("\r\n", "\n");
+    let s = String::from_utf8_lossy(src);
     let at = s
         .find(start)
         .ok_or_else(|| format!("{GENERATED}: {start} not found"))?;
