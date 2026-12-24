@@ -941,50 +941,79 @@ fn cleaning_up_from_the_control_socket() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Every answer arrives whole, however soon the connection closes after it:
-/// a server that closes a connection the wrong way loses some on Windows
+/// Temporary: which connections Windows loses, and when
 #[test]
-fn answers_arrive_before_the_connection_closes() {
-    let dir = temp("close");
+fn diag() {
+    let dir = temp("diag");
     std::fs::write(dir.join("main.js"), "1").unwrap();
     let (msgs, _inbox) = mpsc::channel();
-    let (listener, port) = host::web::listen("127.0.0.1:0").unwrap();
-    let key = host::web::new_key().unwrap();
-    let web = Web::new(dir.clone(), key.clone(), port, msgs);
+    let (listener, ours) = host::web::listen("127.0.0.1:0").unwrap();
+    let web = Web::new(dir.clone(), "k".into(), ours, msgs);
     std::thread::spawn(move || web.serve(listener));
-    let cookie = format!("Cookie: pob_key={key}\r\n");
-    let lost: Vec<String> = std::thread::scope(|s| {
-        let clients: Vec<_> = (0..4)
-            .map(|_| {
-                s.spawn(|| {
-                    let ask = |i: usize| -> std::io::Result<()> {
+    let (listener, bare) = host::web::listen("127.0.0.1:0").unwrap();
+    std::thread::spawn(move || {
+        for s in listener.incoming() {
+            std::thread::spawn(move || {
+                let mut s = s.unwrap();
+                let mut got = Vec::new();
+                let mut b = [0u8; 4096];
+                while !got.ends_with(b"\r\n\r\n") {
+                    match s.read(&mut b) {
+                        Ok(n) if n > 0 => got.extend_from_slice(&b[..n]),
+                        r => return println!("DIAG server read {r:?} after {}", got.len()),
+                    }
+                }
+                let r = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\n\r\nno");
+                if let Err(e) = r {
+                    println!("DIAG server write {e}");
+                }
+            });
+        }
+    });
+    let start = Instant::now();
+    let lines: Vec<String> = std::thread::scope(|s| {
+        let c: Vec<_> = [
+            ("ours", ours),
+            ("bare", bare),
+            ("ours", ours),
+            ("bare", bare),
+        ]
+        .into_iter()
+        .map(|(name, port)| {
+            s.spawn(move || {
+                let (mut n, mut out) = (0, Vec::new());
+                while start.elapsed() < Duration::from_secs(20) {
+                    n += 1;
+                    let began = start.elapsed();
+                    let mut step = "connect";
+                    let r = (|| -> std::io::Result<()> {
                         let mut s = TcpStream::connect(("127.0.0.1", port))?;
-                        let (cookie, status) = [("", "403"), (&*cookie, "200")][i % 2];
+                        step = "write";
                         write!(
                             s,
-                            "GET /main.js HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{cookie}Connection: close\r\n\r\n"
+                            "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
                         )?;
-                        let mut out = String::new();
-                        s.read_to_string(&mut out)?;
-                        assert!(out.starts_with(&format!("HTTP/1.1 {status}")), "{out}");
+                        step = "read";
+                        s.read_to_end(&mut Vec::new())?;
                         Ok(())
-                    };
-                    (0..500)
-                        .filter_map(|i| ask(i).err().map(|e| format!("request {i}: {e}")))
-                        .collect::<Vec<_>>()
-                })
+                    })();
+                    let took = start.elapsed() - began;
+                    if let Err(e) = &r {
+                        out.push(format!(
+                            "DIAG {name} #{n} lost at {began:?}+{took:?} in {step}: {e}"
+                        ));
+                    } else if took > Duration::from_millis(500) {
+                        out.push(format!("DIAG {name} #{n} slow at {began:?}+{took:?}"));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                out.push(format!("DIAG {name}: {n} requests"));
+                out
             })
-            .collect();
-        clients
-            .into_iter()
-            .flat_map(|c| c.join().unwrap())
-            .collect()
+        })
+        .collect();
+        c.into_iter().flat_map(|c| c.join().unwrap()).collect()
     });
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(
-        lost.is_empty(),
-        "{} of 2000 lost: {:?}",
-        lost.len(),
-        &lost[..lost.len().min(5)]
-    );
+    panic!("diagnostics only\n{}", lines.join("\n"));
 }
