@@ -226,6 +226,22 @@ try {
   await importMode.selectOption("new");
   await go.click();
   await page.waitForFunction(() => document.querySelector(".build-picker select")?.value === "Imported build", null, { timeout: 30_000 });
+  // A link's code is downloaded by the host, here with the site's answer
+  // put in its place; what the site refuses is left to paste
+  const asked = [];
+  await page.route(/\/download\?/, (r) => {
+    asked.push(new URL(r.request().url()).search);
+    return r.fulfill(asked.length === 1 ? { status: 502, body: "the site answered 403" } : { body: xml });
+  });
+  await importTab.click();
+  await input.fill("https://pobb.in/abc");
+  await importMode.selectOption("new");
+  await go.click();
+  await page.getByRole("link", { name: "Open its code" }).waitFor();
+  await go.click();
+  await page.waitForFunction(() => document.querySelector(".build-picker select")?.value === "Imported build (2)", null, { timeout: 30_000 });
+  assert.deepEqual(asked, Array(2).fill("?https://pobb.in/pob/abc"));
+  await page.unroute(/\/download\?/);
   await picker.selectOption("RF");
   await page.waitForFunction(() => document.querySelector(".build-picker select")?.value === "RF", null, { timeout: 30_000 });
   console.log("import: into this build, kept in the history, and to a new one");
