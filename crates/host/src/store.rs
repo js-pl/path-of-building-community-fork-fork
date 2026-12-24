@@ -37,6 +37,10 @@ pub fn reserved(name: &str) -> bool {
 /// another program may still be writing it
 const UNFINISHED: Duration = Duration::from_secs(2);
 
+/// How old a file's time must be to tell a change made after it: some
+/// systems only count in steps of up to two seconds
+const FRESH: Duration = Duration::from_secs(3);
+
 /// Labels of the versions other programs made
 const FOUND_OPENING: &str = "changed outside PoB, found when it was opened";
 const FOUND_RUNNING: &str = "changed outside PoB";
@@ -56,6 +60,9 @@ pub struct FsStore {
 struct Known {
     bytes: Vec<u8>,
     stat: Option<Stat>,
+    /// It changed just before it was read: another change may give it the
+    /// same time and size, so these don't tell yet
+    fresh: bool,
     /// Since when it is seen half written
     unfinished: Option<(Stat, Instant)>,
 }
@@ -268,6 +275,9 @@ impl FsStore {
         let known = Known {
             bytes: bytes.into(),
             stat,
+            fresh: stat.is_none_or(|(at, _)| {
+                at.elapsed().is_ok_and(|e| e < FRESH) || at > SystemTime::now()
+            }),
             unfinished: None,
         };
         self.files.insert(id.clone(), known);
@@ -432,7 +442,7 @@ impl Store for FsStore {
             return Ok(None);
         };
         let Some(at) = now else { return Ok(None) };
-        if known.stat == now {
+        if known.stat == now && !known.fresh {
             return Ok(None);
         }
         if !read_file(&file)?.is_some_and(|b| looks_whole(&b)) {
