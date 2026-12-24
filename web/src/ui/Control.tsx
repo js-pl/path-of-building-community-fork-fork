@@ -4,6 +4,7 @@
 import type { Control } from "../engine/types";
 import { ColorText, stripColors } from "./ColorText";
 import { Check, Select, Text } from "./Field";
+import { listKeys, rowTab } from "./keys";
 import { textLines, useTips } from "./Tooltip";
 
 export type SetControl = (path: string, change: { sel?: number; text?: string; state?: boolean; click?: boolean; doubleClick?: boolean; moveTo?: number; val?: number }) => void;
@@ -11,45 +12,78 @@ export type SetControl = (path: string, change: { sel?: number; text?: string; s
 // The lists whose rows cannot be dragged into another order
 const FIXED_LISTS = ["MinionSearchListControl", "SpawnListControl"];
 
-// A list's rows: a click selects one, a double click acts on it, and
-// dragging it onto another moves it there
-function ListView({ path, c, set }: { path: string; c: Control; set: SetControl }) {
+// A list's rows: a click or Enter selects one, a double click or Enter on
+// the selected one acts on it. Dragging a row onto another moves it there,
+// and so do the buttons below, for keyboards and touch screens
+function ListView({ path, c, set, label }: { path: string; c: Control; set: SetControl; label?: string }) {
   const drag = "application/x-pob-row";
-  const move = (e: DragEvent, to: number) => {
-    const [from, row] = (e.dataTransfer?.getData(drag) ?? "").split("\n");
-    if (from !== path || Number(row) === to) return;
-    // Before the row dropped on, or after it when it comes from above
-    set(path, { sel: Number(row), moveTo: Number(row) < to ? to + 1 : to });
+  const rows = c.list ?? [];
+  const sel = c.sel ?? 0;
+  const movable = !FIXED_LISTS.includes(c.class);
+  // Before the row dropped on, or after it when it comes from above
+  const move = (from: number, to: number) => set(path, { sel: from, moveTo: from < to ? to + 1 : to });
+  // The row moved stays the selected one
+  const step = (to: number) => {
+    move(sel, to);
+    set(path, { sel: to, click: true });
   };
+  const act = (i: number) => set(path, { sel: i, click: true, doubleClick: true });
   return (
-    <ul class="list-rows" role="listbox">
-      {(c.list ?? []).map((l, i) => (
-        <li
-          key={i}
-          role="option"
-          aria-selected={c.sel === i + 1}
-          tabIndex={0}
-          draggable={!FIXED_LISTS.includes(c.class)}
-          onClick={() => set(path, { sel: i + 1, click: true })}
-          onDblClick={() => set(path, { sel: i + 1, click: true, doubleClick: true })}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") set(path, { sel: i + 1, click: true });
-          }}
-          onDragStart={(e) => e.dataTransfer?.setData(drag, `${path}\n${i + 1}`)}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            move(e, i + 1);
-          }}
-        >
-          <ColorText text={l} />
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul class="list-rows" role="listbox" aria-label={label} onKeyDown={listKeys}>
+        {rows.map((l, i) => (
+          <li
+            key={i}
+            class="row"
+            role="option"
+            aria-selected={sel === i + 1}
+            tabIndex={rowTab(i, sel - 1)}
+            draggable={movable}
+            onClick={() => set(path, { sel: i + 1, click: true })}
+            onDblClick={() => act(i + 1)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              if (sel === i + 1 && e.key === "Enter") act(i + 1);
+              else set(path, { sel: i + 1, click: true });
+            }}
+            onDragStart={(e) => e.dataTransfer?.setData(drag, `${path}\n${i + 1}`)}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const [from, row] = (e.dataTransfer?.getData(drag) ?? "").split("\n");
+              if (from === path && Number(row) !== i + 1) move(Number(row), i + 1);
+            }}
+          >
+            <ColorText text={l} />
+          </li>
+        ))}
+      </ul>
+      {movable && rows.length > 1 ? (
+        <div class="buttons">
+          <button class="small" disabled={sel < 2} onClick={() => step(sel - 1)}>
+            Move up
+          </button>
+          <button class="small" disabled={!sel || sel >= rows.length} onClick={() => step(sel + 1)}>
+            Move down
+          </button>
+        </div>
+      ) : null}
+    </>
   );
 }
 
-export function ControlView({ path, c, set, label }: { path: string; c?: Control; set: SetControl; label?: string }) {
+type Props = {
+  path: string;
+  c?: Control;
+  set: SetControl;
+  label?: string;
+  // Of an edit box: see `Text`
+  live?: boolean;
+  onEnter?: (path: string, text: string) => void;
+};
+
+export function ControlView({ path, c, set, label, live, onEnter }: Props) {
   const tips = useTips(c?.tooltip);
   if (!c || !c.shown) return null;
   const about = c.tooltip ? stripColors(c.tooltip) : undefined;
@@ -78,7 +112,16 @@ export function ControlView({ path, c, set, label }: { path: string; c?: Control
     );
   } else if (c.class === "EditControl" || c.class === "ResizableEditControl") {
     input = (
-      <Text disabled={disabled} aria-description={about} value={c.text ?? ""} placeholder={c.placeholder ?? ""} onPick={(v) => set(path, { text: v })} />
+      <Text
+        disabled={disabled}
+        aria-label={path.endsWith(".searchText") ? "Search" : undefined}
+        aria-description={about}
+        value={c.text ?? ""}
+        placeholder={c.placeholder ?? (path.endsWith(".searchText") ? "Search" : "")}
+        onPick={(v) => set(path, { text: v })}
+        live={live}
+        onEnter={path.endsWith(".edit") && onEnter ? (v) => onEnter(path, v) : undefined}
+      />
     );
   } else if (c.class === "CheckBoxControl") {
     input = <Check disabled={disabled} aria-description={about} value={!!c.state} onPick={(v) => set(path, { state: v })} />;
@@ -108,21 +151,23 @@ export function ControlView({ path, c, set, label }: { path: string; c?: Control
     return (
       <div class="control list-control">
         {c.label ? <span class="control-label">{stripColors(c.label)}</span> : null}
-        <ListView path={path} c={c} set={set} />
+        <ListView path={path} c={c} set={set} label={c.label ? stripColors(c.label) : undefined} />
       </div>
     );
   } else {
     return null;
   }
   // A check box upstream draws an icon in has its name as its tooltip only
-  const named = c.label || (c.class === "CheckBoxControl" ? about?.split("\n")[0] : undefined);
+  const named = c.label || (c.class === "CheckBoxControl" ? about?.replace(/\s*\n\s*/g, " ") : undefined);
   const text = label ?? (c.class !== "ButtonControl" ? named : undefined);
+  // A button names itself
+  const Box = c.class === "ButtonControl" && !text ? "div" : "label";
   return (
     <>
-      <label class="control" {...(c.tooltip ? tips.on("", () => textLines(c.tooltip!)) : {})}>
+      <Box class="control" {...(c.tooltip ? tips.on("", () => textLines(c.tooltip!)) : {})}>
         {text ? <span class="control-label">{stripColors(text)}</span> : null}
         {input}
-      </label>
+      </Box>
       {tips.view}
     </>
   );
