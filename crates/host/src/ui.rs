@@ -25,7 +25,7 @@
 
 use crate::FsStore;
 use crate::control::Call;
-use crate::store::AGENTS_DIR;
+use crate::store::{AGENTS_DIR, Page};
 use crate::ws::Out;
 use agent::engine::{OPENS_A_BUILD, committed_json, event_json};
 use agent::{Agent, BuildId, Owner, Store};
@@ -487,11 +487,20 @@ impl<'d> Host<'d> {
             }
             "history" => {
                 let n = req["n"].as_u64().unwrap_or(50).min(500) as usize;
+                // One more tells whether there are more
+                let page = match req["before"].as_str() {
+                    _ if req["named"] == true => Page::Named,
+                    Some(v) => Page::Before(v.into(), n + 1),
+                    None => Page::Last(n + 1),
+                };
                 let store = self.agent.store_mut();
                 // Why it can't be read is in `error`
-                let versions: Vec<J> = store
-                    .log_noted(&build, n)
-                    .unwrap_or_default()
+                let mut log = store.log_noted(&build, &page).unwrap_or_default();
+                let more = !matches!(page, Page::Named) && log.len() > n;
+                if more {
+                    log.truncate(n);
+                }
+                let versions: Vec<J> = log
                     .into_iter()
                     .map(|e| {
                         json!({
@@ -499,6 +508,8 @@ impl<'d> Host<'d> {
                             "time": e.time,
                             "label": e.label,
                             "source": e.source,
+                            "steps": e.steps,
+                            "name": e.name,
                             "trailers": e.trailers.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
                         })
                     })
@@ -509,7 +520,33 @@ impl<'d> Host<'d> {
                     "pending": store.pending(&build),
                     "error": store.failing(&build),
                     "versions": versions,
+                    "more": more,
                 })
+            }
+            "nameVersion" => {
+                let v = req["version"]
+                    .as_str()
+                    .ok_or("nameVersion names a version")?;
+                let name = req["name"].as_str().unwrap_or_default();
+                self.agent.store_mut().name_version(&build, v, name)?;
+                json!({})
+            }
+            "compareVersion" => {
+                // Beside the build in the Compare tab, no change of it
+                let v = req["version"]
+                    .as_str()
+                    .ok_or("compareVersion names a version")?;
+                let xml = self.agent.store().read_version(&build, v)?;
+                let label = req["label"].as_str().unwrap_or(v);
+                let req = json!({ "cmd": "compareImport", "xml": xml, "label": label });
+                let a = self.agent.engine(&build, &req);
+                if let Some(e) = a.get("error") {
+                    return Err(e.as_str().unwrap_or_default().to_string());
+                }
+                if a["ok"]["imported"] != true {
+                    return Err("that version can't be loaded".into());
+                }
+                json!({})
             }
             "newHistory" => {
                 let old = self.agent.store_mut().start_new_history(&build)?;

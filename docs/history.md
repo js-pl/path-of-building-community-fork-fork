@@ -49,7 +49,8 @@ and why: [history-review.md](history-review.md).
   The area (`Tree`, `Skills`, `Items`, `Config`, `Notes`, `Party`, `Calcs`
   or `Build`) is read off the XML before and after (`agent::area`); an
   edit of several areas at once, such as another loadout, is `Build`. The
-  subject counts them ("Tree: 12 changes") and the body lists the steps.
+  subject counts them ("Tree: 12 changes"), the body lists the steps and
+  the trailers have what they changed together (`Recorder::with_totals`).
   While commits fail, all areas share one group, so memory stays bounded.
 - **How a commit is made.** From git's objects (`hash-object`, `mktree`,
   `commit-tree`), then `update-ref` moves `main` if it is still where it
@@ -120,8 +121,18 @@ pob history <dir> push <remote>
 A version is anything git names a commit by: a hash or its prefix,
 `HEAD~2`, a tag.
 
-## Next
+## Names
+
+A version can have a name ("Before the respec", `BuildRepo::set_name`): an
+annotated tag `pob/before-the-respec` with the name as its message, at most
+64 characters. Naming makes no version. Another name takes the place of the
+first and an empty one takes it away; those tags are the only thing of the
+history that is ever replaced. Tags the user makes with git show as names
+too and are left alone. Agents can read the names, as untrusted text, and
+can't give any.
+
+## On the host
 
 The host ([agent.md](agent.md) steps 3 and 6) holds a `Recorder` per open
 build, feeds it the session's saves, calls `tick` from its event loop, and
-shows `log` with a restore button per version.
+shows `log` in the History tab.

@@ -6,7 +6,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { TabProps } from "../app";
 import { engine } from "../app";
-import { ConfirmDialog } from "./Dialog";
+import { ConfirmDialog, Dialog } from "./Dialog";
 import { Empty, Loading } from "./load";
 
 type Steps = {
@@ -19,9 +19,40 @@ type Steps = {
   // Every change since the host opened the build, newest first
   changes: { version: number; name: string; label: string; source: string; commit?: string | null }[];
 };
-type Version = { version: string; time: number; label: string; source: string; trailers: [string, string][] };
-// `error` says why the history fails, if it does
-type History = { enabled: boolean; pending: boolean; error?: string | null; versions: Version[] };
+type Version = {
+  version: string;
+  time: number;
+  label: string;
+  source: string;
+  // The steps of your edits committed together
+  steps: string[];
+  // What you named it
+  name: string | null;
+  trailers: [string, string][];
+};
+// `error` says why the history fails, if it does; `more`: older versions
+// than these
+type History = { enabled: boolean; pending: boolean; error?: string | null; versions: Version[]; more: boolean };
+
+const PAGE = 100;
+
+// The page now shown after the first one was asked for again: the older
+// versions loaded stay below it
+function refreshed(old: History | null, first: History): History {
+  const last = first.versions[first.versions.length - 1];
+  const at = last && old ? old.versions.findIndex((v) => v.version === last.version) : -1;
+  if (!old || at < 0) return first;
+  const older = old.versions.slice(at + 1);
+  return { ...first, versions: [...first.versions, ...older], more: older.length ? old.more : first.more };
+}
+
+// A version's stat changes its label doesn't say already
+function changed(v: Version): string {
+  return v.trailers
+    .map(([k, x]) => `${k.replace(/-/g, " ")} ${x}`)
+    .filter((t) => !v.label.includes(t))
+    .join(", ");
+}
 
 // `user` is you; `agent claude-code` is that agent's connection
 export function sourceLabel(source: string): string {
@@ -60,7 +91,32 @@ function when(t: number): string {
   return new Date(t * 1000).toLocaleString();
 }
 
-export function HistoryTab({ act, rev }: TabProps) {
+// Names a version ("before the respec"); empty takes the name away
+function NameDialog({ version, onName, onClose }: { version: Version; onName: (name: string) => void; onClose: () => void }) {
+  const [name, setName] = useState(version.name ?? "");
+  return (
+    <Dialog title="Name this version" onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onClose();
+          onName(name);
+        }}
+      >
+        <p class="muted">{version.label}</p>
+        <input aria-label="Name" value={name} maxLength={64} autoFocus placeholder="Before the respec" onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+        <div class="buttons">
+          <button type="submit">Save</button>
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+export function HistoryTab({ act, rev, openTab }: TabProps) {
   const host = engine.hosted!;
   const [steps, setSteps] = useState<Steps | null>(null);
   const [history, setHistory] = useState<History | null>(null);
@@ -71,8 +127,51 @@ export function HistoryTab({ act, rev }: TabProps) {
 
   useEffect(() => {
     host.host<Steps>("steps").then(setSteps, (e) => setError(String(e.message ?? e)));
-    host.host<History>("history", { n: 100 }).then(setHistory, (e) => setError(String(e.message ?? e)));
+    look();
   }, [rev, commits]);
+
+  // Only the versions with a name; `null`: all are shown
+  const [named, setNamed] = useState<Version[] | null>(null);
+  const failed = (e: unknown) => setError(String(e instanceof Error ? e.message : e));
+  function look() {
+    host.host<History>("history", { n: PAGE }).then((h) => setHistory((old) => refreshed(old, h)), failed);
+  }
+  const showNamed = (on: boolean) => {
+    if (!on) return setNamed(null);
+    host.host<History>("history", { named: true }).then((h) => setNamed(h.versions), failed);
+  };
+  const showMore = () => {
+    const last = history!.versions[history!.versions.length - 1].version;
+    host.host<History>("history", { n: PAGE, before: last }).then(
+      (page) =>
+        setHistory((h) =>
+          h && h.versions[h.versions.length - 1]?.version === last ? { ...h, versions: [...h.versions, ...page.versions], more: page.more } : h,
+        ),
+      failed,
+    );
+  };
+  const [naming, setNaming] = useState<Version | null>(null);
+  const setName = async (v: Version, name: string) => {
+    try {
+      await host.host("nameVersion", { version: v.version, name });
+      setError(null);
+      const given = (x: Version) => (x.version === v.version ? { ...x, name: name.trim() || null } : x);
+      setHistory((h) => h && { ...h, versions: h.versions.map(given) });
+      setNamed((n) => n && n.map(given).filter((x) => x.name));
+    } catch (e) {
+      failed(e);
+    }
+  };
+  // Beside the build in the Compare tab; the build stays as it is
+  const compare = async (v: Version) => {
+    try {
+      await host.host("compareVersion", { version: v.version, label: `${v.version.slice(0, 10)} ${v.name ?? v.label}` });
+      await act("state");
+      openTab("Compare");
+    } catch (e) {
+      failed(e);
+    }
+  };
 
   const [asked, setAsked] = useState<Version | null>(null);
   const [renew, setRenew] = useState(false);
@@ -84,7 +183,10 @@ export function HistoryTab({ act, rev }: TabProps) {
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
     }
-    host.host<History>("history", { n: 100 }).then(setHistory, (e) => setError(String(e.message ?? e)));
+    // Another history: nothing of the old one stays
+    setNamed(null);
+    setHistory(null);
+    look();
   };
   // Where the history before a new one went
   const [started, setStarted] = useState<string | null>(null);
@@ -161,26 +263,68 @@ export function HistoryTab({ act, rev }: TabProps) {
               another, when you go on in another area, and before an agent's step.{history?.pending ? " Your latest edits wait to be committed." : ""}
             </p>
             {history && !history.error && !history.versions.length ? <Empty>No versions yet: the first is kept with your first edit.</Empty> : null}
+            {history?.versions.length ? (
+              <label class="check">
+                <input type="checkbox" checked={named !== null} onChange={(e) => showNamed((e.target as HTMLInputElement).checked)} /> Only named versions
+              </label>
+            ) : null}
+            {named && !named.length ? <Empty>No version has a name yet.</Empty> : null}
             <table class="versions">
               <tbody>
-                {(history?.versions ?? []).map((v, i) => (
-                  <tr key={v.version}>
-                    <td class="muted">{when(v.time)}</td>
-                    <td>
-                      <SourceBadge source={v.source} />
-                    </td>
-                    <td class="label">
-                      {v.label}
-                      {v.trailers.length ? <span class="muted"> · {v.trailers.map(([k, x]) => `${k} ${x}`).join(", ")}</span> : null}
-                    </td>
-                    <td>
-                      <code>{v.version.slice(0, 10)}</code>
-                    </td>
-                    <td>{i === 0 && !history?.pending ? <span class="muted">current</span> : <button onClick={() => setAsked(v)}>Restore</button>}</td>
-                  </tr>
-                ))}
+                {(named ?? history?.versions ?? []).map((v) => {
+                  const current = v.version === history?.versions[0]?.version && !history?.pending;
+                  const stats = changed(v);
+                  return (
+                    <tr key={v.version}>
+                      <td class="muted">{when(v.time)}</td>
+                      <td>
+                        <SourceBadge source={v.source} />
+                      </td>
+                      <td class="label">
+                        {v.name ? <strong class="given-name">{v.name}</strong> : null}
+                        {v.steps.length ? (
+                          <details>
+                            <summary>
+                              {v.label}
+                              {stats ? <span class="muted"> · {stats}</span> : null}
+                            </summary>
+                            <ol>
+                              {v.steps.map((s, i) => (
+                                <li key={i}>{s}</li>
+                              ))}
+                            </ol>
+                          </details>
+                        ) : (
+                          <>
+                            {v.label}
+                            {stats ? <span class="muted"> · {stats}</span> : null}
+                          </>
+                        )}
+                      </td>
+                      <td>
+                        <code>{v.version.slice(0, 10)}</code>
+                      </td>
+                      <td class="actions">
+                        <button class="ghost" onClick={() => setNaming(v)}>
+                          {v.name ? "Rename" : "Name"}
+                        </button>
+                        {current ? (
+                          <span class="muted">current</span>
+                        ) : (
+                          <>
+                            <button class="ghost" title="Show this version beside the build as it is now" onClick={() => void compare(v)}>
+                              Compare
+                            </button>
+                            <button onClick={() => setAsked(v)}>Restore</button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+            {!named && history?.more ? <button onClick={showMore}>Show more</button> : null}
           </>
         )}
       </section>
@@ -192,6 +336,7 @@ export function HistoryTab({ act, rev }: TabProps) {
           onClose={() => setRenew(false)}
         />
       ) : null}
+      {naming ? <NameDialog version={naming} onName={(n) => void setName(naming, n)} onClose={() => setNaming(null)} /> : null}
       {asked ? (
         <ConfirmDialog
           title="Restore"

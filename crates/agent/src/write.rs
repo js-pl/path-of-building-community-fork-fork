@@ -6,7 +6,7 @@
 use crate::read::{DIFF_STATS, node_label, short};
 use crate::text::{LINE_CAP, NAME_CAP, clean, plain};
 use crate::{
-    Agent, BuildId, Change, Event, Grant, Names, Open, R, Step, Store, UNDO_DEPTH, Undo, Who,
+    Agent, BuildId, Change, Edit, Event, Grant, Names, Open, R, Step, Store, UNDO_DEPTH, Undo, Who,
     check_fields, cmd, need_str, opt_bool, opt_str, opt_u64,
 };
 use serde_json::{Value as J, json};
@@ -221,10 +221,15 @@ impl<'d, S: Store> Agent<'d, S> {
             trailers,
         };
         let saved = match who {
-            Who::User if kind == Kind::Step => self
-                .store
-                .user_edit(id, &xml, crate::area::area(&o.xml, &xml), &full)
-                .map(|()| None),
+            Who::User if kind == Kind::Step => {
+                let edit = Edit {
+                    area: crate::area::area(&o.xml, &xml),
+                    label: &full,
+                    before: &before,
+                    after: &after,
+                };
+                self.store.user_edit(id, &xml, &edit).map(|()| None)
+            }
             _ => self.store.commit(id, &xml, &step),
         };
         let commit = match saved {
@@ -883,6 +888,12 @@ pub(crate) fn diff(
         }
     }
     (lines, trailers)
+}
+
+/// The trailers for a change of the stats, the same for one step and for
+/// several committed together
+pub fn totals(before: &[Option<f64>], after: &[Option<f64>]) -> Vec<(String, String)> {
+    diff(before, after).1
 }
 
 pub(crate) fn round(x: f64) -> f64 {

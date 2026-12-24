@@ -63,6 +63,22 @@ pub struct Entry {
     pub label: String,
     pub source: String,
     pub trailers: Vec<(String, String)>,
+    /// The steps of the user's edits committed together
+    pub steps: Vec<String>,
+    /// What the user named it
+    pub name: Option<String>,
+}
+
+/// An edit of the user's
+#[derive(Clone, Debug, Default)]
+pub struct Edit<'a> {
+    /// The part of the build it changed (`Tree`, `Items`); edits of one
+    /// area are committed together. Empty: none in particular.
+    pub area: &'a str,
+    pub label: &'a str,
+    /// The stats before and after it, for [`crate::totals`]
+    pub before: &'a [Option<f64>],
+    pub after: &'a [Option<f64>],
 }
 
 /// A build's file, changed by another program since the store last read
@@ -93,9 +109,8 @@ pub trait Store {
     /// version, or `None` without a history
     fn commit(&mut self, id: &BuildId, xml: &str, step: &Step) -> Result<Option<String>>;
     /// Saves the user's edit of a build; its commit may wait, coalesced
-    /// with the user's next edits of the same `area` of the build (empty:
-    /// none in particular)
-    fn user_edit(&mut self, id: &BuildId, xml: &str, area: &str, label: &str) -> Result<()>;
+    /// with the user's next edits of the same area
+    fn user_edit(&mut self, id: &BuildId, xml: &str, edit: &Edit) -> Result<()>;
     /// Whether edits of the user's wait to be committed, so the last
     /// version in the history isn't the build as it is
     fn pending(&self, _id: &BuildId) -> bool {
@@ -160,6 +175,8 @@ impl MemStore {
             label: "saved".into(),
             source: "user".into(),
             trailers: Vec::new(),
+            steps: Vec::new(),
+            name: None,
         };
         self.builds.insert(id, vec![(entry, xml.into())]);
     }
@@ -189,6 +206,8 @@ impl MemStore {
             label: step.label.clone(),
             source,
             trailers: step.trailers.clone(),
+            steps: Vec::new(),
+            name: None,
         };
         list.push((entry, xml.to_string()));
         let made = (version.clone(), crate::content_hash(xml.as_bytes()));
@@ -229,12 +248,12 @@ impl Store for MemStore {
         Ok(self.push(id, xml, step))
     }
 
-    fn user_edit(&mut self, id: &BuildId, xml: &str, _area: &str, label: &str) -> Result<()> {
+    fn user_edit(&mut self, id: &BuildId, xml: &str, edit: &Edit) -> Result<()> {
         if !self.builds.contains_key(id) {
             return Err(format!("no build {}", id.name));
         }
         let step = Step {
-            label: label.into(),
+            label: edit.label.into(),
             agent: String::new(),
             restore: false,
             redo: false,

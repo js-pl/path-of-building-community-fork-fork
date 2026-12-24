@@ -4,7 +4,7 @@
 //! it is and says where the other version went.
 
 use crate::write::{load, save};
-use crate::{Agent, BuildId, Change, Event, Open, Outside, Store, UNDO_DEPTH, Undo};
+use crate::{Agent, BuildId, Change, Edit, Event, Open, Outside, Store, UNDO_DEPTH, Undo};
 
 /// The source of a change another program made
 const SOURCE: &str = "outside";
@@ -82,9 +82,11 @@ impl<'d, S: Store> Agent<'d, S> {
             .unwrap_or_else(|e| format!("only in the build's file ({e})"));
         if found.waiting {
             // The user's version goes on top again
-            let _ = self
-                .store
-                .user_edit(id, &o.xml, "", "kept over a change made outside PoB");
+            let kept = Edit {
+                label: "kept over a change made outside PoB",
+                ..Edit::default()
+            };
+            let _ = self.store.user_edit(id, &o.xml, &kept);
         }
         let label = format!("changed outside PoB, but not loaded ({why}): that version is {kept}");
         self.changed_outside(id, o, label, found.commit, false);

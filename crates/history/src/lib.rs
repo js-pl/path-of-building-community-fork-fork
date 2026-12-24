@@ -22,8 +22,9 @@ mod git;
 mod recorder;
 
 pub use git::{GIT_ENV, Git, GitOptions};
-pub use recorder::{LONGEST, QUIET, Recorder};
+pub use recorder::{Edit, LONGEST, QUIET, Recorder, Totals};
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -234,6 +235,42 @@ impl Message {
     }
 }
 
+/// Where [`BuildRepo::set_name`] keeps names
+const TAGS: &str = "pob/";
+const MAIN: &str = "refs/heads/main";
+
+/// A tag, and the commit it is on
+struct Tag {
+    reference: String,
+    commit: String,
+    message: String,
+}
+
+impl Tag {
+    /// Its name after `pob/`, if it is one of ours
+    fn slug(&self) -> Option<&str> {
+        self.reference
+            .strip_prefix("refs/tags/")?
+            .strip_prefix(TAGS)
+    }
+}
+
+/// A version's name as every platform's files take it, as refs may be:
+/// `Before the respec!` is `before-the-respec`
+fn slug(name: &str) -> String {
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    // `v-` keeps clear of Windows' device names (`con`, `nul`)
+    match words.join("-") {
+        s if s.is_empty() => "version".into(),
+        s if s.len() <= 4 => format!("v-{s}"),
+        s => s,
+    }
+}
+
 /// `s` on one line, without control characters
 fn one_line(s: &str) -> String {
     s.split(|c: char| c.is_control())
@@ -251,8 +288,12 @@ pub struct Entry {
     pub time: i64,
     pub label: String,
     pub source: Source,
+    /// The lines under the label: the steps of the user's edits
+    pub steps: Vec<String>,
     /// The trailers but `Source`, in order
     pub trailers: Vec<(String, String)>,
+    /// What the user named it ([`BuildRepo::set_name`]), or a tag's name
+    pub name: Option<String>,
 }
 
 impl Entry {
@@ -732,22 +773,139 @@ impl BuildRepo {
 
     /// The last `n` versions, newest first
     pub fn log(&self, n: usize) -> Result<Vec<Entry>> {
+        self.log_before(None, n)
+    }
+
+    /// The last `n` versions before `version` (`None`: up to the latest),
+    /// newest first
+    pub fn log_before(&self, version: Option<&Version>, n: usize) -> Result<Vec<Entry>> {
         if n == 0 || self.head()?.is_none() {
             return Ok(Vec::new());
         }
         let count = format!("--max-count={}", n.min(i32::MAX as usize));
+        let mut args = vec!["--first-parent", &count];
+        match version {
+            Some(v) => args.extend(["--skip=1", v.as_str()]),
+            None => args.push(MAIN),
+        }
+        self.entries(&args, &self.names()?)
+    }
+
+    /// The versions with a name, newest first
+    pub fn named(&self) -> Result<Vec<Entry>> {
+        if self.head()?.is_none() {
+            return Ok(Vec::new());
+        }
+        let names = self.names()?;
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Only the history's own: a tag may be on any commit
+        let all = self.entries(&["--first-parent", MAIN], &names)?;
+        Ok(all.into_iter().filter(|e| e.name.is_some()).collect())
+    }
+
+    /// The named versions' names, by commit: tags, ours by the name in
+    /// their message
+    fn names(&self) -> Result<HashMap<String, String>> {
+        let mut names = HashMap::new();
+        for t in self.tags()? {
+            let ours = t.slug().is_some();
+            if ours || !names.contains_key(&t.commit) {
+                let short = t.reference.trim_start_matches("refs/tags/");
+                let name = if ours { &t.message } else { short };
+                names.insert(t.commit.clone(), name.to_string());
+            }
+        }
+        Ok(names)
+    }
+
+    fn tags(&self) -> Result<Vec<Tag>> {
         let out = text(self.git.run(
             &self.dir,
             &[
-                "log",
-                &count,
-                "--first-parent",
-                "--format=%H%x1f%ct%x1f%s%x1f%(trailers:only,unfold)%x1e",
-                BRANCH,
-                "--",
+                "for-each-ref",
+                "--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(contents:subject)",
+                "refs/tags",
             ],
             None,
         )?)?;
+        Ok(out
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.splitn(4, '\u{1f}').collect();
+                let [reference, object, peeled, message] = f[..] else {
+                    return None;
+                };
+                Some(Tag {
+                    reference: reference.into(),
+                    commit: if peeled.is_empty() { object } else { peeled }.into(),
+                    message: message.into(),
+                })
+            })
+            .collect())
+    }
+
+    /// Names a version, as a tag `pob/<name>`, in place of the name it had
+    /// from us; an empty name takes that away. No version changes, and tags
+    /// the user made stay.
+    pub fn set_name(&self, version: &Version, name: &str) -> Result<()> {
+        let name = one_line(name);
+        if name.chars().count() > MAX_NAME {
+            return Err(Error::Invalid(format!(
+                "a version's name has at most {MAX_NAME} characters"
+            )));
+        }
+        let tags = self.tags()?;
+        let old = tags
+            .iter()
+            .filter(|t| t.commit == version.as_str())
+            .filter_map(Tag::slug)
+            .collect::<Vec<_>>();
+        let mut new = None;
+        if !name.is_empty() {
+            let base = slug(&name);
+            let free = (1..)
+                .map(|n| match n {
+                    1 => base.clone(),
+                    n => format!("{base}-{n}"),
+                })
+                // One of this version's own may be replaced
+                .find(|s| old.contains(&s.as_str()) || tags.iter().all(|t| t.slug() != Some(s)))
+                .expect("a free name");
+            self.identify()?;
+            self.git.run(
+                &self.dir,
+                &[
+                    "tag",
+                    "--annotate",
+                    "--no-sign",
+                    "--force",
+                    "--cleanup=whitespace",
+                    "--file=-",
+                    &format!("{TAGS}{free}"),
+                    version.as_str(),
+                ],
+                Some(name.as_bytes()),
+            )?;
+            new = Some(free);
+        }
+        for s in old.iter().filter(|s| Some(**s) != new.as_deref()) {
+            self.git
+                .run(&self.dir, &["tag", "--delete", &format!("{TAGS}{s}")], None)?;
+        }
+        Ok(())
+    }
+
+    /// `git log` with `args`, read
+    fn entries(&self, args: &[&str], names: &HashMap<String, String>) -> Result<Vec<Entry>> {
+        let mut all = vec![
+            "log",
+            "--format=%H%x1f%ct%x1f%s%x1f%(trailers:only,unfold)%x1f%b%x1e",
+        ];
+        all.extend(args);
+        all.push("--");
+        let out = text(self.git.run(&self.dir, &all, None)?)?;
         Ok(out
             .split('\u{1e}')
             .filter_map(|record| {
@@ -770,11 +928,19 @@ impl BuildRepo {
                         }
                     }
                 }
+                let body = fields.next().unwrap_or("").trim();
+                // Ours end with the trailers, after an empty line
+                let steps = match source {
+                    Source::Other(_) => body,
+                    _ => body.rsplit_once("\n\n").map_or("", |(steps, _)| steps),
+                };
                 Some(Entry {
+                    name: names.get(&version.0).cloned(),
                     version,
                     time,
                     label,
                     source,
+                    steps: steps.lines().map(String::from).collect(),
                     trailers,
                 })
             })

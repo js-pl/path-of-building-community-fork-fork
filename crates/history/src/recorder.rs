@@ -17,6 +17,32 @@ const RETRY: Duration = Duration::from_secs(30);
 /// At most this many of the coalesced edits' labels go in the commit
 const MAX_LABELS: usize = 30;
 
+/// An edit of the user's, for [`Recorder::user_edit`]
+#[derive(Clone, Debug, Default)]
+pub struct Edit {
+    /// The part of the build it changed; empty: none in particular
+    pub area: String,
+    /// The undo step's label
+    pub label: String,
+    /// The build's stats before and after it, as [`Totals`] takes them
+    pub before: Vec<Option<f64>>,
+    pub after: Vec<Option<f64>>,
+}
+
+impl Edit {
+    pub fn new(area: impl Into<String>, label: impl Into<String>) -> Edit {
+        Edit {
+            area: area.into(),
+            label: label.into(),
+            ..Edit::default()
+        }
+    }
+}
+
+/// The trailers for what edits changed together, from the stats before the
+/// first and after the last
+pub type Totals = fn(&[Option<f64>], &[Option<f64>]) -> Vec<(String, String)>;
+
 /// Records one open build's history:
 ///
 /// - an agent's step is committed before [`Recorder::agent_step`] returns,
@@ -36,6 +62,7 @@ pub struct Recorder {
     repo: Option<BuildRepo>,
     quiet: Duration,
     longest: Duration,
+    totals: Option<Totals>,
     /// What waits to be committed, oldest first
     pending: Vec<Pending>,
     /// The commits made since [`Recorder::take_made`], with their content
@@ -58,21 +85,32 @@ enum What {
         labels: Vec<(String, String)>,
         first: Instant,
         last: Instant,
+        /// The stats before the first and after the last
+        before: Vec<Option<f64>>,
+        after: Vec<Option<f64>>,
     },
     /// A version of its own, due at once
     Found(Message),
 }
 
 impl Pending {
-    fn message(&self) -> Message {
-        let labels = match &self.what {
+    fn message(&self, totals: Option<Totals>) -> Message {
+        let (labels, trailers) = match &self.what {
             What::Found(m) => return m.clone(),
-            What::Edits { labels, .. } => labels,
+            What::Edits {
+                labels,
+                before,
+                after,
+                ..
+            } => (labels, totals.map_or(vec![], |t| t(before, after))),
         };
         if let [(_, one)] = labels.as_slice() {
-            return Message::user(one.clone());
+            let mut message = Message::user(one.clone());
+            message.trailers = trailers;
+            return message;
         }
         let mut message = Message::user(subject(labels));
+        message.trailers = trailers;
         message.body = labels
             .iter()
             .take(MAX_LABELS)
@@ -117,6 +155,7 @@ impl Recorder {
             repo,
             quiet: QUIET,
             longest: LONGEST,
+            totals: None,
             pending: Vec::new(),
             made: Vec::new(),
             retry: None,
@@ -135,6 +174,12 @@ impl Recorder {
         self
     }
 
+    /// Gives the user's commits trailers for what they changed
+    pub fn with_totals(mut self, totals: Totals) -> Recorder {
+        self.totals = Some(totals);
+        self
+    }
+
     /// Whether anything is recorded
     pub fn is_enabled(&self) -> bool {
         self.repo.is_some()
@@ -145,22 +190,28 @@ impl Recorder {
     }
 
     /// The user changed the build to `xml`, which the caller saved in the
-    /// build's file; `label` is the undo step's, `area` the part of the
-    /// build it changed (empty: none in particular). Runs no git: the edit
-    /// is committed later, with the ones after it in the same area.
-    pub fn user_edit(
-        &mut self,
-        xml: impl Into<String>,
-        area: impl Into<String>,
-        label: impl Into<String>,
-    ) {
+    /// build's file. Runs no git: the edit is committed later, with the
+    /// ones after it in the same area.
+    pub fn user_edit(&mut self, xml: impl Into<String>, edit: Edit) {
         if self.repo.is_none() {
             return;
         }
-        let (build, mut area, label) = (xml.into().into_bytes(), area.into(), label.into());
+        let build = xml.into().into_bytes();
+        let Edit {
+            mut area,
+            label,
+            before: was,
+            after: is,
+        } = edit;
         if let Some(Pending {
             build: b,
-            what: What::Edits { labels, last, .. },
+            what:
+                What::Edits {
+                    labels,
+                    last,
+                    after,
+                    ..
+                },
         }) = self.pending.last_mut()
             && let Some((current, _)) = labels.last()
             // While commits fail, one group: each keeps a whole build
@@ -180,6 +231,7 @@ impl Recorder {
                 labels.push(edit);
             }
             *last = Instant::now();
+            *after = is;
             return;
         }
         let now = Instant::now();
@@ -189,6 +241,8 @@ impl Recorder {
                 labels: vec![(area, label)],
                 first: now,
                 last: now,
+                before: was,
+                after: is,
             },
         });
     }
@@ -271,7 +325,7 @@ impl Recorder {
         let (Some(repo), Some(p)) = (&self.repo, self.pending.first()) else {
             return Ok(None);
         };
-        match repo.record(&p.build, &p.message()) {
+        match repo.record(&p.build, &p.message(self.totals)) {
             Ok(v) => {
                 let p = self.pending.remove(0);
                 self.made.extend(v.clone().map(|v| (v, p.build)));

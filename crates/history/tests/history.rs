@@ -1,6 +1,6 @@
 //! The history on the installed git, in throwaway directories
 
-use history::{BuildRepo, Git, History, Message, Recorder, Source, dir_name, free_name};
+use history::{BuildRepo, Edit, Git, History, Message, Recorder, Source, dir_name, free_name};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -165,7 +165,7 @@ fn without_git_nothing_is_recorded() {
     assert!(h.open("x").unwrap().is_none());
     let mut rec = Recorder::new(None);
     assert!(!rec.is_enabled());
-    rec.user_edit(V1, "Tree", "edit");
+    rec.user_edit(V1, Edit::new("Tree", "edit"));
     assert!(!rec.is_pending());
     assert_eq!(rec.agent_step(V2, &Message::agent("a", "b")).unwrap(), None);
     assert_eq!(rec.close().unwrap(), None);
@@ -177,9 +177,9 @@ fn without_git_nothing_is_recorded() {
 fn user_edits_coalesce_and_agent_steps_stay_apart() {
     let r = repo("coalesce");
     let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::from_secs(3600));
-    rec.user_edit(V1, "Tree", "Allocate A");
-    rec.user_edit(V2, "Tree", "Allocate B");
-    rec.user_edit(V2, "Tree", "Allocate B");
+    rec.user_edit(V1, Edit::new("Tree", "Allocate A"));
+    rec.user_edit(V2, Edit::new("Tree", "Allocate B"));
+    rec.user_edit(V2, Edit::new("Tree", "Allocate B"));
     // Not quiet long enough yet
     assert_eq!(rec.tick().unwrap(), None);
     assert!(rec.is_pending());
@@ -201,7 +201,7 @@ fn user_edits_coalesce_and_agent_steps_stay_apart() {
 fn user_edits_commit_once_quiet() {
     let r = repo("quiet");
     let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::ZERO);
-    rec.user_edit(V1, "Tree", "Level up");
+    rec.user_edit(V1, Edit::new("Tree", "Level up"));
     let v = rec.tick().unwrap().unwrap();
     assert_eq!(r.log(10).unwrap()[0].version, v);
     assert_eq!(r.log(10).unwrap()[0].label, "Level up");
@@ -214,13 +214,13 @@ fn steady_editing_is_committed_too() {
     let mut rec = Recorder::new(Some(r.clone()))
         .with_quiet(Duration::from_secs(3600))
         .with_longest(Duration::from_millis(50));
-    rec.user_edit(V1, "Tree", "Allocate A");
+    rec.user_edit(V1, Edit::new("Tree", "Allocate A"));
     std::thread::sleep(Duration::from_millis(60));
-    rec.user_edit(V2, "Tree", "Allocate B");
+    rec.user_edit(V2, Edit::new("Tree", "Allocate B"));
     rec.tick().unwrap().unwrap();
     assert_eq!(labels(&r), ["Tree: 2 changes"]);
     // The time counts from the first edit after it
-    rec.user_edit(V3, "Tree", "Allocate C");
+    rec.user_edit(V3, Edit::new("Tree", "Allocate C"));
     assert!(rec.due().unwrap() > std::time::Instant::now());
 }
 
@@ -228,11 +228,11 @@ fn steady_editing_is_committed_too() {
 fn another_area_closes_the_edits_before_it() {
     let r = repo("areas");
     let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::from_secs(3600));
-    rec.user_edit(V1, "Tree", "Allocate A");
+    rec.user_edit(V1, Edit::new("Tree", "Allocate A"));
     // Nothing in particular: stays in the area
-    rec.user_edit(V2, "", "Look");
+    rec.user_edit(V2, Edit::new("", "Look"));
     assert_eq!(rec.tick().unwrap(), None);
-    rec.user_edit(V3, "Skills", "Level a gem");
+    rec.user_edit(V3, Edit::new("Skills", "Level a gem"));
     // Only the tree's edits: the gems' may go on
     rec.tick().unwrap().unwrap();
     assert_eq!(labels(&r), ["Tree: 2 changes"]);
@@ -250,10 +250,10 @@ fn edits_of_several_areas_stay_together_while_commits_fail() {
     let lock = r.dir().join(".git/refs/heads/main.lock");
     std::fs::write(&lock, "").unwrap();
     let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::ZERO);
-    rec.user_edit(V1, "Tree", "Allocate A");
+    rec.user_edit(V1, Edit::new("Tree", "Allocate A"));
     assert!(rec.tick().is_err());
-    rec.user_edit(V2, "Skills", "Level a gem");
-    rec.user_edit(V3, "Tree", "Allocate B");
+    rec.user_edit(V2, Edit::new("Skills", "Level a gem"));
+    rec.user_edit(V3, Edit::new("Tree", "Allocate B"));
     let e = rec.agent_step(V1, &Message::agent("a", "b")).unwrap_err();
     assert!(e.to_string().contains("the user's earlier edits"), "{e}");
     std::fs::remove_file(&lock).unwrap();
@@ -265,11 +265,11 @@ fn edits_of_several_areas_stay_together_while_commits_fail() {
 fn closing_or_dropping_commits_what_waits() {
     let r = repo("close");
     let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::from_secs(3600));
-    rec.user_edit(V1, "Tree", "a");
+    rec.user_edit(V1, Edit::new("Tree", "a"));
     rec.close().unwrap().unwrap();
     {
         let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::from_secs(3600));
-        rec.user_edit(V2, "Tree", "b");
+        rec.user_edit(V2, Edit::new("Tree", "b"));
     }
     assert_eq!(r.log(10).unwrap().len(), 2);
 }
@@ -416,7 +416,7 @@ fn a_commit_that_fails_leaves_the_file() {
     assert!(!r.dir().join("build.xml.tmp").exists());
     // The user's edits keep waiting, and are committed once it works
     let mut rec = Recorder::new(Some(r.clone())).with_quiet(Duration::ZERO);
-    rec.user_edit(V2, "Tree", "Two");
+    rec.user_edit(V2, Edit::new("Tree", "Two"));
     assert!(rec.tick().is_err());
     assert!(rec.is_pending());
     std::fs::remove_file(&lock).unwrap();
@@ -558,4 +558,77 @@ fn an_identity_that_is_gone_is_made_again() {
     }
     let r = BuildRepo::open(git, r.dir()).unwrap();
     r.commit(V2, &Message::user("Two")).unwrap().unwrap();
+}
+
+#[test]
+fn the_users_edits_list_their_steps_and_totals() {
+    let r = repo("steps");
+    let mut rec = Recorder::new(Some(r.clone())).with_totals(|before, after| {
+        vec![("Life".into(), format!("{:?} {:?}", before[0], after[0]))]
+    });
+    let edit = |label: &str, before: f64, after: f64| Edit {
+        before: vec![Some(before)],
+        after: vec![Some(after)],
+        ..Edit::new("Tree", label)
+    };
+    rec.user_edit(V1, edit("Allocate A: a node", 1.0, 2.0));
+    rec.user_edit(V2, edit("Allocate B", 2.0, 5.0));
+    rec.flush().unwrap().unwrap();
+    rec.user_edit(V3, edit("Allocate C", 5.0, 6.0));
+    rec.flush().unwrap().unwrap();
+    let log = r.log(10).unwrap();
+    assert_eq!(log[1].label, "Tree: 2 changes");
+    assert_eq!(log[1].steps, ["Allocate A: a node", "Allocate B"]);
+    assert_eq!(log[1].trailer("Life"), Some("Some(1.0) Some(5.0)"));
+    assert_eq!(log[0].label, "Allocate C");
+    assert!(log[0].steps.is_empty());
+    assert_eq!(log[0].trailer("Life"), Some("Some(5.0) Some(6.0)"));
+    // Page by page
+    let before = r.log_before(Some(&log[0].version), 5).unwrap();
+    assert_eq!(before, log[1..]);
+    assert!(r.log_before(Some(&log[1].version), 5).unwrap().is_empty());
+}
+
+#[test]
+fn versions_have_names() {
+    let r = repo("version-names");
+    let a = r.commit(V1, &Message::user("One")).unwrap().unwrap();
+    let b = r.commit(V2, &Message::user("Two")).unwrap().unwrap();
+    let names = |r: &BuildRepo| -> Vec<Option<String>> {
+        r.log(10).unwrap().into_iter().map(|e| e.name).collect()
+    };
+    assert!(r.named().unwrap().is_empty());
+    r.set_name(&a, "  #1: Before\nthe respec \u{e9}! ").unwrap();
+    assert_eq!(
+        names(&r),
+        [None, Some("#1: Before the respec \u{e9}!".into())]
+    );
+    assert_eq!(r.named().unwrap().len(), 1);
+    // Git's tools have it too
+    assert_eq!(r.resolve("pob/1-before-the-respec").unwrap(), a);
+    // Two may have the same name, and Windows' device names are no trouble
+    r.set_name(&a, "con").unwrap();
+    r.set_name(&b, "Con").unwrap();
+    assert_eq!(names(&r), [Some("Con".into()), Some("con".into())]);
+    // Another name takes the place of the first; the same again is fine
+    r.set_name(&b, "Con").unwrap();
+    r.set_name(&b, "Boss").unwrap();
+    r.set_name(&a, "").unwrap();
+    assert_eq!(names(&r), [Some("Boss".into()), None]);
+    assert!(r.set_name(&a, &"x".repeat(65)).is_err());
+    // The user's own tags show, and stay
+    let tag = std::process::Command::new("git")
+        .arg("-C")
+        .arg(r.dir())
+        .args(["tag", "v1.0", a.as_str()])
+        .status()
+        .unwrap();
+    assert!(tag.success());
+    assert_eq!(names(&r)[1], Some("v1.0".into()));
+    r.set_name(&a, "Mine").unwrap();
+    assert_eq!(names(&r)[1], Some("Mine".into()));
+    r.set_name(&a, "").unwrap();
+    assert_eq!(names(&r)[1], Some("v1.0".into()));
+    // The history itself is as it was
+    assert_eq!(r.log(10).unwrap().len(), 2);
 }

@@ -115,11 +115,25 @@ impl<'d, S: Store> Agent<'d, S> {
                         J::Object(o)
                     })
                     .collect();
-                Ok(json!({
-                    "build": name,
-                    "pending": self.store.pending(id),
-                    "versions": versions,
-                }))
+                let mut out = Map::new();
+                out.insert("build".into(), json!(name));
+                out.insert("pending".into(), json!(self.store.pending(id)));
+                out.insert("versions".into(), json!(versions));
+                // The names the user gave, which are free text
+                let names: Map<String, J> = log
+                    .iter()
+                    .filter_map(|e| {
+                        let name = clean(e.name.as_deref()?, NAME_CAP, false);
+                        Some((short(&e.version), json!(name)))
+                    })
+                    .collect();
+                if !names.is_empty() {
+                    let mut f = Map::new();
+                    f.insert("names".into(), J::Object(names));
+                    let (k, v) = untrusted(f);
+                    out.insert(k, v);
+                }
+                Ok(J::Object(out))
             }
             "changes_since" => {
                 check_fields(req, &["build", "version"])?;
