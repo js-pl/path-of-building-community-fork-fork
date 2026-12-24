@@ -904,8 +904,9 @@ for HTTP, axum).
   none; a default address taken is a warning, an asked-for one an error).
   One endpoint, `/mcp`, a hand-rolled HTTP/1.1 server on a thread per
   connection: a POST carries one JSON-RPC message (or a batch) and is
-  answered with one JSON body, or 202 for notifications. The host sends
-  nothing of its own, so there is no SSE stream: GET is 405. `initialize`
+  answered with one JSON body, or 202 for notifications, or with an SSE
+  stream when there is progress to tell (below). The host sends nothing
+  outside an answer, so there is no stream to open with GET: it is 405. `initialize`
   makes a session (`Mcp-Session-Id`); later requests carry it, and a
   session that ended or belongs to another token is 404, a request without
   one 400; DELETE ends one. An `MCP-Protocol-Version` header the host
@@ -931,6 +932,22 @@ for HTTP, axum).
   their id (the hash's first 8 hex digits) and grant. A token missing,
   wrong or revoked is 401 with `WWW-Authenticate: Bearer`. The spec's
   OAuth flow is not served: harnesses take a static bearer header.
+- **Progress.** A tool call with a `progressToken` (`params._meta`) that
+  waits for a search job (`front`, `dominating`, `respec`, `job`,
+  `cancel`) gets a `notifications/progress` about every second before its
+  answer: `progress` is the seconds the job has run, `total` its time
+  budget (the number of evaluations isn't known ahead), and `message`
+  what it is doing, its evaluations and the best found so far. On stdio
+  they are messages before the answer. Over HTTP the answer becomes an SSE
+  stream with the first notification, the notifications and then the
+  answer its events; a call that is answered sooner, has no token, or
+  whose `Accept` has no `text/event-stream`, gets one JSON body as before.
+  The stream has no event ids: a client that lost it asks `job`. On the
+  control socket, which `pob mcp` uses, a request sent as `{"progress":
+  true, "request": {...}}` gets `{"progress": <the job's state>}` lines
+  before its answer; the hello's answer says `"progress": true` where the
+  host does this, so a `pob mcp` works with an older host too. Not yet: a
+  client's `notifications/cancelled` stops no search (`cancel` does).
 - **Off loopback.** Any `--listen` address but loopback warns that the
   token is all that guards the endpoint. Plain HTTP is served on loopback
   and on what counts as a container network: link-local addresses
@@ -1485,8 +1502,9 @@ changes as `apply` takes them.
   now stays allocated) and `{"keystone": name}` (allocated), for every
   verb that takes constraints; each outcome now carries its allocated
   nodes and keystones.
-- Not yet: MCP progress notifications (the HTTP endpoint has no SSE
-  stream), the UI's view of jobs, flags as constraints (an ailment
+- A call waiting for a job tells its progress over MCP
+  ([above](#built-mcp)).
+- Not yet: the UI's view of jobs, flags as constraints (an ailment
   immunity), repairs by crafts; the unique, craft and rare generators
   (`add_item` with an item's text would quote the author's text in a
   search's answer, so they need changes of their own).

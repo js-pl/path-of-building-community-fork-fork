@@ -16,6 +16,12 @@
 //! one, `<harness>-<time>`. `"ui_build": true` with no `builds` grants the
 //! user's build the UI shows when the connection is made (none when no UI
 //! shows one); the grant stays that build when the UI shows another.
+//!
+//! A request sent as `{"progress": true, "request": {"verb": ...}}` that
+//! waits for a search job gets `{"progress": <the job's state>}` lines
+//! before its answer; the hello's answer says `"progress": true` when the
+//! host does this.
+//!
 //! `"unsandboxed": true` marks the connection for the user's list, nothing
 //! more. The socket is the user's (only they can open
 //! it), so a hello may name any of the user's builds; no request after it
@@ -71,7 +77,75 @@ pub fn grant_of(hello: &J, now: i64) -> Result<Grant, String> {
 pub struct Call {
     pub grant: Grant,
     pub line: String,
+    /// Whether [`progress_line`]s may come on `reply` before the answer
+    pub progress: bool,
     pub reply: mpsc::Sender<String>,
+}
+
+const PROGRESS: &str = "{\"progress\":";
+
+/// A job's state for a call waiting for it, as a line before its answer
+pub fn progress_line(job: &J) -> String {
+    format!("{PROGRESS}{job}}}")
+}
+
+/// The job's state in a line, if it isn't the answer yet (an answer is
+/// `{"ok": ...}` or `{"error": ...}`)
+pub fn progress_of(line: &str) -> Option<J> {
+    line.starts_with(PROGRESS)
+        .then(|| {
+            serde_json::from_str::<J>(line)
+                .ok()?
+                .get("progress")
+                .cloned()
+        })
+        .flatten()
+}
+
+/// Asks for a request's progress too
+fn with_progress(req: &J) -> J {
+    json!({ "progress": true, "request": req })
+}
+
+/// The request in a line, and whether its progress is asked for
+fn unwrap_request(line: String) -> (String, bool) {
+    if line.trim_start().starts_with("{\"progress\"")
+        && let Ok(v) = serde_json::from_str::<J>(&line)
+        && let Some(r) = v.get("request")
+    {
+        return (r.to_string(), v["progress"] == true);
+    }
+    (line, false)
+}
+
+/// A client's request and its answer, `{"ok": ...}` or `{"error": ...}`,
+/// over a control connection; `progress` gets the state of a job it waits
+/// for
+pub fn ask(
+    reader: &mut impl BufRead,
+    writer: &mut impl Write,
+    req: &J,
+    progress: Option<&mut dyn FnMut(&J)>,
+) -> Result<J, String> {
+    let line = match progress {
+        Some(_) => with_progress(req).to_string(),
+        None => req.to_string(),
+    };
+    writeln!(writer, "{line}").map_err(|e| e.to_string())?;
+    let mut progress = progress;
+    loop {
+        let line = read_line(reader)
+            .map_err(|e| e.to_string())?
+            .ok_or("the host closed the connection")?;
+        match progress_of(&line) {
+            Some(job) => {
+                if let Some(p) = &mut progress {
+                    p(&job);
+                }
+            }
+            None => return serde_json::from_str(&line).map_err(|e| e.to_string()),
+        }
+    }
 }
 
 /// Reads one line of at most [`MAX_LINE`] bytes; `None` at the end
@@ -170,6 +244,7 @@ pub fn connection_in(
             "connection": grant.connection,
             "agent_directory": grant.dir,
             "builds": grant.builds,
+            "progress": true,
         } })
     )?;
     let listed = registry.map(|(reg, close)| (reg, reg.add("socket", &grant, None, close)));
@@ -199,17 +274,25 @@ fn serve_lines(
             reg.touch(id);
         }
         let (tx, rx) = mpsc::channel();
+        let (line, progress) = unwrap_request(line);
         let call = Call {
             grant: grant.clone(),
             line,
+            progress,
             reply: tx,
         };
         if calls.send(call).is_err() {
             break;
         }
-        let Ok(answer) = rx.recv() else { break };
-        writeln!(stream.get_mut(), "{answer}")?;
-        stream.get_mut().flush()?;
+        // The answer, after its job's progress if asked for
+        loop {
+            let Ok(line) = rx.recv() else { return Ok(()) };
+            writeln!(stream.get_mut(), "{line}")?;
+            stream.get_mut().flush()?;
+            if progress_of(&line).is_none() {
+                break;
+            }
+        }
     }
     Ok(())
 }
@@ -233,6 +316,30 @@ pub fn now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_lines() {
+        let req = json!({ "verb": "front", "wait": 5 });
+        let (r, p) = unwrap_request(with_progress(&req).to_string());
+        assert_eq!(serde_json::from_str::<J>(&r).unwrap(), req);
+        assert!(p);
+        assert_eq!(unwrap_request(req.to_string()), (req.to_string(), false));
+        let job = json!({ "id": "j1", "phase": "x" });
+        assert_eq!(progress_of(&progress_line(&job)), Some(job.clone()));
+        assert_eq!(
+            progress_of(&json!({ "ok": { "progress": 1 } }).to_string()),
+            None
+        );
+
+        // A client gets the progress, then the answer
+        let lines = format!("{}\n{}\n", progress_line(&job), json!({ "ok": 1 }));
+        let (mut sent, mut seen) = (Vec::new(), Vec::new());
+        let mut note = |j: &J| seen.push(j.clone());
+        let a = ask(&mut lines.as_bytes(), &mut sent, &req, Some(&mut note)).unwrap();
+        assert_eq!(a, json!({ "ok": 1 }));
+        assert_eq!(seen, [job]);
+        assert!(String::from_utf8(sent).unwrap().contains("\"request\""));
+    }
 
     #[test]
     fn hellos() {

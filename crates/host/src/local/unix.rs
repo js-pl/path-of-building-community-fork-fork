@@ -2,7 +2,7 @@
 //! user can enter, itself only the user's
 
 use crate::connections::{Closer, Registry};
-use crate::control::{Call, connection_in, now, read_line};
+use crate::control::{Call, ask, connection_in, now, read_line};
 use serde_json::{Value as J, json};
 use std::io::{BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -117,10 +117,13 @@ impl Client {
 
     /// One request's answer, `{"ok": ...}` or `{"error": ...}`
     pub fn call(&mut self, req: &J) -> Result<J, String> {
-        writeln!(self.writer, "{req}").map_err(|e| e.to_string())?;
-        let line = read_line(&mut self.reader)
-            .map_err(|e| e.to_string())?
-            .ok_or("the host closed the connection")?;
-        serde_json::from_str(&line).map_err(|e| e.to_string())
+        ask(&mut self.reader, &mut self.writer, req, None)
+    }
+
+    /// [`Client::call`], with the state of a search job the request waits
+    /// for given to `progress`, by a host that sends it
+    pub fn call_with(&mut self, req: &J, progress: &mut dyn FnMut(&J)) -> Result<J, String> {
+        let progress = (self.hello["progress"] == true).then_some(progress);
+        ask(&mut self.reader, &mut self.writer, req, progress)
     }
 }
