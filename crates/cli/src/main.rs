@@ -1083,7 +1083,8 @@ fn mcp(args: &[String]) {
         }
         relay(&socket, &hello, start, host_builds.as_deref())
     };
-    let stdin = std::io::stdin().lock();
+    // Not locked: it is read on another thread
+    let stdin = std::io::BufReader::new(std::io::stdin());
     let stdout = std::io::stdout().lock();
     if let Err(e) = host::mcp::stdio(stdin, stdout, connect) {
         die(e);
@@ -1126,9 +1127,8 @@ fn relay(
         }
     };
     let mut client = client;
-    Ok(Box::new(move |req, progress| match progress {
-        Some(p) => client.call_with(req, p),
-        None => client.call(req),
+    Ok(Box::new(move |req, progress, cancel| {
+        client.call_with(req, progress, cancel)
     }))
 }
 

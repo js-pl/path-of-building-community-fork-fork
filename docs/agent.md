@@ -1011,8 +1011,32 @@ for HTTP, axum).
   control socket, which `pob mcp` uses, a request sent as `{"progress":
   true, "request": {...}}` gets `{"progress": <the job's state>}` lines
   before its answer; the hello's answer says `"progress": true` where the
-  host does this, so a `pob mcp` works with an older host too. Not yet: a
-  client's `notifications/cancelled` stops no search (`cancel` does).
+  host does this, so a `pob mcp` works with an older host too.
+- **Cancelling.** A client's `notifications/cancelled` names a request of
+  its own that still runs, on stdio or over HTTP. A `front`, `dominating`
+  or `respec` call that waits for its search stops the search, as `cancel`
+  does; a call that hasn't begun never does; `job` and `cancel` only stop
+  waiting, as another call, maybe another connection's, started the
+  search. Other verbs run to their end, an edit among them, and only their
+  answer is dropped. A cancelled request gets no answer: over HTTP its POST
+  is answered 202 without a body, or its SSE stream just ends. Whichever
+  comes first on the engine thread, the cancel or the answer, decides; so
+  a cancel that comes too late changes nothing and the answer, with the
+  job's id, is sent. Ids that are unknown (over HTTP also those of a
+  request that hasn't arrived) or answered are ignored, and `initialize`
+  isn't a tool call, so it can't be cancelled. Each stdio connection and
+  each HTTP session keeps its own requests (`mcp::Pending`), so none
+  reaches another's. `pob mcp` reads its input on a thread of its own, and
+  tells the host on a second connection to the control socket, as nothing
+  can be written to a Windows pipe while a thread waits in a read of it:
+  the hello's answer has `"cancel": <key>`, a random key only that
+  connection is told, a request is sent as `{"progress": ..., "request":
+  {...}, "seq": <n>}`, and `{"admin": {"cancel": {"key": <key>, "seq":
+  <n>}}}` cancels it, also when it overtakes the request. With an older
+  host, whose hello has no key, a search runs on and its call is answered;
+  only calls not sent yet are cancelled. Tests: `cancelled_on_stdio` and
+  `cancelled_with_an_older_host` in `crates/host/tests/mcp.rs`,
+  `cancelled_over_http` in `http.rs`.
 - **Off loopback.** Any `--listen` address but loopback warns that the
   token is all that guards the endpoint. Plain HTTP is served on loopback
   and on what counts as a container network: link-local addresses

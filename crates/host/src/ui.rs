@@ -213,7 +213,7 @@ impl<'d> Host<'d> {
                     }) as Box<dyn FnMut(J)>
                 });
                 self.agent
-                    .submit_with(&c.grant, &c.line, progress, move |a| {
+                    .submit_with(&c.grant, &c.line, progress, c.cancel, move |a| {
                         let _ = reply.send(a);
                     });
             }
