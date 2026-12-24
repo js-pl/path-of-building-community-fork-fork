@@ -166,8 +166,9 @@ marked untrusted.
   clean`. Only the user cleans up, not the agent, so the rule that no verb
   deletes a build stays simple. Removed directories go to the builds'
   `trash/`, which only the user empties.
-- **On exit.** `pob agent --clean` removes the agent's directory when its
-  container stops, except builds the user kept.
+- **On exit.** `pob agent --clean` removes the agent's directory (to the
+  trash, too) when its container stops, except builds the user kept.
+
 
 ### The pieces
 
@@ -676,8 +677,19 @@ above was silent:
   directory, or all of them, with what is left in it, to the builds'
   `trash/` (a reserved name like `agents`), which only the user empties.
   A client showing a build that moved follows it (or shows the first
-  build). Not yet: `pob agents clean` on the command line and `pob agent
-  --clean` (with step 5's container).
+  build).
+- **Cleaning up from the command line.** `pob agents dirs` lists the agent
+  directories with their builds and sizes, `pob agents clean <dir>` moves
+  one to `trash/`, and `pob agents clean` all of them but those a connected
+  agent has, which it names. `pob agent --clean` does it for its run's
+  directory once the harness has ended and the token is revoked (with
+  `--no-container` too, where it names the directory for `pob mcp`). They
+  are `admin` hellos on the control socket, `"agent_directories"` and
+  `{"clean": <dir> | null}`, which the registry passes on to the engine
+  thread, so they run the same code as the tab's Clean up: open builds are
+  closed and their waiting edits committed first, histories move along,
+  and builds the user kept have left the directory. No verb reaches them,
+  and a connection's hello can't be followed by one.
 - **Options** (on the host only, a button in the top bar): a dialog laid
   out like upstream's Options popup (`main:OpenOptionsPopup`: a header
   per section, labels right-aligned before their controls, Save and
@@ -974,9 +986,9 @@ where the design above was silent:
   Arguments after `--` otherwise go to the harness.
 - **Podman only** for now (`POB_PODMAN` names another binary). Without
   Podman, `pob agent` says how to install it or to use `--no-container`.
-- Not built yet: `--clean` (removing the agent directory when the run
-  ends: the host cleans up only from the UI's Agents tab so far, so it
-  needs `pob agents clean` on the control socket first); the Agents tab's
+- `--clean` moves the run's agent directory to the trash when it ends
+  ([above](#built-the-web-app-on-the-host)).
+- Not built yet: the Agents tab's
   "unsandboxed" mark for `--no-container` connections; Docker; changing the defaults in the host's config (today they
   are fixed, except `--allow`).
 

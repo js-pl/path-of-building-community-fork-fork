@@ -770,3 +770,85 @@ fn ui_context_and_the_default_build() {
     assert_eq!(registry.ui_build(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `pob agents dirs` and `clean`, over the control socket: every idle
+/// directory goes to the trash with its history, one an agent is connected
+/// with only when it is named, and what the user kept stays
+#[test]
+fn cleaning_up_from_the_control_socket() {
+    let Some(git) = Git::find() else {
+        eprintln!("no git: skipped");
+        return;
+    };
+    let dir = temp("clean");
+    let builds = dir.join("builds");
+    let xml = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/generated/gen-0003.xml"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(builds.join("RF")).unwrap();
+    std::fs::write(builds.join("RF/build.xml"), &xml).unwrap();
+    let mut h = Host::new(data(), FsStore::new(&builds, Some(git)));
+    let (msgs, inbox) = mpsc::channel();
+    let registry = std::sync::Arc::new(host::connections::Registry::default());
+    registry.set_engine(host::ui::engine(msgs.clone()));
+    h.registry = Some(registry.clone());
+    let (calls, called) = mpsc::channel();
+    let to = msgs.clone();
+    std::thread::spawn(move || host::ui::forward(called, to));
+    let socket = host::local::endpoint_in(&dir.join("run"), "control.sock");
+    let listener = host::local::listen(&socket).unwrap();
+    std::thread::spawn(move || host::local::serve(listener, calls, registry));
+
+    let at = builds.clone();
+    let client = std::thread::spawn(move || {
+        let admin = |req: J| host::local::admin(&socket, req);
+        let connect = |agent: &str| {
+            let hello =
+                json!({ "hello": { "harness": "claude", "builds": ["RF"], "agent": agent } });
+            let mut c = host::local::Client::connect(&socket, &hello).unwrap();
+            let a = c.call(&json!({ "verb": "copy", "name": "try" })).unwrap();
+            assert!(a.get("ok").is_some(), "{a}");
+            c
+        };
+        let connections = || {
+            let a = admin(json!("connections")).unwrap();
+            a["connections"].as_array().unwrap().len()
+        };
+        for d in ["done-1", "done-2"] {
+            drop(connect(d));
+        }
+        // Their ends are noticed on threads of their own
+        while connections() > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let working = connect("working");
+        // The user kept one
+        std::fs::rename(at.join("agents/done-2/try"), at.join("Kept")).unwrap();
+        let a = admin(json!("agent_directories")).unwrap();
+        assert_eq!(a["dirs"].as_array().unwrap().len(), 3, "{a}");
+
+        let a = admin(json!({ "clean": null })).unwrap();
+        assert_eq!(a["cleaned"].as_array().unwrap().len(), 2, "{a}");
+        assert_eq!(a["in_use"], json!(["working"]), "{a}");
+        assert!(at.join("trash/done-1/try/.git").is_dir());
+        assert!(at.join("agents/working/try/build.xml").is_file());
+        assert!(at.join("Kept/.git").is_dir());
+        assert!(at.join("RF/build.xml").is_file());
+
+        let a = admin(json!({ "clean": "working" })).unwrap();
+        assert_eq!(a["cleaned"][0]["dir"], "working", "{a}");
+        assert!(at.join("trash/working/try/.git").is_dir());
+        drop(working);
+        // Gone already, or never there: nothing to clean
+        for d in ["working", "../RF"] {
+            let a = admin(json!({ "clean": d })).unwrap();
+            assert_eq!(a["cleaned"], json!([]), "{a}");
+        }
+        assert!(admin(json!({ "clean": 1 })).is_err());
+        msgs.send(Msg::Stop).unwrap();
+    });
+    h.run(inbox);
+    client.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
