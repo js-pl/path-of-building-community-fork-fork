@@ -330,6 +330,7 @@ impl<'d, S: Store> Agent<'d, S> {
             verb: "respec".into(),
             build: id,
             name: name.clone(),
+            by: grant.connection.clone(),
             version,
             seconds,
             wait,

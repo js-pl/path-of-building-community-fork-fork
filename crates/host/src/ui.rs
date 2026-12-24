@@ -100,6 +100,10 @@ pub struct Host<'d> {
 
 type R<T> = Result<T, String>;
 
+/// The host requests the Agents tab repeats on a timer: a page left open
+/// on it isn't the one the user used last because of them
+const POLLED: &[&str] = &["connections", "agents", "jobs"];
+
 /// A build's name for the UI: a user's build by its name, an agent's as
 /// `agents/<dir>/<name>`
 pub fn ui_name(id: &BuildId) -> String {
@@ -209,10 +213,6 @@ impl<'d> Host<'d> {
                 self.send(client, &hello);
             }
             Msg::Ui { client, text } => {
-                if let Some(c) = self.clients.get_mut(&client) {
-                    c.seen = Instant::now();
-                    self.active = Some(client);
-                }
                 let answer = self.ui(client, &text);
                 self.send(client, &answer);
             }
@@ -402,6 +402,13 @@ impl<'d> Host<'d> {
             Ok(v) => v,
             Err(e) => return json!({ "error": format!("not JSON: {e}") }),
         };
+        // The user uses this client, unless it only looks again on a timer
+        if !msg["host"].as_str().is_some_and(|h| POLLED.contains(&h))
+            && let Some(c) = self.clients.get_mut(&client)
+        {
+            c.seen = Instant::now();
+            self.active = Some(client);
+        }
         let mut answer = match self.ui_answer(client, &msg) {
             Ok(v) => v,
             Err(e) => json!({ "error": e }),
@@ -504,7 +511,14 @@ impl<'d> Host<'d> {
                 };
                 json!({ "cleaned": self.clean(dirs)? })
             }
-            "jobs" => json!({ "jobs": self.agent.jobs_json() }),
+            "jobs" => {
+                let named = |(id, mut job): (BuildId, J)| {
+                    job["build"] = json!(ui_name(&id));
+                    job
+                };
+                let jobs: Vec<J> = self.agent.jobs().into_iter().map(named).collect();
+                json!({ "jobs": jobs })
+            }
             "cancel_job" => {
                 let id = req["job"].as_str().ok_or("cancel_job takes a job's id")?;
                 json!({ "cancelled": self.agent.cancel_job(id) })
