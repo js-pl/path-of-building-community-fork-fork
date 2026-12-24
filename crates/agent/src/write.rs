@@ -30,6 +30,7 @@ const CHANGES: &[(&str, &[&str])] = &[
     ("set_main_skill", &["group", "skill"]),
     ("add_item", &["text", "slot"]),
     ("equip", &["slot", "item"]),
+    ("craft", crate::craft::FIELDS),
     ("set_config", &["option", "value"]),
     ("select_set", &["kind", "id"]),
 ];
@@ -43,6 +44,8 @@ pub(crate) enum Kind {
     Restore,
     /// A step undone before, applied again, committed at once
     Redo,
+    /// The user's import over the build, committed at once
+    Import,
 }
 
 /// An item's text cap
@@ -133,6 +136,9 @@ impl<'d, S: Store> Agent<'d, S> {
             let before = stats(&mut o.session)?;
             let mut labels = Vec::new();
             let mut done = Vec::new();
+            // Put back when a change fails, with the UI's open popups,
+            // which a load refuses
+            let as_it_was = o.session.clone();
             for c in changes {
                 match agent.names.change(&mut o.session, c) {
                     Ok((label, d)) => {
@@ -140,7 +146,7 @@ impl<'d, S: Store> Agent<'d, S> {
                         done.push(d);
                     }
                     Err(e) => {
-                        reload(o)?;
+                        o.session = as_it_was;
                         let verb = c["verb"].as_str().unwrap_or("?");
                         return Err(if changes.len() > 1 {
                             format!("{verb}: {e}; nothing was changed")
@@ -207,6 +213,7 @@ impl<'d, S: Store> Agent<'d, S> {
             },
             restore: kind == Kind::Restore,
             redo: kind == Kind::Redo,
+            user: kind == Kind::Import,
             trailers,
         };
         let saved = match who {
@@ -379,6 +386,28 @@ impl<'d, S: Store> Agent<'d, S> {
         })
     }
 
+    /// Replaces a build with an imported one, as a step of the user's: the
+    /// store commits the build as it was first, so the history keeps it
+    pub(crate) fn import_over(&mut self, id: &BuildId, xml: &str) -> R<J> {
+        self.with_open(id, |agent, o| {
+            let before = stats(&mut o.session)?;
+            if let Err(e) = load(&mut o.session, xml, &id.name) {
+                reload(o)?;
+                return Err(e);
+            }
+            agent.finish(
+                Who::User,
+                id,
+                id.name.clone(),
+                o,
+                before,
+                "import".into(),
+                vec![],
+                Kind::Import,
+            )
+        })
+    }
+
     /// `copy`: a build of the grant, as it is now, into the agent directory
     pub(crate) fn copy(&mut self, grant: &Grant, req: &J) -> R<J> {
         check_fields(req, &["build", "name"])?;
@@ -427,6 +456,7 @@ impl<'d, S: Store> Agent<'d, S> {
             agent: grant.connection.clone(),
             restore: false,
             redo: false,
+            user: false,
             trailers: Vec::new(),
         };
         let commit = self.store.create(to, xml, &step)?;
@@ -637,6 +667,7 @@ impl Names {
                 };
                 Ok((label, json!({ "slot": slot, "item": item })))
             }
+            "craft" => crate::craft::craft(s, c),
             "set_config" => set_config(s, c),
             "select_set" => {
                 let kind = need_str(c, "kind")?;
@@ -855,7 +886,7 @@ pub(crate) fn item_slots(s: &mut Dispatcher) -> R<Vec<String>> {
         .collect())
 }
 
-fn check_slot(s: &mut Dispatcher, slot: &str) -> R<()> {
+pub(crate) fn check_slot(s: &mut Dispatcher, slot: &str) -> R<()> {
     let slots = item_slots(s)?;
     if slots.iter().any(|x| x == slot) {
         Ok(())
@@ -864,9 +895,8 @@ fn check_slot(s: &mut Dispatcher, slot: &str) -> R<()> {
     }
 }
 
-/// An item's base, by its id
 /// The id of the item in a slot, if any
-fn slot_item(s: &mut Dispatcher, slot: &str) -> R<Option<f64>> {
+pub(crate) fn slot_item(s: &mut Dispatcher, slot: &str) -> R<Option<f64>> {
     let items = cmd(s, json!({ "cmd": "items" }))?;
     Ok(items["slots"]
         .as_array()
@@ -876,6 +906,7 @@ fn slot_item(s: &mut Dispatcher, slot: &str) -> R<Option<f64>> {
         .and_then(|x| x["item"].as_f64()))
 }
 
+/// An item's base, by its id
 fn item_base(s: &mut Dispatcher, id: Option<f64>) -> R<String> {
     let items = cmd(s, json!({ "cmd": "items" }))?;
     let base = items["items"]

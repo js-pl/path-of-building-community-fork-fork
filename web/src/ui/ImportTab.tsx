@@ -6,6 +6,10 @@ import { useEffect, useState } from "preact/hooks";
 import type { TabProps } from "../app";
 import { engine } from "../app";
 import type { Engine } from "../engine/client";
+import { type Import, readImport } from "../engine/importCode";
+import { type Choice, ConfirmDialog } from "./Dialog";
+
+type ImportArgs = (Import & { valid: true })["args"];
 
 const STORE = "pob-builds";
 
@@ -19,11 +23,13 @@ function readSaved(): Saved[] {
   }
 }
 
-function writeSaved(list: Saved[]) {
+// False when the browser's storage is full or unavailable
+function writeSaved(list: Saved[]): boolean {
   try {
     localStorage.setItem(STORE, JSON.stringify(list));
+    return true;
   } catch {
-    // storage unavailable
+    return false;
   }
 }
 
@@ -35,23 +41,96 @@ export async function loadFromHash(e: Engine): Promise<boolean> {
   return true;
 }
 
-function looksLikeXml(text: string) {
-  return text.trimStart().startsWith("<");
-}
+// Upstream's import modes (ImportTab.lua, importCodeMode)
+type Mode = "this" | "new";
+type Loaded = { error?: string; note?: string };
 
-export function ImportTab({ act, state }: TabProps) {
+export function ImportTab({ act, state, openTab }: TabProps) {
   const [input, setInput] = useState("");
+  // An opened .xml file takes the place of the pasted text
+  const [file, setFile] = useState<{ name: string; text: string } | null>(null);
+  const [checked, setChecked] = useState<Import | null>(null);
+  const [mode, setMode] = useState<Mode>("this");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<Loaded | null>(null);
+  const [asking, setAsking] = useState<{ title: string; text: string; choices: Choice[] } | null>(null);
   const [code, setCode] = useState("");
   const [saved, setSaved] = useState<Saved[]>(readSaved);
   const [name, setName] = useState(state.name);
 
   useEffect(() => setName(state.name), [state.name]);
 
-  const load = async (text: string, buildName?: string) => {
-    const t = text.trim();
-    if (!t) return;
-    if (looksLikeXml(t)) await act("loadXml", { xml: t, name: buildName });
-    else await act("loadCode", { code: t, name: buildName });
+  const text = file?.text ?? input;
+  useEffect(() => {
+    let stale = false;
+    setResult(null);
+    readImport(text).then((r) => !stale && setChecked(r));
+    return () => {
+      stale = true;
+    };
+  }, [text]);
+
+  // Whether the host commits the build before an import replaces it
+  const kept = !!engine.hosted?.history;
+
+  const importThis = async (args: ImportArgs) => {
+    if (engine.hosted) {
+      const r = await engine.hosted.host<{ unchanged?: boolean }>("import", args);
+      if (r.unchanged) return setResult({ note: "This build is the same already: nothing changed." });
+    } else await load(args, state.name);
+    done();
+  };
+  const importNew = async (args: ImportArgs) => {
+    await load(args, file?.name ?? "Imported build");
+    done();
+  };
+  const load = (args: ImportArgs, buildName: string) => engine.call("xml" in args ? "loadXml" : "loadCode", { ...args, name: buildName });
+  const done = () => {
+    setInput("");
+    setFile(null);
+    void act("state");
+    openTab("Tree");
+  };
+  const run = async (f: () => Promise<void>) => {
+    setBusy(true);
+    setResult(null);
+    try {
+      await f();
+    } catch (e) {
+      setResult({ error: String(e instanceof Error ? e.message : e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // In the browser one build is open at a time, and opening another drops
+  // it: with unsaved changes, ask first. The host keeps every build.
+  const leaving = async (go: () => Promise<void>) => {
+    if (engine.hosted || !state.unsaved) return void run(go);
+    // Saved here as it is, though the engine knows of no file
+    const now = await engine.call<{ code: string }>("saveCode").catch(() => null);
+    if (saved.some((s) => s.code === now?.code)) return void run(go);
+    setAsking({
+      title: "Unsaved changes",
+      text: `${state.name} has unsaved changes, which are lost when another build opens.`,
+      choices: [
+        { label: "Save in this browser", run: () => void run(async () => ((await saveHere()) ? go() : undefined)) },
+        { label: "Don't save", danger: true, run: () => void run(go) },
+      ],
+    });
+  };
+
+  const startImport = () => {
+    if (!checked?.valid || busy) return;
+    const { args } = checked;
+    if (mode === "new") return void leaving(() => importNew(args));
+    setAsking({
+      title: "Build Import",
+      text: kept
+        ? "Importing to the current build will replace ALL existing data for this build. The build as it is now is kept in its history first, where you can restore it."
+        : "Warning: Importing to the current build will erase ALL existing data for this build.",
+      choices: [{ label: "Import", danger: !kept, run: () => void run(() => importThis(args)) }],
+    });
   };
 
   const exportCode = async () => {
@@ -69,33 +148,82 @@ export function ImportTab({ act, state }: TabProps) {
     URL.revokeObjectURL(a.href);
   };
 
-  const saveHere = async () => {
+  const saveHere = async (): Promise<boolean> => {
     const c = await exportCode();
-    const list = [{ name: name || "Unnamed build", code: c, saved: Date.now() }, ...saved.filter((s) => s.name !== name)];
+    const list = [{ name: name || "Unnamed build", code: c, saved: Date.now() }, ...saved.filter((s) => s.name !== (name || "Unnamed build"))];
+    if (!writeSaved(list)) {
+      setResult({ error: "The build could not be saved: this browser's storage is full or turned off." });
+      return false;
+    }
     setSaved(list);
-    writeSaved(list);
+    return true;
   };
 
   return (
     <div class="import-tab">
       <section>
         <h3>Import</h3>
-        <p>Paste a build code or the XML of a build.</p>
-        <textarea rows={6} value={input} onInput={(e) => setInput((e.target as HTMLTextAreaElement).value)} />
+        <p id="import-hint">To import a build, enter its code or XML here:</p>
+        <textarea
+          rows={6}
+          aria-labelledby="import-hint"
+          value={input}
+          disabled={!!file}
+          onInput={(e) => setInput((e.target as HTMLTextAreaElement).value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.shiftKey) return;
+            e.preventDefault();
+            startImport();
+          }}
+        />
+        <p class="import-state" role="status">
+          {file ? (
+            <>
+              {file.name}.xml{" "}
+              <button class="small" onClick={() => setFile(null)}>
+                Remove
+              </button>{" "}
+            </>
+          ) : null}
+          {checked ? <span class={checked.valid ? "good" : "error"}>{checked.detail}</span> : null}
+          {result?.error ? <span class="error"> {result.error}</span> : null}
+          {result?.note ? <span> {result.note}</span> : null}
+        </p>
         <div class="buttons">
-          <button onClick={() => load(input)}>Import</button>
+          <select aria-label="Import mode" value={mode} disabled={!checked?.valid} onChange={(e) => setMode((e.target as HTMLSelectElement).value as Mode)}>
+            <option value="this">Import to this build</option>
+            <option value="new">Import to a new build</option>
+            <option value="compare" disabled>
+              Import as comparison (not available yet)
+            </option>
+          </select>
+          <button onClick={startImport} disabled={!checked?.valid || busy}>
+            {busy ? "Importing…" : "Import"}
+          </button>
           <label class="file">
             Open .xml file
             <input
               type="file"
               accept=".xml,text/xml"
               onChange={async (e) => {
-                const f = (e.target as HTMLInputElement).files?.[0];
-                if (f) await load(await f.text(), f.name.replace(/\.xml$/i, ""));
+                const el = e.target as HTMLInputElement;
+                const f = el.files?.[0];
+                if (f) setFile({ name: f.name.replace(/\.xml$/i, ""), text: await f.text() });
+                // The same file can be opened again
+                el.value = "";
               }}
             />
           </label>
-          <button onClick={() => act("newBuild")}>New build</button>
+          <button
+            onClick={() =>
+              leaving(async () => {
+                await engine.call("newBuild");
+                done();
+              })
+            }
+          >
+            New build
+          </button>
         </div>
       </section>
       <section>
@@ -128,12 +256,21 @@ export function ImportTab({ act, state }: TabProps) {
         <h3>Builds saved in this browser</h3>
         <div class="buttons">
           <input type="text" value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
-          <button onClick={saveHere}>Save current build</button>
+          <button onClick={() => void saveHere()}>Save current build</button>
         </div>
         <ul class="saved">
           {saved.map((s) => (
             <li key={s.name}>
-              <button onClick={() => load(s.code, s.name)}>{s.name}</button>
+              <button
+                onClick={() =>
+                  leaving(async () => {
+                    await load({ code: s.code }, s.name);
+                    done();
+                  })
+                }
+              >
+                {s.name}
+              </button>
               <span class="date">{new Date(s.saved).toLocaleString()}</span>
               <button
                 class="small"
@@ -149,6 +286,7 @@ export function ImportTab({ act, state }: TabProps) {
           ))}
         </ul>
       </section>
+      {asking ? <ConfirmDialog {...asking} onClose={() => setAsking(null)} /> : null}
     </div>
   );
 }

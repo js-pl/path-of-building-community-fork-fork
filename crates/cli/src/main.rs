@@ -1057,6 +1057,8 @@ struct Cleanup {
     podman: PathBuf,
     proxy: String,
     network: String,
+    /// The relay's container and volume, when the route has one
+    relay: Option<String>,
     dir: Option<PathBuf>,
 }
 
@@ -1071,6 +1073,10 @@ impl Drop for Cleanup {
         };
         quiet(&["rm", "-f", "-t", "0", &self.proxy]);
         quiet(&["network", "rm", "-f", &self.network]);
+        if let Some(r) = &self.relay {
+            quiet(&["rm", "-f", "-t", "0", r]);
+            quiet(&["volume", "rm", "-f", r]);
+        }
         if let Some(d) = &self.dir {
             let _ = std::fs::remove_dir_all(d);
         }
@@ -1122,7 +1128,7 @@ fn start_forwarder(
     endpoint: std::net::SocketAddr,
 ) -> Result<u16, String> {
     match route {
-        container::Route::HostAlias => Ok(endpoint.port()),
+        container::Route::HostAlias | container::Route::Relay => Ok(endpoint.port()),
         #[cfg(unix)]
         container::Route::Unix => {
             use std::os::unix::fs::PermissionsExt;
@@ -1169,6 +1175,11 @@ fn start_forwarder(
 
 /// The route for this platform; on Windows from the podman machine's view
 fn platform_route(podman: &Path) -> Result<container::Route, String> {
+    // The relay works wherever Podman's host network has the endpoint on
+    // its loopback, so the smoke test runs it on Linux
+    if std::env::var("POB_AGENT_ROUTE").is_ok_and(|r| r == "relay") {
+        return Ok(container::Route::Relay);
+    }
     if cfg!(target_os = "macos") {
         return Ok(container::Route::HostAlias);
     }
@@ -1180,12 +1191,12 @@ fn platform_route(podman: &Path) -> Result<container::Route, String> {
         .map(|h| h.join(".wslconfig"))
         .and_then(|p| std::fs::read_to_string(p).ok())
         .unwrap_or_default();
-    if container::wsl_mirrored(&wslconfig) {
-        return Err(
-            "WSL's mirrored networking (networkingMode=mirrored in .wslconfig) isn't supported \
-             by `pob agent` yet; WSL's default, NAT, is. Use --no-container, or NAT"
-                .into(),
-        );
+    let wslinfo = podman_out(
+        podman,
+        &["machine", "ssh", "wslinfo --networking-mode"].map(String::from),
+    );
+    if container::mirrored(wslinfo.as_deref().ok(), &wslconfig) {
+        return Ok(container::Route::Relay);
     }
     let routes = podman_out(
         podman,
@@ -1407,6 +1418,7 @@ fn agent_cmd(args: &[String]) {
             podman: podman.clone(),
             proxy: names.proxy.clone(),
             network: names.network.clone(),
+            relay: (route == container::Route::Relay).then(|| names.relay.clone()),
             dir: route_dir.clone(),
         };
         let port = start_forwarder(&route, route_dir.as_deref(), endpoint)
@@ -1414,6 +1426,9 @@ fn agent_cmd(args: &[String]) {
 
         // The network, the proxy, the harness
         let step = |args: Vec<String>| podman_out(&podman, &args);
+        if route == container::Route::Relay {
+            step(container::relay_args(&names, &proxy_image, endpoint))?;
+        }
         step(
             [
                 "network",

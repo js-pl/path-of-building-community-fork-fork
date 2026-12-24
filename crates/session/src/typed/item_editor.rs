@@ -143,15 +143,6 @@ pub(super) const FORBIDDEN: [(&str, &str); 2] = [
     ("Forbidden Flesh", "Forbidden Flame"),
 ];
 
-/// `isAnointable(item)`
-fn anointable(item: &Item) -> bool {
-    item.base.as_ref().is_some_and(|b| {
-        !b.cannot_be_anointed
-            && b.sub_type.as_deref() != Some("Talisman")
-            && (item.can_be_anointed || b.typ == "Amulet")
-    })
-}
-
 impl<'d> TypedSession<'d> {
     /// `new("Item", raw)`, `None` when its base is not recognised
     fn new_item(&self, raw: &str) -> Result<Option<Item>> {
@@ -183,7 +174,7 @@ impl<'d> TypedSession<'d> {
         let Some(current) = tab.item(sel).filter(|_| sel != 0.0) else {
             return Ok(());
         };
-        if anointable(new) && new.enchant_mod_lines.is_empty() && sel > 0.0 {
+        if new.anointable() && new.enchant_mod_lines.is_empty() && sel > 0.0 {
             // Not an amulet with more than one anoint, as Stranglegasp
             if current.enchant_mod_lines.len() == 1 {
                 new.enchant_mod_lines = current.enchant_mod_lines.clone();
@@ -239,6 +230,11 @@ impl<'d> TypedSession<'d> {
     /// `SetDisplayItem(item)`
     pub(super) fn set_display_item_value(&mut self, item: Option<Item>) -> Result<()> {
         self.set_display(item)
+    }
+
+    /// The display item
+    pub fn editor_item(&self) -> Option<&Item> {
+        self.display_item.as_ref()
     }
 
     pub(super) fn has_display_item(&self) -> bool {

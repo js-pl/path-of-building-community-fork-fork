@@ -104,6 +104,8 @@ impl FsStore {
             Source::Restore
         } else if step.redo {
             Source::Redo
+        } else if step.user {
+            Source::User
         } else {
             Source::Agent(step.agent.clone())
         };
@@ -113,12 +115,17 @@ impl FsStore {
         let rec = self.recorder(id)?;
         if rec.is_enabled() {
             // A build that has no history yet is committed as it was found
-            // first, so the agent's first step can be undone from it
+            // first, so the first step can be undone from it
             let new = rec
                 .repo()
                 .is_some_and(|r| r.head().ok().flatten().is_none());
             if new && let Ok(found) = std::fs::read_to_string(&file) {
-                rec.user_edit(found, "as found before the first agent step");
+                let label = if step.user {
+                    "as found before the import"
+                } else {
+                    "as found before the first agent step"
+                };
+                rec.user_edit(found, label);
             }
             // Writes build.xml and commits it
             return rec

@@ -186,15 +186,6 @@ fn clamp_sel(sel: f64, len: usize) -> f64 {
     sel.min(len as f64).max(1.0)
 }
 
-/// `isAnointable(item)`
-fn anointable(item: &Item) -> bool {
-    item.base.as_ref().is_some_and(|b| {
-        !b.cannot_be_anointed
-            && b.sub_type.as_deref() != Some("Talisman")
-            && (item.can_be_anointed || b.typ == "Amulet")
-    })
-}
-
 impl<'d> TypedSession<'d> {
     /// `displayItem`: the display item, whether the build has it, its
     /// tooltip and the editor's controls
@@ -426,7 +417,7 @@ impl<'d> TypedSession<'d> {
         );
         l.ctls[enchant2].shown = has_enchantments && item.can_have_two_enchants && enchants > 0;
         l.ctls[enchant2].desc = Some(button_desc("Change Enchantment 2..."));
-        let anointable = anointable(item);
+        let anointable = item.anointable();
         let mut prev = enchant2;
         let mut anoints = Vec::new();
         for (k, (label, shown)) in [
