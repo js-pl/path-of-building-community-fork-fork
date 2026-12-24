@@ -802,10 +802,19 @@ fn agents(args: &[String]) {
             let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
             for c in list("cleaned") {
                 println!("{} moved to {}", str_of(&c["dir"]), str_of(&c["trash"]));
+                if let Some(w) = c["warning"].as_str() {
+                    println!("  its last changes are in its files but not in its history: {w}");
+                }
+            }
+            for f in list("failed") {
+                eprintln!("{} not moved: {}", str_of(&f["dir"]), str_of(&f["error"]));
             }
             for d in list("in_use") {
                 let d = str_of(&d).to_string();
                 println!("{d} left: its agent is connected (`pob agents clean {d}` moves it too)");
+            }
+            if !list("failed").is_empty() {
+                std::process::exit(1);
             }
             if list("cleaned").is_empty() && list("in_use").is_empty() {
                 match dir {
@@ -833,6 +842,12 @@ fn clean_after(socket: &Path, dir: &str) {
                 eprintln!(
                     "pob agent: agent directory {dir} moved to {}",
                     str_of(&c["trash"])
+                );
+            }
+            if let Some(f) = v["failed"].get(0) {
+                eprintln!(
+                    "pob agent: agent directory {dir} not cleaned up: {}",
+                    str_of(&f["error"])
                 );
             }
         }

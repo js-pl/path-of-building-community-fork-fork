@@ -4,7 +4,7 @@
 use crate::Error;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 
 /// The environment variable that picks the git program: a path to it, or
 /// `off` to keep no history
@@ -178,12 +178,22 @@ impl Git {
         }
     }
 
-    fn output<S: AsRef<OsStr>>(
-        &self,
-        dir: &Path,
-        args: &[S],
-        input: Option<&[u8]>,
-    ) -> Result<Output, Error> {
+    /// Starts git in `dir` with `args` and leaves it running, its output
+    /// dropped
+    pub(crate) fn start(&self, dir: &Path, args: &[&str]) -> Result<Child, Error> {
+        self.command(dir, args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| Error::Io {
+                what: format!("running {}", self.program.display()),
+                source: e,
+            })
+    }
+
+    /// Git in `dir` with `args` and our settings
+    fn command<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S]) -> Command {
         let mut cmd = command(&self.program);
         cmd.arg("-C").arg(dir);
         // The user's settings must not change a build's bytes (line
@@ -234,6 +244,16 @@ impl Git {
         cmd.env("GIT_DEFAULT_REF_FORMAT", "files");
         // Never wait for a password on a terminal nobody sees
         cmd.env("GIT_TERMINAL_PROMPT", "0");
+        cmd
+    }
+
+    fn output<S: AsRef<OsStr>>(
+        &self,
+        dir: &Path,
+        args: &[S],
+        input: Option<&[u8]>,
+    ) -> Result<Output, Error> {
+        let mut cmd = self.command(dir, args);
         cmd.stdin(if input.is_some() {
             Stdio::piped()
         } else {

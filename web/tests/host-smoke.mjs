@@ -135,6 +135,14 @@ try {
   await page.getByRole("button", { name: "Clean up", exact: true }).click();
   await cleanUp.getByRole("button", { name: "Move to the trash" }).click();
   await page.getByText("No agent directories.").waitFor({ timeout: 30_000 });
+  // ... from where it comes back, and is cleaned up again
+  await page.locator(".trash").getByRole("button", { name: "Put back" }).click();
+  await page.locator(".agent-dir").waitFor({ timeout: 30_000 });
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "agents-back.png") });
+  await page.getByRole("button", { name: "Clean up all" }).click();
+  await cleanUp.getByRole("button", { name: "Move to the trash" }).click();
+  await page.locator(".trash").waitFor({ timeout: 30_000 });
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "trash.png") });
 
   // ... and a harness started with `pob agent --no-container`, marked
   const mcp = spawn(pob, ["mcp", "--socket", socket, "--build", "RF", "--agent", "free", "--unsandboxed"], { stdio: ["pipe", "ignore", "inherit"] });

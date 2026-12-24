@@ -49,9 +49,9 @@ install.
 
 `POB_GIT` overrides `history.enabled` and `history.git` (a path, or `off`).
 
-Turned on but unusable (a `git` that doesn't run, a `gitConfig` with a git before 2.32 or that isn't
-there, no git found), the history is not kept, and the reason is shown
-rather than swallowed.
+Turned on but unusable (a `git` that doesn't run, a `gitConfig` that isn't
+there or with a git before 2.32, no git found), the history is not kept,
+and the reason is shown rather than swallowed.
 
 ## On the command line
 

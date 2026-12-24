@@ -81,6 +81,15 @@ and why: [history-review.md](history-review.md).
   is copied beside the file as `outside-<n>.xml`. An edit in the instant
   between the look and the save can still be lost. `pob history <dir>
   commit` and `restore` keep the file as found first too.
+- **Clean-up.** Making commits from objects starts none, so the host runs
+  `git gc --auto` in a build's repository when the build closes, on its
+  own process; `gc.auto` in the user's gitconfig still decides. Old
+  versions are never deleted.
+- **Moving a build** (Keep, Clean up) works with a history that fails too:
+  the file has every edit, a version only the host still had is copied
+  beside it, and the answer says that its last changes aren't in the
+  history. On Windows a rename that fails because a program has a file
+  open is tried again for a second.
 - **The history only grows.** Nothing resets, rebases or force-pushes.
   `restore` commits the old version on top, so a restore can be undone too.
 - **One writer.** `pob host` locks `host.lock` in its builds directory
