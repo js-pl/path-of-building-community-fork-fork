@@ -61,6 +61,7 @@ local function controlHosts()
 		configTab = b.configTab.controls,
 		party = b.partyTab.controls,
 		calcs = { },
+		compare = b.compareTab.controls,
 		popup = main.popups[1] and main.popups[1].controls or { },
 	}
 	for _, section in ipairs(b.calcsTab.sectionList) do
@@ -71,8 +72,14 @@ local function controlHosts()
 	return hosts
 end
 
+-- Brings the Compare tab up to date, as its draw does (defined below)
+local compareView
+
 local function findControl(path)
 	local host, name = path:match("^(%a+)%.(.+)$")
+	if host == "compare" then
+		compareView(name:match("Calcs") and "CALCS" or nil)
+	end
 	local list = host and controlHosts()[host]
 	-- A control without a name by its index: "popup.1"
 	local function at(t, key)
@@ -1677,6 +1684,110 @@ function api.setNotes(req)
 	tab.controls.edit:SetText(req.text)
 	tab.modFlag = true
 	return { }
+end
+
+-- Compare tab: the builds imported to compare the open one with, and the
+-- tab's views as it draws them
+
+-- What `CompareTab:Draw` does before it draws a view: the active build
+-- recalculated if it changed, its selectors filled
+function compareView(mode)
+	local tab = build().compareTab
+	tab.compareViewMode = mode or "SUMMARY"
+	local entry = tab:GetActiveCompare()
+	if not entry then
+		error("no comparison build", 0)
+	end
+	if entry.buildFlag then
+		entry:Rebuild()
+	end
+	tab:UpdateSetSelectors(entry)
+	if mode == "CALCS" then
+		tab:RefreshCalcsSkillControls(entry)
+	end
+	return tab, entry
+end
+
+-- The texts `f` draws, in order, with their position and the viewport (by
+-- count) they are in; the cursor is away
+local function drawnTexts(f)
+	local drawString, setViewport, getCursorPos = DrawString, SetViewport, GetCursorPos
+	local texts, viewport = { }, 0
+	DrawString = function(x, y, align, size, font, text)
+		t_insert(texts, { x = x, y = y, align = align, text = text, viewport = viewport })
+	end
+	SetViewport = function()
+		viewport = viewport + 1
+	end
+	GetCursorPos = function()
+		return -1e6, -1e6
+	end
+	local ok, err = pcall(f)
+	DrawString, SetViewport, GetCursorPos = drawString, setViewport, getCursorPos
+	if not ok then
+		error(err, 0)
+	end
+	return texts
+end
+
+-- A viewport every view fits in
+local compareViewport = { x = 0, y = 0, width = 4000, height = 1e7 }
+
+function api.compareImport(req)
+	preloadTrees(req.xml)
+	return { imported = build().compareTab:ImportBuild(req.xml, req.label) }
+end
+
+local compareControls = {
+	"compareBuildSelect", "compareSpecSelect", "compareSkillSetSelect",
+	"compareItemSetSelect", "compareConfigSetSelect", "cmpSocketGroup",
+	"cmpMainSkill", "cmpSkillPart", "cmpStageCount", "cmpMineCount",
+	"cmpMinion", "cmpMinionSkill",
+}
+
+function api.compare()
+	local tab = build().compareTab
+	local out = {
+		name = tab:GetShortBuildName(build().buildName),
+		builds = arrayOf(tab.compareEntries, function(e) return e.label end),
+	}
+	if tab:GetActiveCompare() then
+		compareView()
+		out.active = tab.activeCompareIndex
+		out.controls = { }
+		for _, name in ipairs(compareControls) do
+			-- A hidden one keeps what another build left in it
+			local d = describeControl(tab.controls[name])
+			if d.shown then
+				out.controls["compare." .. name] = d
+			end
+		end
+	end
+	return out
+end
+
+-- The stats' rows as DrawSummary draws them: a stat's label, both values
+-- and the difference, with a gap where it leaves one
+function api.compareSummary()
+	local tab, entry = compareView("SUMMARY")
+	local stats = setmetatable({ }, { __jsontype = "array" })
+	local row, y
+	for _, t in ipairs(drawnTexts(function() tab:DrawSummary(compareViewport, entry) end)) do
+		if t.text == "^7Compare Power Report" then
+			break
+		elseif t.viewport == 2 then
+			if t.y ~= y then
+				if t.y > (y and y + 17 or 0) then
+					t_insert(stats, { gap = true })
+				end
+				y = t.y
+				row = { }
+				t_insert(stats, row)
+			end
+			t_insert(row, t.text)
+		end
+	end
+	return { stats = stats }
 end
 
 -- Dispatch: one JSON request {cmd, ...}, one JSON response. Each command is

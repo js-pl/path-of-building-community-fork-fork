@@ -535,11 +535,10 @@ impl TypedSession<'_> {
         r
     }
 
-    /// `calcs`: the tab's sections with the cells shown, formatted
-    pub fn calcs(&mut self) -> Result<J> {
+    /// The skill selection section's `updateFunc`, whether or not the cells
+    /// after it are ported
+    pub(super) fn refresh_calcs_select(&mut self) -> Result<()> {
         self.calcs_output()?;
-        // The skill selection section's `updateFunc`, whether or not the
-        // cells after it are ported
         let mut c = std::mem::take(&mut self.calcs_select);
         let view = self.calcs.as_ref().and_then(|o| o.view.as_ref());
         let res = match view {
@@ -549,7 +548,12 @@ impl TypedSession<'_> {
             None => Ok(()),
         };
         self.calcs_select = c;
-        res?;
+        res
+    }
+
+    /// `calcs`: the tab's sections with the cells shown, formatted
+    pub fn calcs(&mut self) -> Result<J> {
+        self.refresh_calcs_select()?;
         let show_minion = self.build.calcs.show_minion;
         let mut rows_enabled = Vec::new();
         let r = self.with_calcs(|ctx, _, _| {

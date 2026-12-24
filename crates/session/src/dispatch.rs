@@ -41,6 +41,8 @@ pub const READ_ONLY: &[&str] = &[
     "notes",
     "saveXml",
     "saveCode",
+    "compare",
+    "compareSummary",
 ];
 
 /// A build session answering JSON requests, as `Session::request` does.
@@ -410,10 +412,28 @@ impl<'d> Dispatcher<'d> {
                 let req = req.clone();
                 self.edit(json, |s| s.item_db_control(&req))
             }
+            "control"
+                if req["path"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with("compare.")) =>
+            {
+                let req = req.clone();
+                self.edit(json, |s| s.compare_control(&req))
+            }
             "control" => {
                 let req = req.clone();
                 self.edit(json, |s| s.control(&req))
             }
+            "compareImport" => {
+                let xml = req["xml"].as_str()?.to_string();
+                let label = req["label"].as_str().map(String::from);
+                self.edit(json, |s| s.compare_import(&xml, label.as_deref()))
+            }
+            "compare" => view(&mut self.typed_error, self.typed.as_ref()?.compare()),
+            "compareSummary" => view(
+                &mut self.typed_error,
+                self.typed.as_ref()?.compare_summary(),
+            ),
             "controls" => {
                 let paths: Vec<&str> = req["paths"]
                     .as_array()?

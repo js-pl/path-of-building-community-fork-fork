@@ -5,6 +5,7 @@
 
 mod build_controls;
 mod calcs;
+mod compare;
 mod config;
 pub mod display_stats;
 mod gem_select;
@@ -361,13 +362,30 @@ pub struct TypedSession<'d> {
     select_db: usize,
     /// The node power search `nodePowerStart` started
     power_run: Option<std::sync::Arc<node_power::PowerRun<'d>>>,
+    /// The Compare tab, once it has a build to compare with
+    compare: Option<Box<compare::CompareTab<'d>>>,
+    /// A build the Compare tab compares with (`CompareEntry`), which has no
+    /// sidebar: no level is estimated and no loadouts are synced
+    entry: bool,
 }
 
 impl<'d> TypedSession<'d> {
     /// `loadXml`: the build, calculated
     pub fn load(data: &'d TypedData, xml: &str, name: Option<&str>) -> Result<TypedSession<'d>> {
-        let root = engine::xml::parse(xml)?;
+        Self::load_root(data, engine::xml::parse(xml)?, name, false)
+    }
+
+    /// A build of its parsed file; `entry`: as the Compare tab loads one
+    fn load_root(
+        data: &'d TypedData,
+        root: engine::xml::Element,
+        name: Option<&str>,
+        entry: bool,
+    ) -> Result<TypedSession<'d>> {
         let mut build = data.load_build(&root)?;
+        if entry {
+            compare::sync_calcs_skill(&mut build);
+        }
         let main =
             engine::calcs::build_output(&mut build, &data.calc_data(), CalcMode::Main, None)?;
         let mut s = TypedSession {
@@ -416,6 +434,8 @@ impl<'d> TypedSession<'d> {
             item_db_lists: Default::default(),
             select_db: 1,
             power_run: None,
+            compare: None,
+            entry,
             root,
         };
         // `ConfigTab:Load` shows the loaded set
@@ -441,6 +461,10 @@ impl<'d> TypedSession<'d> {
         }
         s.load_set_keys();
         s.update_display_labels();
+        if entry {
+            s.refresh_controls()?;
+            return Ok(s);
+        }
         s.estimate_progress()?;
         s.refresh_controls()?;
         // `buildMode:Init`'s last `SyncLoadouts()`
@@ -456,6 +480,10 @@ impl<'d> TypedSession<'d> {
         for p in paths {
             let c = match p.split_once('.')? {
                 ("calcs", name) => self.calcs_control(name)?,
+                ("compare", name) => match self.compare_control_json(name) {
+                    Some(c) => c,
+                    None => continue,
+                },
                 ("build", _) if Self::is_build_control(p) => self.build_control_json(p)?,
                 ("build", _) => state["controls"].get(*p)?.clone(),
                 ("config", var) => self.config_control_json(var)?,
