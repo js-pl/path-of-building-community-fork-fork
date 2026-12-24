@@ -1,6 +1,7 @@
 //! MCP over streamable HTTP with tokens: initialize, the tools, a read and
 //! an edit that commits; a missing, wrong or revoked token is refused, a
-//! token's grant reaches no other build, and HTTPS serves the same.
+//! token's grant reaches no other build, and HTTPS serves the same;
+//! `notifications/cancelled` stops its own session's searches only.
 
 use agent::{Agent, Grant};
 use host::FsStore;
@@ -8,6 +9,7 @@ use host::connections::Registry;
 use host::control::Call;
 use host::http::{self, Http};
 use host::tokens::Tokens;
+use host::ui::{Host, Msg};
 use serde_json::{Value as J, json};
 use session::typed::TypedData;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -369,5 +371,125 @@ fn https_with_the_users_certificate() {
     let mut buf = [0u8; 16];
     let n = plain.read(&mut buf).unwrap_or(0);
     assert!(!buf[..n].starts_with(b"HTTP/1.1 200"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cancelled_over_http() {
+    let dir = temp("cancelled");
+    let builds = dir.join("builds");
+    std::fs::create_dir_all(builds.join("RF")).unwrap();
+    std::fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/generated/gen-0003.xml"),
+        builds.join("RF/build.xml"),
+    )
+    .unwrap();
+    let tokens = Tokens::new(dir.join("tokens.json"));
+    let (token, _) = tokens
+        .mint(&Grant::new("codex", "codex-1").with_build("RF"), 0)
+        .unwrap();
+    let (msgs, inbox) = mpsc::channel();
+    let (calls, called) = mpsc::channel();
+    let to = msgs.clone();
+    std::thread::spawn(move || host::ui::forward(called, to));
+    let endpoint = Http::new(tokens, calls, Arc::new(Registry::default()));
+    let (listener, addr) = http::listen("127.0.0.1:0").unwrap();
+    std::thread::spawn(move || endpoint.serve(listener, None));
+
+    let client = std::thread::spawn(move || {
+        // Stops the host also when an assertion fails
+        struct Stop(mpsc::Sender<Msg>);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                let _ = self.0.send(Msg::Stop);
+            }
+        }
+        let _stop = Stop(msgs);
+        // Two sessions of one token
+        let session = || {
+            let mut c = Client {
+                addr,
+                token: token.clone(),
+                session: None,
+                id: 0,
+            };
+            assert_eq!(c.initialize().status, 200);
+            c
+        };
+        let (mut a, mut b) = (session(), session());
+        let status = |c: &mut Client, job: &str, wait: u64| {
+            let j = c.tool("job", json!({ "job": job, "wait": wait }));
+            j["structuredContent"]["job"]["status"].clone()
+        };
+        let cancel = |c: &mut Client, id: J| {
+            let r = c.post(
+                &[],
+                &json!({ "jsonrpc": "2.0", "method": "notifications/cancelled",
+                    "params": { "requestId": id } }),
+            );
+            assert_eq!(r.status, 202);
+        };
+        // Once with one JSON body for an answer, once with a stream
+        for (job, meta) in [("j1", json!({})), ("j2", json!({ "progressToken": "p" }))] {
+            let (auth, sid) = (format!("Bearer {token}"), a.session.clone().unwrap());
+            let search = json!({ "jsonrpc": "2.0", "id": "s", "method": "tools/call", "params": {
+                "name": "front", "_meta": meta, "arguments": { "generators": ["tree", "supports"],
+                    "candidates": 200, "combine": 6, "beam": 60, "wait": 120, "seconds": 600 } } })
+            .to_string();
+            let streamed = meta.get("progressToken").is_some();
+            let (first, began) = mpsc::channel();
+            let waiting = std::thread::spawn(move || {
+                let mut s = TcpStream::connect(addr).unwrap();
+                write!(
+                    s,
+                    "POST /mcp HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: {auth}\r\n\
+                     Mcp-Session-Id: {sid}\r\nAccept: application/json, text/event-stream\r\n\
+                     Content-Length: {}\r\n\r\n{search}",
+                    search.len()
+                )
+                .unwrap();
+                let mut r = BufReader::new(s);
+                let mut out = String::new();
+                while r.read_line(&mut out).unwrap() > 0 {
+                    if out.contains("notifications/progress") {
+                        let _ = first.send(());
+                    }
+                }
+                out
+            });
+            if streamed {
+                began
+                    .recv_timeout(std::time::Duration::from_secs(60))
+                    .unwrap();
+            }
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while status(&mut b, job, 0) != "running" {
+                assert!(std::time::Instant::now() < end, "the search never began");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // The other session, an unknown id
+            cancel(&mut b, json!("s"));
+            cancel(&mut a, json!("t"));
+            assert_eq!(status(&mut b, job, 0), "running");
+            cancel(&mut a, json!("s"));
+            let out = waiting.join().unwrap();
+            if streamed {
+                assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+                assert!(out.ends_with("\r\n0\r\n\r\n"), "{out}");
+            } else {
+                assert!(out.starts_with("HTTP/1.1 202"), "{out}");
+            }
+            assert!(!out.contains("\"result\""), "{out}");
+            assert_eq!(status(&mut b, job, 60), "cancelled");
+            // Finished by now
+            cancel(&mut a, json!("s"));
+        }
+        let s = a.tool("summary", json!({}));
+        assert_eq!(s["structuredContent"]["build"], "RF", "{s}");
+    });
+    let mut h = Host::new(data(), FsStore::new(&builds, None));
+    h.agent.background_jobs();
+    h.run(inbox);
+    client.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

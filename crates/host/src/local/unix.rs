@@ -2,9 +2,7 @@
 //! user can enter, itself only the user's
 
 use crate::connections::{Closer, Registry};
-use crate::control::{Call, ask, connection_in, now, read_line};
-use serde_json::{Value as J, json};
-use std::io::{BufReader, Write};
+use crate::control::{Call, connection_in, now};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -64,66 +62,7 @@ pub fn serve(
     }
 }
 
-/// Whether a host answers on `path`
-pub fn answers(path: &Path) -> bool {
-    UnixStream::connect(path).is_ok()
-}
-
-/// An `admin` request to the host on `path`
-pub fn admin(path: &Path, req: J) -> Result<J, String> {
-    let s = UnixStream::connect(path).map_err(|e| format!("no host on {}: {e}", path.display()))?;
-    let mut w = s.try_clone().map_err(|e| e.to_string())?;
-    writeln!(w, "{}", json!({ "admin": req })).map_err(|e| e.to_string())?;
-    let line = read_line(&mut BufReader::new(s))
-        .map_err(|e| e.to_string())?
-        .ok_or("the host closed the connection")?;
-    let v: J = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-    match v.get("error") {
-        Some(e) => Err(e.as_str().unwrap_or_default().to_string()),
-        None => Ok(v["ok"].clone()),
-    }
-}
-
-/// A client of the control socket
-pub struct Client {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
-    /// The hello's answer
-    pub hello: J,
-}
-
-impl Client {
-    /// Connects and says hello
-    pub fn connect(path: &Path, hello: &J) -> Result<Client, String> {
-        let s = UnixStream::connect(path).map_err(|e| {
-            format!(
-                "no host on {}: {e} (start one with `pob host --headless`)",
-                path.display()
-            )
-        })?;
-        let writer = s.try_clone().map_err(|e| e.to_string())?;
-        let mut c = Client {
-            reader: BufReader::new(s),
-            writer,
-            hello: J::Null,
-        };
-        let h = c.call(hello)?;
-        if let Some(e) = h.get("error") {
-            return Err(e.as_str().unwrap_or_default().to_string());
-        }
-        c.hello = h["ok"].clone();
-        Ok(c)
-    }
-
-    /// One request's answer, `{"ok": ...}` or `{"error": ...}`
-    pub fn call(&mut self, req: &J) -> Result<J, String> {
-        ask(&mut self.reader, &mut self.writer, req, None)
-    }
-
-    /// [`Client::call`], with the state of a search job the request waits
-    /// for given to `progress`, by a host that sends it
-    pub fn call_with(&mut self, req: &J, progress: &mut dyn FnMut(&J)) -> Result<J, String> {
-        let progress = (self.hello["progress"] == true).then_some(progress);
-        ask(&mut self.reader, &mut self.writer, req, progress)
-    }
+/// Connects to the host on `path`
+pub fn connect(path: &Path) -> Result<Stream, String> {
+    UnixStream::connect(path).map_err(|e| format!("no host on {}: {e}", path.display()))
 }

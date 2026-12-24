@@ -22,16 +22,23 @@
 //! before its answer; the hello's answer says `"progress": true` when the
 //! host does this.
 //!
+//! The hello's answer also has `"cancel": <key>` when the host can cancel
+//! the connection's requests: those sent as `{"progress": ..., "request":
+//! ..., "seq": <n>}`, numbered upwards, by the admin request `{"cancel":
+//! {"key": <key>, "seq": <n>}}`. That one comes on a connection of its own,
+//! as nothing can be written to a Windows pipe while a thread waits in a
+//! read of it. A cancelled request answers `{"cancelled": true}`.
+//!
 //! `"unsandboxed": true` marks the connection for the user's list, nothing
 //! more. The socket is the user's (only they can open
 //! it), so a hello may name any of the user's builds; no request after it
 //! changes the grant.
 
-use crate::connections::{Closer, Registry};
-use agent::{Agent, Grant, Store, agent_dir_name};
+use crate::connections::{Cancellable, Closer, Registry};
+use agent::{Agent, Cancel, Grant, Store, agent_dir_name};
 use serde_json::{Value as J, json};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 /// A line's cap: a request's, and some room
 pub const MAX_LINE: usize = agent::MAX_REQUEST + 1024;
@@ -79,6 +86,8 @@ pub struct Call {
     pub line: String,
     /// Whether [`progress_line`]s may come on `reply` before the answer
     pub progress: bool,
+    /// Cancels it from another thread
+    pub cancel: Arc<Cancel>,
     pub reply: mpsc::Sender<String>,
 }
 
@@ -102,34 +111,41 @@ pub fn progress_of(line: &str) -> Option<J> {
         .flatten()
 }
 
-/// Asks for a request's progress too
-fn with_progress(req: &J) -> J {
-    json!({ "progress": true, "request": req })
+/// A request with whether its progress is asked for, and its number if it
+/// can be cancelled
+fn wrap_request(req: &J, progress: bool, seq: Option<u64>) -> J {
+    let mut v = json!({ "progress": progress, "request": req });
+    if let Some(n) = seq {
+        v["seq"] = json!(n);
+    }
+    v
 }
 
-/// The request in a line, and whether its progress is asked for
-fn unwrap_request(line: String) -> (String, bool) {
+/// The request in a line, whether its progress is asked for, and its
+/// number
+fn unwrap_request(line: String) -> (String, bool, Option<u64>) {
     if line.trim_start().starts_with("{\"progress\"")
         && let Ok(v) = serde_json::from_str::<J>(&line)
         && let Some(r) = v.get("request")
     {
-        return (r.to_string(), v["progress"] == true);
+        return (r.to_string(), v["progress"] == true, v["seq"].as_u64());
     }
-    (line, false)
+    (line, false, None)
 }
 
 /// A client's request and its answer, `{"ok": ...}` or `{"error": ...}`,
 /// over a control connection; `progress` gets the state of a job it waits
-/// for
+/// for, `seq` is its number where the host can cancel it
 pub fn ask(
     reader: &mut impl BufRead,
     writer: &mut impl Write,
     req: &J,
     progress: Option<&mut dyn FnMut(&J)>,
+    seq: Option<u64>,
 ) -> Result<J, String> {
-    let line = match progress {
-        Some(_) => with_progress(req).to_string(),
-        None => req.to_string(),
+    let line = match (&progress, seq) {
+        (None, None) => req.to_string(),
+        _ => wrap_request(req, progress.is_some(), seq).to_string(),
     };
     writeln!(writer, "{line}").map_err(|e| e.to_string())?;
     let mut progress = progress;
@@ -173,7 +189,8 @@ pub fn connection(
 /// An answer to an `admin` hello, the user's own commands, which no verb
 /// reaches: `"connections"`, `{"disconnect": <id>}` or `{"revoked": <token
 /// id>}` (closes the connections made with a token just revoked) from the
-/// host's registry; `"agent_directories"` and `{"clean": <directory> |
+/// host's registry, as is `{"cancel": {"key", "seq"}}`, which a client
+/// sends for its own request on another connection; `"agent_directories"` and `{"clean": <directory> |
 /// null}` from the engine thread
 fn admin(req: &J, registry: &Registry) -> J {
     if req == "connections" {
@@ -183,6 +200,15 @@ fn admin(req: &J, registry: &Registry) -> J {
         return match id.as_u64() {
             Some(id) => json!({ "ok": { "closed": registry.disconnect(id) } }),
             None => json!({ "error": "disconnect takes a connection's id" }),
+        };
+    }
+    if let Some(c) = req.get("cancel") {
+        return match (c["key"].as_str(), c["seq"].as_u64()) {
+            (Some(key), Some(n)) => {
+                registry.cancel_request(key, n);
+                json!({ "ok": {} })
+            }
+            _ => json!({ "error": "cancel takes a connection's key and a request's seq" }),
         };
     }
     if req == "ui_build" {
@@ -237,23 +263,24 @@ pub fn connection_in(
             return Ok(());
         }
     };
-    writeln!(
-        stream.get_mut(),
-        "{}",
-        json!({ "ok": {
-            "connection": grant.connection,
-            "agent_directory": grant.dir,
-            "builds": grant.builds,
-            "progress": true,
-        } })
-    )?;
+    let cancellable = registry.as_ref().and_then(|(r, _)| r.cancellable());
+    let mut answer = json!({ "ok": {
+        "connection": grant.connection,
+        "agent_directory": grant.dir,
+        "builds": grant.builds,
+        "progress": true,
+    } });
+    if let Some(c) = &cancellable {
+        answer["ok"]["cancel"] = json!(c.key);
+    }
+    writeln!(stream.get_mut(), "{answer}")?;
     let listed = registry.map(|(reg, close)| (reg, reg.add("socket", &grant, None, close)));
     if let Some((reg, id)) = listed
         && unsandboxed
     {
         reg.set_unsandboxed(id);
     }
-    let r = serve_lines(&mut stream, &grant, calls, listed);
+    let r = serve_lines(&mut stream, &grant, calls, listed, cancellable.as_ref());
     if let Some((reg, id)) = listed {
         reg.remove(id);
     }
@@ -265,6 +292,7 @@ fn serve_lines(
     grant: &Grant,
     calls: mpsc::Sender<Call>,
     listed: Option<(&Registry, u64)>,
+    cancellable: Option<&Cancellable>,
 ) -> std::io::Result<()> {
     while let Some(line) = read_line(stream)? {
         if line.trim().is_empty() {
@@ -274,11 +302,16 @@ fn serve_lines(
             reg.touch(id);
         }
         let (tx, rx) = mpsc::channel();
-        let (line, progress) = unwrap_request(line);
+        let (line, progress, seq) = unwrap_request(line);
+        let cancel = match (cancellable, seq) {
+            (Some(c), Some(n)) => c.begin(n),
+            _ => Arc::default(),
+        };
         let call = Call {
             grant: grant.clone(),
             line,
             progress,
+            cancel,
             reply: tx,
         };
         if calls.send(call).is_err() {
@@ -297,8 +330,8 @@ fn serve_lines(
     Ok(())
 }
 
-/// Answers the connections' calls, one at a time, until every sender is
-/// gone
+/// Answers the connections' calls, one at a time and each to its end (so
+/// none is cancelled), until every sender is gone
 pub fn answer<S: Store>(agent: &mut Agent<S>, calls: mpsc::Receiver<Call>) {
     for c in calls {
         let answer = agent.call_str(&c.grant, &c.line);
@@ -320,10 +353,16 @@ mod tests {
     #[test]
     fn progress_lines() {
         let req = json!({ "verb": "front", "wait": 5 });
-        let (r, p) = unwrap_request(with_progress(&req).to_string());
-        assert_eq!(serde_json::from_str::<J>(&r).unwrap(), req);
-        assert!(p);
-        assert_eq!(unwrap_request(req.to_string()), (req.to_string(), false));
+        for (progress, seq) in [(true, None), (true, Some(1)), (false, Some(2))] {
+            let line = wrap_request(&req, progress, seq).to_string();
+            let (r, p, n) = unwrap_request(line);
+            assert_eq!(serde_json::from_str::<J>(&r).unwrap(), req);
+            assert_eq!((p, n), (progress, seq));
+        }
+        assert_eq!(
+            unwrap_request(req.to_string()),
+            (req.to_string(), false, None)
+        );
         let job = json!({ "id": "j1", "phase": "x" });
         assert_eq!(progress_of(&progress_line(&job)), Some(job.clone()));
         assert_eq!(
@@ -335,7 +374,14 @@ mod tests {
         let lines = format!("{}\n{}\n", progress_line(&job), json!({ "ok": 1 }));
         let (mut sent, mut seen) = (Vec::new(), Vec::new());
         let mut note = |j: &J| seen.push(j.clone());
-        let a = ask(&mut lines.as_bytes(), &mut sent, &req, Some(&mut note)).unwrap();
+        let a = ask(
+            &mut lines.as_bytes(),
+            &mut sent,
+            &req,
+            Some(&mut note),
+            None,
+        )
+        .unwrap();
         assert_eq!(a, json!({ "ok": 1 }));
         assert_eq!(seen, [job]);
         assert!(String::from_utf8(sent).unwrap().contains("\"request\""));
