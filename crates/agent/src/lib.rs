@@ -128,7 +128,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ),
     (
         "ui_context",
-        "what the user is looking at in the UI: the build, the tab and the node, item, socket group, calcs cell or config option selected or hovered",
+        "what the user is looking at in the UI: the build, the tab and the node, item, socket group, calcs cell or config option selected, and the item, gem or socket group the pointer is over (`hovered`)",
     ),
     (
         "history",
