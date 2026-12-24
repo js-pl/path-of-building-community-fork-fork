@@ -441,12 +441,12 @@ default container doesn't mount it (see [The default
 container](#the-default-container)). Without a sandbox, the harness's own
 permission prompts are the user's guard.
 
-**Backup, optional.** The history is on one disk. With
-`pob host --backup <remote>` the host also pushes each build's repository
-(`BuildRepo::push`, never forced) to a second place the user chooses (a private GitHub repository, a folder on another disk),
-against losing that disk, or to have the builds on a second PC. Off by
-default and mentioned in the docs; agents can't touch the history either
-way.
+**Backup, optional.** The history is on one disk. With an address in
+Options, or `pob host --backup <remote>`, the host also pushes each of the
+user's builds, never forced, to a second place the user chooses (a private
+GitHub repository, a folder on another disk), against losing that disk: see
+[history.md](history.md#backup). Off by default; agents can neither set it
+nor touch the history.
 
 **Browser-only mode** has no host and no git. It keeps its builds as it
 does today, and snapshots in IndexedDB can come later.
@@ -761,7 +761,9 @@ step and commit, taken by `apply` and `eval`.
   (`null`); `hello` and `open` have it as `historyError`. Host requests (`{"id", "host", "args"}`):
   `builds`, `open`, `steps`, `history`, `restore`, `import`, `agents`, `keep`,
   `clean`, `connections`, `disconnect`, `revoke`, `newHistory`, `putBack`,
-  `nameVersion`, `compareVersion`.
+  `nameVersion`, `compareVersion`, `settings`, `setSettings`, `tryBackup`.
+  `{"event": "backup", "build", "error"}` says that a build was backed up,
+  or why not, and `{"event": "backupTry", "error"}` how `tryBackup` went.
 - **The History tab** (on the host only): every change since the host
   opened the build, newest first, with who made it (`you`, the agent's
   connection), an undo button naming the step it takes back and a redo

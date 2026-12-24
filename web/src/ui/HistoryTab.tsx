@@ -32,7 +32,16 @@ type Version = {
 };
 // `error` says why the history fails, if it does; `more`: older versions
 // than these
-type History = { enabled: boolean; pending: boolean; error?: string | null; versions: Version[]; more: boolean };
+type History = {
+  enabled: boolean;
+  // Where the build was last pushed to and why the next push failed;
+  // `null` without a backup
+  backup: { time: number | null; version: string | null; branch: string | null; error: string | null } | null;
+  pending: boolean;
+  error?: string | null;
+  versions: Version[];
+  more: boolean;
+};
 
 const PAGE = 100;
 
@@ -95,6 +104,26 @@ function when(t: number): string {
   return new Date(t * 1000).toLocaleString();
 }
 
+// When the build was last backed up, and why it isn't now
+function BackupLine({ backup }: { backup: NonNullable<History["backup"]> }) {
+  const last = backup.time ? (
+    <>
+      Last backed up {when(backup.time)}, version <code>{backup.version!.slice(0, 10)}</code> in branch <code>{backup.branch}</code>.
+    </>
+  ) : (
+    "Not backed up yet."
+  );
+  if (!backup.error) return <p class="muted">{last}</p>;
+  return (
+    <div class="history-fails" role="alert">
+      <p>
+        <strong>The backup fails.</strong> Your versions are kept here; the backup is tried again on its own. {last}
+      </p>
+      <pre class="error">{backup.error}</pre>
+    </div>
+  );
+}
+
 // Names a version ("before the respec"); empty takes the name away
 function NameDialog({ version, onName, onClose }: { version: Version; onName: (name: string) => void; onClose: () => void }) {
   const [name, setName] = useState(version.name ?? "");
@@ -127,7 +156,7 @@ export function HistoryTab({ act, rev, openTab }: TabProps) {
   const [error, setError] = useState<string | null>(null);
   // Your edits were committed: the same build, a new version in the list
   const [commits, setCommits] = useState(0);
-  useEffect(() => host.onEvent((e) => e.event === "commit" && e.build === host.build && setCommits((n) => n + 1)), []);
+  useEffect(() => host.onEvent((e) => (e.event === "commit" || e.event === "backup") && e.build === host.build && setCommits((n) => n + 1)), []);
 
   useEffect(() => {
     host.host<Steps>("steps").then(setSteps, (e) => setError(String(e.message ?? e)));
@@ -292,6 +321,7 @@ export function HistoryTab({ act, rev, openTab }: TabProps) {
               Every version of the build, kept in its git repository. Your edits are committed together after 10 seconds without
               another, when you go on in another area, and before an agent's step.{history?.pending ? " Your latest edits wait to be committed." : ""}
             </p>
+            {history?.backup ? <BackupLine backup={history.backup} /> : null}
             {history && !history.error && !history.versions.length && !loadout ? <Empty>No versions yet: the first is kept with your first edit.</Empty> : null}
             {choice.length > 1 || loadout ? (
               <label class="check">

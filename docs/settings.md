@@ -25,7 +25,8 @@ install.
   "history": {
     "enabled": true,
     "git": "",
-    "gitConfig": ""
+    "gitConfig": "",
+    "backup": ""
   }
 }
 ```
@@ -46,6 +47,7 @@ install.
 | `history.enabled` | `true` | keep each build's versions in git ([history.md](history.md)) |
 | `history.git` | empty | the git program, e.g. `C:\Program Files\Git\cmd\git.exe`; empty looks for `git` on the `PATH`, then for git for Windows where its installer puts it |
 | `history.gitConfig` | empty | a gitconfig git reads instead of the user's global `~/.gitconfig` (`GIT_CONFIG_GLOBAL`, git 2.32 and later), e.g. for an identity of its own for the builds' commits; empty keeps the user's |
+| `history.backup` | empty | the private repository the host pushes every build's versions to, an address or a folder's full path ([history.md](history.md#backup)); empty for none. One with a password or token in it is refused |
 
 `POB_GIT` overrides `history.enabled` and `history.git` (a path, or `off`).
 

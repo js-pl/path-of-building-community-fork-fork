@@ -122,6 +122,10 @@ export type HostEvent =
   | { event: "commit"; build: string; version: number; name: string }
   // A build's history began to fail, with git's message, or works again
   | { event: "history"; build: string; error: string | null }
+  // A build was backed up, or why not
+  | { event: "backup"; build: string; error: string | null }
+  // How `tryBackup` went
+  | { event: "backupTry"; error: string | null }
   // The connection is gone, from this end
   | { event: "closed" };
 

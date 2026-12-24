@@ -107,3 +107,66 @@ fn history_commands_keep_what_another_program_wrote() {
     assert_eq!(held, ["1", "theirs too", "2", "theirs", "1"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Told to end (Ctrl-C does the same), the host commits what waits and
+/// backs it up
+#[cfg(unix)]
+#[test]
+fn a_host_told_to_end_backs_up_first() {
+    if history::Git::find().is_none() {
+        eprintln!("no git: skipped");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("pob-cli-stop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (rf, backup) = (dir.join("builds/RF"), dir.join("backup.git"));
+    std::fs::create_dir_all(&rf).unwrap();
+    std::fs::create_dir_all(&backup).unwrap();
+    let corpus = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/generated/gen-0003.xml"
+    );
+    std::fs::copy(corpus, rf.join("build.xml")).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let o = Command::new("git").arg("-C").arg(dir).args(args).output();
+        String::from_utf8(o.unwrap().stdout).unwrap()
+    };
+    git(&backup, &["init", "--quiet", "--bare"]);
+    let socket = local::endpoint_in(&dir, "control.sock");
+    let mut host = pob()
+        .args(["host", "--headless", "--listen", "none", "--builds"])
+        .arg(dir.join("builds"))
+        .arg("--socket")
+        .arg(&socket)
+        .arg("--backup")
+        .arg(&backup)
+        .env("POB_SETTINGS", dir.join("settings.json"))
+        .env("POB_TOKENS", dir.join("tokens.json"))
+        .spawn()
+        .unwrap();
+    let ctl = || {
+        let mut c = pob();
+        c.arg("ctl").arg("--socket").arg(&socket);
+        c.args(["--build", "RF", "set_level", "level=61"]);
+        c.output().unwrap()
+    };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    let mut o = ctl();
+    while !o.status.success() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        o = ctl();
+    }
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(git(&backup, &["for-each-ref"]), "");
+    let id = host.id().to_string();
+    assert!(Command::new("kill").arg(&id).status().unwrap().success());
+    assert!(host.wait().unwrap().success());
+    let head = git(&rf, &["rev-parse", "main"]);
+    assert_eq!(head.trim().len(), 40);
+    assert_eq!(git(&backup, &["rev-parse", "builds/RF"]), head);
+    // By hand it is there already, and another build has its own branch
+    let o = history(&rf, &["push", backup.to_str().unwrap()]);
+    let said = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(said.trim().ends_with("in branch builds/RF"), "{o:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

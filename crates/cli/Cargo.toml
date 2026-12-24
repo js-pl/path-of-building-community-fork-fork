@@ -12,6 +12,8 @@ name = "pob"
 path = "src/main.rs"
 
 [dependencies]
+# Ctrl-C and SIGTERM stop the host once its last edits are committed
+ctrlc = { version = "3.5", features = ["termination"] }
 session = { path = "../session", default-features = false, features = ["source"] }
 serde_json.workspace = true
 history = { path = "../history" }

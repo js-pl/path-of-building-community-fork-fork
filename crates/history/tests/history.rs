@@ -275,28 +275,6 @@ fn closing_or_dropping_commits_what_waits() {
 }
 
 #[test]
-fn pushes_a_backup_without_forcing() {
-    let root = scratch("push");
-    let backup = root.join("backup.git");
-    let out = std::process::Command::new("git")
-        .args(["init", "--quiet", "--bare"])
-        .arg(&backup)
-        .status()
-        .unwrap();
-    assert!(out.success());
-    let a = BuildRepo::open(git(), root.join("a")).unwrap();
-    a.commit(V1, &Message::user("a")).unwrap();
-    a.push(backup.to_str().unwrap()).unwrap();
-    a.commit(V2, &Message::user("b")).unwrap();
-    a.push(backup.to_str().unwrap()).unwrap();
-    // Another build's unrelated history is refused, not forced over
-    let b = BuildRepo::open(git(), root.join("b")).unwrap();
-    b.commit(V3, &Message::user("c")).unwrap();
-    assert!(b.push(backup.to_str().unwrap()).is_err());
-    assert!(a.push("--force").is_err());
-}
-
-#[test]
 fn directory_names_every_platform_takes() {
     assert_eq!(dir_name("Righteous Fire"), "Righteous Fire");
     assert_eq!(dir_name("a/b\\c:d"), "a_b_c_d");

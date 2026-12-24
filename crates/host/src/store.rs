@@ -131,6 +131,10 @@ impl FsStore {
         &self.root
     }
 
+    pub(crate) fn git(&self) -> Option<&Git> {
+        self.git.as_ref()
+    }
+
     pub fn has_history(&self) -> bool {
         self.git.is_some()
     }

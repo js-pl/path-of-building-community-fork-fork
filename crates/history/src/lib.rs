@@ -18,6 +18,7 @@
 //! The history only grows: nothing here resets, rebases or force-pushes,
 //! and restoring a version is a new commit on top of the others.
 
+pub mod backup;
 mod git;
 mod recorder;
 
@@ -1014,21 +1015,6 @@ impl BuildRepo {
             &self.dir,
             &["-c", "gc.autoDetach=false", "gc", "--auto", "--quiet"],
         )
-    }
-
-    /// Pushes the history to `remote` (a URL, a path, or a remote's name)
-    /// as a backup. Never forced: a remote with other history refuses it.
-    pub fn push(&self, remote: &str) -> Result<()> {
-        if remote.starts_with('-') || remote.trim().is_empty() {
-            return Err(Error::Invalid(format!("not a remote: {remote:?}")));
-        }
-        let refspec = format!("refs/heads/{BRANCH}:refs/heads/{BRANCH}");
-        self.git.run(
-            &self.dir,
-            &["push", "--quiet", "--no-verify", remote, &refspec],
-            None,
-        )?;
-        Ok(())
     }
 }
 
