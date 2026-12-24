@@ -2,7 +2,7 @@
 //! from the typed build, the slices of `calc_setup`, `calc_items`,
 //! `calc_tree`, `calc_skills` and `calc_skill_mods` in upstream's order.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::build::Build;
 use crate::calc_items::{EnergyBlade, ItemsInput};

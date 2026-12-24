@@ -2,7 +2,7 @@
 //! and text building. Parses an item's text into its base, properties and
 //! mod lines, and builds the mods it grants in each slot it can occupy.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 // `m_max(m_min(x, hi), lo)` as upstream writes it, which `clamp` is not for NaN
 #![allow(clippy::manual_clamp)]

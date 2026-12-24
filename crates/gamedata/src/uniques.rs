@@ -5,7 +5,7 @@
 //! The uniques it builds from the latest tree (`buildTreeDependentUniques`)
 //! are made by the engine from the typed tree.
 //!
-//! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
+//! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use crate::{Result, Source};
 use engine::pat::{self, gsub, gsub_fn, is_match};
