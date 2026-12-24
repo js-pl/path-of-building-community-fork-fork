@@ -305,6 +305,7 @@ pub fn import(src_dir: &Path) -> Result<Raw> {
         ("nodeIDList", "TimelessJewelData/NodeIndexMapping"),
         ("abyssNotableNames", "TimelessJewelData/AbyssNotableNames"),
         ("rares", "Rares"),
+        ("viscera", "Viscera"),
         ("flavourText", "FlavourText"),
     ] {
         set(key, im.load1(&format!("Data/{file}"), vec![])?);
@@ -359,6 +360,11 @@ pub fn import(src_dir: &Path) -> Result<Raw> {
             vec![Value::Table(item_bases.clone())],
         )?;
     }
+    // Bases without uniques
+    im.load(
+        "Data/Bases/wickerman",
+        vec![Value::Table(item_bases.clone())],
+    )?;
     set("itemBases", Value::Table(item_bases));
     let uniques = TableRef::new();
     for t in ITEM_TYPES {

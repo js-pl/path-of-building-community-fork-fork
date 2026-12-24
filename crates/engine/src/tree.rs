@@ -105,6 +105,11 @@ pub struct Node {
     pub linked_id: Vec<u32>,
     pub passive_points_granted: f64,
     pub is_proxy: bool,
+    /// The group of proxies a Putrid Seed grows (`BlightcoreLeft`)
+    pub proxy_key: Option<Arc<str>>,
+    /// `isBlightcore`: grown by a Putrid Seed (a spec's node, never the
+    /// tree's)
+    pub is_blightcore: bool,
     pub is_blighted: bool,
     /// `isBloodline`: a bloodline ascendancy's node
     pub is_bloodline: bool,
@@ -271,6 +276,9 @@ pub struct PassiveTree {
     pub class_notables: HashMap<Arc<str>, Vec<Arc<str>>>,
     /// Jewel sockets, in the data's order
     pub sockets: Vec<u32>,
+    /// `blightcoreLayouts`: by Large Jewel Socket, the proxies a Putrid
+    /// Seed grows from it
+    pub blightcore_layouts: HashMap<u32, Vec<u32>>,
     /// `skillsPerOrbit`, by orbit from 0
     pub skills_per_orbit: Vec<f64>,
     pub mastery_effects: HashMap<u64, MasteryEffect>,
@@ -730,6 +738,7 @@ impl PassiveTree {
             cluster_node_map: HashMap::new(),
             class_notables: HashMap::new(),
             sockets: Vec::new(),
+            blightcore_layouts: HashMap::new(),
             mastery_effects: HashMap::new(),
             alternate_ascendancies: None,
             orbit_radii: radii_of_orbit.clone(),
@@ -979,6 +988,8 @@ impl PassiveTree {
                 linked_id: Vec::new(),
                 passive_points_granted: points,
                 is_proxy: truthy(nt, "isProxy"),
+                proxy_key: s_opt(nt, "proxyKey")?,
+                is_blightcore: false,
                 is_blighted: truthy(nt, "isBlighted"),
                 is_bloodline: truthy(nt, "isBloodline"),
                 is_mastery,
@@ -1064,6 +1075,34 @@ impl PassiveTree {
                 {
                     tree.connectors.push((node.id, other));
                 }
+            }
+        }
+
+        // The proxies a Putrid Seed grows, by the socket they are linked to
+        let mut layouts: Vec<(Arc<str>, Vec<u32>)> = Vec::new();
+        for node in &tree.nodes {
+            let Some(key) = node
+                .proxy_key
+                .as_ref()
+                .filter(|k| k.starts_with("Blightcore"))
+            else {
+                continue;
+            };
+            match layouts.iter_mut().find(|(k, _)| k == key) {
+                Some((_, l)) => l.push(node.id),
+                None => layouts.push((key.clone(), vec![node.id])),
+            }
+        }
+        for (_, layout) in layouts {
+            let linked: Vec<u32> = layout
+                .iter()
+                .filter_map(|&id| tree.node(id))
+                .flat_map(|n| &n.linked_id)
+                .copied()
+                .filter(|id| tree.sockets.contains(id))
+                .collect();
+            for socket in linked {
+                tree.blightcore_layouts.insert(socket, layout.clone());
             }
         }
 
@@ -1232,6 +1271,8 @@ crate::codec_struct!(Node {
     linked_id,
     passive_points_granted,
     is_proxy,
+    proxy_key,
+    is_blightcore,
     is_blighted,
     is_bloodline,
     is_mastery,
@@ -1292,6 +1333,7 @@ crate::codec_struct!(PassiveTree {
     cluster_node_map,
     class_notables,
     sockets,
+    blightcore_layouts,
     skills_per_orbit,
     mastery_effects,
     alternate_ascendancies,

@@ -342,6 +342,7 @@ impl Source {
             tree_versions: versions,
             uniques: self.uniques()?,
             rares: self.rares()?,
+            viscera: self.viscera()?,
             item_base_lists: self.item_base_lists()?,
             enchantments: self.enchantments()?,
             vestigial_mod_mappings: self.vestigial_mod_mappings()?,
