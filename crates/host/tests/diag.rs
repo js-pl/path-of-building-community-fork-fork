@@ -21,7 +21,8 @@ fn bare(l: TcpListener, dup: bool) {
                     }
                     got.extend_from_slice(&b[..n]);
                 }
-                let out = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno";
+                let out =
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno";
                 match &mut w {
                     Some(w) => w.write_all(out),
                     None => s.write_all(out),
@@ -37,18 +38,27 @@ fn bare(l: TcpListener, dup: bool) {
 fn ask(port: u16, whole: bool) -> Result<(), String> {
     let t = Instant::now();
     let at = |what: &str, n: usize, e: std::io::Error| {
-        format!("{what}: {:?} after {n} bytes, {:?}", e.raw_os_error(), t.elapsed())
+        format!(
+            "{what}: {:?} after {n} bytes, {:?}",
+            e.raw_os_error(),
+            t.elapsed()
+        )
     };
     let mut s = TcpStream::connect(("127.0.0.1", port)).map_err(|e| at("connect", 0, e))?;
     if whole {
         let r = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
         s.write_all(r.as_bytes()).map_err(|e| at("write", 0, e))?;
     } else {
-        write!(s, "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}Connection: close\r\n\r\n", "/", "")
-            .map_err(|e| at("write", 0, e))?;
+        write!(
+            s,
+            "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}Connection: close\r\n\r\n",
+            "/", ""
+        )
+        .map_err(|e| at("write", 0, e))?;
     }
     let mut out = Vec::new();
-    s.read_to_end(&mut out).map_err(|e| at("read", out.len(), e))?;
+    s.read_to_end(&mut out)
+        .map_err(|e| at("read", out.len(), e))?;
     Ok(())
 }
 
@@ -76,14 +86,28 @@ fn diag() {
             std::thread::sleep(Duration::from_millis(wait));
             std::thread::scope(|s| {
                 let c: Vec<_> = (0..4)
-                    .map(|_| s.spawn(|| (0..5).filter_map(|i| ask(port, whole).err().map(|e| (i, e))).collect::<Vec<_>>()))
+                    .map(|_| {
+                        s.spawn(|| {
+                            (0..5)
+                                .filter_map(|i| ask(port, whole).err().map(|e| (i, e)))
+                                .collect::<Vec<_>>()
+                        })
+                    })
                     .collect();
                 for (n, c) in c.into_iter().enumerate() {
-                    lost.extend(c.join().unwrap().into_iter().map(|(i, e)| format!("round {round} client {n} request {i}: {e}")));
+                    lost.extend(
+                        c.join()
+                            .unwrap()
+                            .into_iter()
+                            .map(|(i, e)| format!("round {round} client {n} request {i}: {e}")),
+                    );
                 }
             });
         }
-        println!("DIAG {server}, wait {wait} ms, whole {whole}: {} of 500 lost", lost.len());
+        println!(
+            "DIAG {server}, wait {wait} ms, whole {whole}: {} of 500 lost",
+            lost.len()
+        );
         for l in lost.iter().take(12) {
             println!("DIAG    {l}");
         }
