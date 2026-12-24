@@ -463,6 +463,77 @@ fn best_anoints(d: &'static TypedData) {
     assert_eq!(items.matches("Allocates ").count(), 2, "{items}");
 }
 
+/// Crafts: those of an item with room, ranked as evaluated, and none on a
+/// corrupted item
+fn best_crafts(d: &'static TypedData) {
+    let mut a = agent(d, corpus(BUILD));
+    let g = grant();
+    let req = |kind: &str, n: u64| json!({ "verb": "best", "generator": kind, "slot": "Belt", "candidates": n, "limit": 5, "stats": ["FullDPS", "TotalEHP"] });
+    for kind in ["crafts", "corruptions"] {
+        let all = ok(&mut a, &g, req(kind, 500));
+        assert_eq!(
+            all["search"]["moves_possible"], all["search"]["evaluated"],
+            "{all}"
+        );
+        assert_eq!(all["search"]["effort"]["failed"], 0, "{all}");
+        check_rows(d, &all, &["FullDPS", "TotalEHP"], 2);
+        let few = ok(&mut a, &g, req(kind, 12));
+        for (x, y) in all["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(few["rows"].as_array().unwrap())
+        {
+            assert_eq!(x["values"], y["values"]);
+            let (gain, estimate) = (y["gain"].as_f64().unwrap(), y["estimate"].as_f64().unwrap());
+            assert!((gain - estimate).abs() < 0.01, "{y}");
+        }
+    }
+    // The chest's prefixes are full: no bench prefix, but suffixes
+    let r = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "best", "generator": "crafts", "slot": "Body Armour", "candidates": 40, "limit": 40, "objective": "Life" }),
+    );
+    let bench: Vec<&J> = r["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["apply"][0]["source"] == "bench")
+        .collect();
+    assert!(!bench.is_empty(), "{r}");
+    let offered = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "search", "kind": "crafts", "slot": "Body Armour", "source": "bench", "limit": 200 }),
+    );
+    for row in bench {
+        let id = &row["apply"][0]["mod"];
+        let m = offered["found"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["mod"] == *id)
+            .unwrap();
+        assert_eq!(m["affix"], "Suffix", "{m}");
+    }
+    let c = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "search", "kind": "crafts", "slot": "Belt", "source": "corrupted" }),
+    );
+    ok(
+        &mut a,
+        &g,
+        json!({ "verb": "craft", "slot": "Belt", "source": "corrupted", "mod": c["found"][0]["mod"] }),
+    );
+    let r = a.call(&g, &req("crafts", 12));
+    assert!(
+        r["error"].as_str().unwrap().contains("can be crafted on"),
+        "{r}"
+    );
+}
+
 /// The uniques of one slot: ranked equals exhaustive, and exact
 fn best_uniques(d: &'static TypedData) {
     let mut a = agent(d, corpus(BUILD));
@@ -554,6 +625,11 @@ fn eval_and_assumptions() {
 #[test]
 fn anoints() {
     best_anoints(data());
+}
+
+#[test]
+fn crafts() {
+    best_crafts(data());
 }
 
 #[test]
