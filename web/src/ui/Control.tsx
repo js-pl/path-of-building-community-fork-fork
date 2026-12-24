@@ -115,7 +115,7 @@ export function ControlView({ path, c, set, label }: { path: string; c?: Control
     return null;
   }
   // A check box upstream draws an icon in has its name as its tooltip only
-  const named = c.label || (c.class === "CheckBoxControl" ? title?.split("\n")[0] : undefined);
+  const named = c.label || (c.class === "CheckBoxControl" ? about?.split("\n")[0] : undefined);
   const text = label ?? (c.class !== "ButtonControl" ? named : undefined);
   return (
     <>
