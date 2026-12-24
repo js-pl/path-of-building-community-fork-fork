@@ -232,6 +232,12 @@ impl<'d, S: Store> Agent<'d, S> {
                 ));
             }
         };
+        if let Some((v, kept)) = self.store.overtaken(id) {
+            // Another program was faster by an instant
+            let label =
+                format!("changed outside PoB; the next change went on top, that version is {kept}");
+            self.changed_outside(id, o, label, v);
+        }
         let prev = std::mem::replace(&mut o.xml, xml);
         o.undo.push(Undo {
             xml: prev,

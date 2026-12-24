@@ -316,10 +316,27 @@ fn history(dir: &Path, args: &[String]) {
         Some(v) => println!("{}", v.short()),
         None => println!("unchanged"),
     };
+    // What another program wrote to the build's file is kept before it is
+    // written over
+    let found = || {
+        if let Some(v) = repo
+            .record_found("changed outside PoB")
+            .unwrap_or_else(|e| die(e))
+        {
+            eprintln!(
+                "pob history: {} was changed outside PoB: kept as {}",
+                repo.file().display(),
+                v.short()
+            );
+        }
+    };
     match (args[0].as_str(), &args[1..]) {
         ("commit", [xml, label @ ..]) if label.len() <= 1 => {
             let text = std::fs::read_to_string(xml).unwrap_or_else(|e| die(format!("{xml}: {e}")));
             let label = label.first().map_or("Edit", String::as_str);
+            if std::fs::read(repo.file()).is_ok_and(|now| now != text.as_bytes()) {
+                found();
+            }
             done(
                 repo.commit(&text, &Message::user(label))
                     .unwrap_or_else(|e| die(e)),
@@ -344,7 +361,12 @@ fn history(dir: &Path, args: &[String]) {
             }
         }
         ("show", [rev]) => print!("{}", repo.read(&version(rev)).unwrap_or_else(|e| die(e))),
-        ("restore", [rev]) => done(repo.restore(&version(rev)).unwrap_or_else(|e| die(e))),
+        ("restore", [rev]) => {
+            // Named before a version is added, as `HEAD~1` counts from here
+            let v = version(rev);
+            found();
+            done(repo.restore(&v).unwrap_or_else(|e| die(e)));
+        }
         ("push", [remote]) => repo.push(remote).unwrap_or_else(|e| die(e)),
         _ => usage(),
     }

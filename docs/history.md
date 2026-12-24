@@ -36,12 +36,28 @@ and why: [history-review.md](history-review.md).
   the repository gets `Path of Building <pob@localhost>` in its own config.
 - **Commits.** The message's subject is the undo step's label, followed by
   trailers: `Source: user`, `Source: agent <connection>`,
-  `Source: restore` or `Source: redo` (a step undone before, applied
-  again), then the step's own (`Full DPS: +3.1%`, `Redone-By: user`). An unchanged
+  `Source: restore`, `Source: redo` (a step undone before, applied
+  again) or `Source: outside` (below), then the step's own (`Full DPS: +3.1%`, `Redone-By: user`). An unchanged
   build makes no commit.
 - **When** (`Recorder`): an agent's step is committed before the call
   returns; the user's edits are coalesced, committed once 10 seconds pass
   without another, before any agent step, and on close or drop.
+- **Changes made outside PoB.** The host compares a build's file with what
+  it last read or wrote (`FsStore::look`): when the build is opened (with
+  the newest version), while it is open (its time and size, twice a
+  second and before each request) and, byte for byte, before every save.
+  What it finds is committed first, as a version of its own with
+  `Source: outside`: another program's edit, the user's edits a crash left
+  uncommitted, versions made while the history was off. An open build then
+  takes it over as one step, which undo takes back. When edits of the
+  user were still waiting, they are committed, then the outside version,
+  then the user's again on top; a file that isn't a build is committed
+  but not loaded. The UI says so in both cases. A file that ends too
+  early is left alone for 2 seconds, as it may still be being written.
+  Where the history is off or fails, a version about to be written over
+  is copied beside the file as `outside-<n>.xml`. An edit in the instant
+  between the look and the save can still be lost. `pob history <dir>
+  commit` and `restore` keep the file as found first too.
 - **The history only grows.** Nothing resets, rebases or force-pushes.
   `restore` commits the old version on top, so a restore can be undone too.
 - **One writer.** `pob host` locks `host.lock` in its builds directory

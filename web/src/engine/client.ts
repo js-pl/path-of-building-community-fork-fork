@@ -108,7 +108,8 @@ class EngineWorker implements PoolWorker {
 }
 
 // A change to the build, from the host: its new version, the undo step's
-// label and who made it (`user`, `agent <name>`, a job)
+// label and who made it (`user`, `agent <name>`, `outside` for another
+// program that wrote the build's file)
 export type Change = { build: string; version: number; label: string; source: string; commit?: string | null };
 
 // What the host says on its own: the build a client shows, a change
@@ -165,9 +166,10 @@ export class HostTransport implements Transport {
       if (e.event === "hello") this.history = !!e.history;
     } else if (e.event === "change" && e.build === this.build) {
       // A change this client made itself was answered first, with its
-      // version
-      if (e.version <= this.version) return;
-      this.version = e.version;
+      // version. One made outside PoB is found while a request is
+      // answered, so it may come before that version and is told anyway
+      if (e.version <= this.version && e.source !== "outside") return;
+      this.version = Math.max(this.version, e.version);
     }
     for (const l of this.listeners) l(e);
   }

@@ -121,6 +121,9 @@ pub enum Source {
     Restore,
     /// A step undone before, applied again
     Redo,
+    /// Another program, or an earlier run that ended before it committed:
+    /// the build's file wasn't the last version recorded
+    Outside,
     /// A source this version doesn't know, as written
     Other(String),
 }
@@ -131,6 +134,7 @@ impl Source {
             _ if s == "user" => Source::User,
             _ if s == "restore" => Source::Restore,
             _ if s == "redo" => Source::Redo,
+            _ if s == "outside" => Source::Outside,
             Some(("agent", name)) => Source::Agent(name.to_string()),
             _ if s == "agent" => Source::Agent(String::new()),
             _ => Source::Other(s.to_string()),
@@ -146,6 +150,7 @@ impl fmt::Display for Source {
             Source::Agent(n) => write!(f, "agent {n}"),
             Source::Restore => f.write_str("restore"),
             Source::Redo => f.write_str("redo"),
+            Source::Outside => f.write_str("outside"),
             Source::Other(s) => f.write_str(s),
         }
     }
@@ -402,13 +407,29 @@ impl BuildRepo {
         self.dir.join(BUILD_FILE)
     }
 
-    /// Commits `xml` as the build's new version. `None` when it is the
-    /// version already committed: nothing changed, nothing is committed.
+    /// Commits `xml` as the build's new version and writes it to the
+    /// build's file. `None` when it is the version already committed:
+    /// nothing changed, nothing is committed.
     pub fn commit(&self, xml: &str, message: &Message) -> Result<Option<Version>> {
+        // Committed first, so a commit that fails leaves the file alone
+        let version = self.record(xml.as_bytes(), message)?;
         write(&self.file(), xml.as_bytes())?;
+        Ok(version)
+    }
+
+    /// Commits `build` as the build's new version without touching the
+    /// file, which may hold something newer already. `None` when it is the
+    /// version already committed.
+    pub fn record(&self, build: &[u8], message: &Message) -> Result<Option<Version>> {
+        let blob = text(self.git.run(
+            &self.dir,
+            &["hash-object", "-w", "--stdin"],
+            Some(build),
+        )?)?;
+        let entry = format!("100644,{},{BUILD_FILE}", blob.trim());
         self.git.run(
             &self.dir,
-            &["add", "--", BUILD_FILE, ".gitattributes"],
+            &["update-index", "--add", "--cacheinfo", &entry],
             None,
         )?;
         if self.git.test(&self.dir, &["diff", "--cached", "--quiet"])? {
@@ -461,11 +482,27 @@ impl BuildRepo {
 
     /// The build's XML at `version`
     pub fn read(&self, version: &Version) -> Result<String> {
+        text(self.read_bytes(version)?)
+    }
+
+    /// The build at `version` as committed, XML or not (a file another
+    /// program wrote)
+    pub fn read_bytes(&self, version: &Version) -> Result<Vec<u8>> {
         let spec = format!("{}:{BUILD_FILE}", version.as_str());
-        text(
-            self.git
-                .run(&self.dir, &["cat-file", "blob", &spec], None)?,
-        )
+        self.git.run(&self.dir, &["cat-file", "blob", &spec], None)
+    }
+
+    /// Commits the build's file as it is when it isn't the last version
+    /// (another program wrote it), so what comes next doesn't lose it.
+    /// `None` when there is nothing to commit.
+    pub fn record_found(&self, label: &str) -> Result<Option<Version>> {
+        let file = self.file();
+        let found = match std::fs::read(&file) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(io("reading", &file)(e)),
+        };
+        self.record(&found, &Message::new(Source::Outside, label))
     }
 
     /// The last `n` versions, newest first

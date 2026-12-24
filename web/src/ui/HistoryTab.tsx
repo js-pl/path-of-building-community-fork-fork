@@ -25,6 +25,7 @@ type History = { enabled: boolean; pending: boolean; versions: Version[] };
 export function sourceLabel(source: string): string {
   if (source === "user") return "you";
   if (source.startsWith("agent ")) return source.slice(6);
+  if (source === "outside") return "outside PoB";
   return source;
 }
 
