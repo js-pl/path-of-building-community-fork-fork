@@ -454,7 +454,7 @@ fn craft_anoints(d: &'static TypedData) {
     let r = ok(
         &mut a,
         &g,
-        json!({ "verb": "craft", "item": 7, "anoint": "Tireless", "index": 2 }),
+        json!({ "verb": "craft", "item": 7, "anoint": "Tireless" }),
     );
     assert_eq!(r["done"][0]["index"], 2, "{r}");
     assert_eq!(
@@ -465,7 +465,7 @@ fn craft_anoints(d: &'static TypedData) {
     let r = ok(
         &mut a,
         &g,
-        json!({ "verb": "craft", "slot": "Amulet", "anoint": "Juggernaut" }),
+        json!({ "verb": "craft", "slot": "Amulet", "anoint": "Juggernaut", "index": 1 }),
     );
     assert!(
         r["label"].as_str().unwrap().contains("(was Herbalism)"),
@@ -475,7 +475,7 @@ fn craft_anoints(d: &'static TypedData) {
     let r = ok(
         &mut a,
         &g,
-        json!({ "verb": "craft", "slot": "Amulet", "anoint": null }),
+        json!({ "verb": "craft", "slot": "Amulet", "anoint": null, "index": 1 }),
     );
     assert!(
         r["label"]
@@ -508,7 +508,7 @@ fn craft_anoints(d: &'static TypedData) {
     let r = ok(
         &mut h,
         &g,
-        json!({ "verb": "craft", "slot": "Amulet", "anoint": "Herbalism" }),
+        json!({ "verb": "craft", "slot": "Amulet", "anoint": "Herbalism", "index": 1 }),
     );
     assert!(!r.to_string().contains(MARK), "{r}");
     assert!(

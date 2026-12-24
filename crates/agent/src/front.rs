@@ -49,7 +49,8 @@ pub(crate) const FIELDS: &[&str] = &[
 ];
 
 /// The generators when none are named
-pub(crate) const DEFAULT_GENERATORS: &[&str] = &["tree", "masteries", "supports", "gem_levels"];
+pub(crate) const DEFAULT_GENERATORS: &[&str] =
+    &["tree", "masteries", "supports", "gem_levels", "anoints"];
 
 /// The objectives when none are named
 const DEFAULT_OBJECTIVES: &[&str] = &["FullDPS", "TotalEHP"];
@@ -259,12 +260,32 @@ impl Spec {
             })
             .or_else(|| StatWeight::new("FullDPS", 1.0))
             .expect("FullDPS is a power stat");
-        let opts = options(
+        let mut opts = options(
             req,
             &Objective {
                 weights: vec![rank],
             },
         )?;
+        // Item changes by each stat of its own
+        let rankings: Vec<Vec<StatWeight>> = axes
+            .iter()
+            .filter_map(|a| match a {
+                Axis::Stat(s, low) => {
+                    let w = StatWeight::new(&s.key, 1.0)?;
+                    // The stat's own direction is in the weighted ratio
+                    let sign = if *low == s.lower_is_better() {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    Some(vec![StatWeight { weight: sign, ..w }])
+                }
+                _ => None,
+            })
+            .collect();
+        if !rankings.is_empty() {
+            opts.rankings = rankings;
+        }
         let mut stats: Vec<Stat> = axes
             .iter()
             .filter_map(|a| match a {
@@ -377,24 +398,44 @@ fn order_score(axes: &[Axis], base: &[f64], values: &[f64]) -> f64 {
         .sum()
 }
 
-/// What a move may not be combined with: a move on the same thing
-fn conflict_key(m: &Move) -> Option<String> {
+/// What a move changes: a thing, and which part of it for a move that
+/// leaves the rest as it is
+#[derive(Clone, Debug, PartialEq)]
+struct Touched {
+    thing: String,
+    part: Option<String>,
+    /// How many moves on the same part combine
+    room: usize,
+}
+
+/// What a move changes, that another may not change too; `None` for one
+/// that combines with any
+fn touched(m: &Move) -> Option<Touched> {
     let c = m.changes.first()?;
-    match c["verb"].as_str()? {
-        "allocate" => None,
-        "deallocate" => Some(format!("node {}", c["nodes"])),
-        "set_mastery" => Some(format!("mastery {}", c["node"])),
+    let whole = |thing: String| Touched {
+        thing,
+        part: None,
+        room: 1,
+    };
+    Some(match c["verb"].as_str()? {
+        "allocate" => return None,
+        "deallocate" => whole(format!("node {}", c["nodes"])),
+        "set_mastery" => whole(format!("mastery {}", c["node"])),
         "set_gem" => {
             let field = ["name", "level", "quality"]
                 .into_iter()
                 .find(|f| c.get(*f).is_some())
                 .unwrap_or("gem");
-            Some(format!("gem {} {} {field}", c["group"], c["gem"]))
+            whole(format!("gem {} {} {field}", c["group"], c["gem"]))
         }
-        "set_config" => Some(format!("config {}", c["option"])),
-        "equip" => Some(format!("slot {}", c["slot"])),
-        v => Some(v.to_string()),
-    }
+        "equip" => whole(format!("slot {}", c["slot"])),
+        "craft" => Touched {
+            thing: format!("slot {}", c["slot"]),
+            part: Some(format!("anoint {}", c["index"])),
+            room: m.room,
+        },
+        v => whole(v.to_string()),
+    })
 }
 
 /// The search's state
@@ -407,7 +448,7 @@ struct Search<'a> {
     axes: &'a [Axis],
     constraints: &'a [Constraint],
     moves: Vec<Move>,
-    keys: Vec<Option<String>>,
+    touched: Vec<Option<Touched>>,
     all: Vec<Cand>,
     seen: HashSet<Vec<usize>>,
     base: Option<Outcome>,
@@ -526,11 +567,22 @@ impl Search<'_> {
         out
     }
 
+    /// Whether a move can't join a set: it is in it, or changes what one
+    /// of its moves changes
     fn conflicts(&self, set: &[usize], m: usize) -> bool {
-        set.contains(&m)
-            || self.keys[m]
-                .as_ref()
-                .is_some_and(|k| set.iter().any(|&i| self.keys[i].as_ref() == Some(k)))
+        if set.contains(&m) {
+            return true;
+        }
+        let Some(t) = &self.touched[m] else {
+            return false;
+        };
+        let same: Vec<&Touched> = set
+            .iter()
+            .filter_map(|&i| self.touched[i].as_ref())
+            .filter(|o| o.thing == t.thing)
+            .collect();
+        same.iter().any(|o| o.part.is_none() || t.part.is_none())
+            || same.iter().filter(|o| o.part == t.part).count() >= t.room
     }
 
     fn best_so_far(&self, stats: &[Stat]) -> Option<J> {
@@ -594,7 +646,7 @@ fn run(
         return Err(format!("the generators made no moves: {}", hows.join("; ")));
     }
     moves.truncate(crate::eval::MAX_VARIANTS);
-    let keys = moves.iter().map(conflict_key).collect();
+    let touched = moves.iter().map(touched).collect();
     let mut search = Search {
         data,
         xml,
@@ -604,7 +656,7 @@ fn run(
         axes: &spec.axes,
         constraints: &spec.constraints,
         moves,
-        keys,
+        touched,
         all: Vec::new(),
         seen: HashSet::new(),
         base: None,

@@ -215,7 +215,7 @@ fn change(verb: &str) -> Option<(J, &'static [&'static str])> {
                     "type": ["string", "integer", "null"],
                     "description": "the notable to anoint (its name, \"#id\" or \"Name #id\"; `search` with kind `anoints` finds them), or null to remove the anoint",
                 },
-                "index": index("which anoint, for an item that takes several; default 1"),
+                "index": index("which anoint, for an item that takes several; without it the anoint is added beside those it has"),
             }),
             &["anoint"],
         ),
