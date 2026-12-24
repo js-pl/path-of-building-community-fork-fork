@@ -90,6 +90,15 @@ fn die(msg: impl std::fmt::Display) -> ! {
     std::process::exit(1)
 }
 
+/// A `key=value` field's value: one that reads as JSON is JSON (numbers,
+/// lists), else a string. Versions are always text: a commit's id may read
+/// as a number.
+fn field_value(key: &str, value: &str) -> serde_json::Value {
+    let json = serde_json::from_str::<serde_json::Value>(value).ok();
+    json.filter(|v| !["version", "expect"].contains(&key) || v.is_string())
+        .unwrap_or_else(|| value.into())
+}
+
 fn ok(s: &mut Dispatcher, req: serde_json::Value) -> serde_json::Value {
     let text = s.request(&req.to_string()).unwrap_or_else(|e| die(e));
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| die(e));
@@ -939,8 +948,7 @@ fn ctl(args: &[String]) {
                 let (k, v) = f
                     .split_once('=')
                     .unwrap_or_else(|| die(format!("{f}: fields are key=value")));
-                // A value that reads as JSON is JSON (numbers, lists), else a string
-                req[k] = serde_json::from_str(v).unwrap_or_else(|_| serde_json::json!(v));
+                req[k] = field_value(k, v);
             }
         }
     }
@@ -1638,6 +1646,19 @@ mod tests {
     use super::*;
 
     /// `pob agent`'s token: minted for the run, revoked when its guard goes
+    #[test]
+    fn a_version_is_text() {
+        use serde_json::json;
+        assert_eq!(field_value("level", "90"), json!(90));
+        assert_eq!(field_value("nodes", "[1]"), json!([1]));
+        assert_eq!(field_value("name", "try"), json!("try"));
+        for v in ["1234567890", "12345e6789", "1a2b3c4d5e+2"] {
+            assert_eq!(field_value("version", v), json!(v));
+            assert_eq!(field_value("expect", v), json!(v));
+        }
+        assert_eq!(field_value("version", "\"1a2b\""), json!("1a2b"));
+    }
+
     #[test]
     fn token_lifecycle() {
         let dir = std::env::temp_dir().join(format!("pob-agent-token-{}", std::process::id()));

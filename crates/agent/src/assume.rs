@@ -64,7 +64,7 @@ impl<'d, S: Store> Agent<'d, S> {
             }
             let mut out = Map::new();
             out.insert("build".into(), json!(name));
-            out.insert("version".into(), json!(o.version));
+            out.insert("version".into(), json!(o.version.name()));
             out.insert("config".into(), J::Object(set));
             out.insert(
                 "defaults".into(),

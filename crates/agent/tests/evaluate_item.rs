@@ -197,11 +197,11 @@ fn a_pasted_item(d: &'static TypedData) {
     );
     assert_eq!(v["slot"], "Helmet");
     assert!(v.get("weights").is_none());
-    assert_eq!(v["version"], 0);
+    assert_eq!(v["version"], "v1");
     assert_eq!(b.store().read(&BuildId::user("RF")).unwrap().unwrap(), xml);
     assert_eq!(b.store().log(&BuildId::user("RF"), 10).unwrap().len(), 1);
     let s = ok(&mut b, &g, json!({ "verb": "summary" }));
-    assert_eq!(s["version"], 0);
+    assert_eq!(s["version"], "v1");
 }
 
 fn weights_with_options(d: &'static TypedData) {

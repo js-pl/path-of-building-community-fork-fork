@@ -221,7 +221,7 @@ impl<'d, S: Store> Agent<'d, S> {
             let claim = claim(&generated, better, rows.len());
             Ok(json!({
                 "build": name,
-                "version": o.version,
+                "version": o.version.name(),
                 "generator": kind,
                 "objective": objective.json(),
                 "constraints": constraints.iter().map(Constraint::describe).collect::<Vec<_>>(),
@@ -354,7 +354,7 @@ impl<'d, S: Store> Agent<'d, S> {
             }
             let mut out = Map::new();
             out.insert("build".into(), json!(name));
-            out.insert("version".into(), json!(o.version));
+            out.insert("version".into(), json!(o.version.name()));
             out.insert("objective".into(), objective.json());
             out.insert(
                 "constraints".into(),
@@ -374,7 +374,7 @@ impl<'d, S: Store> Agent<'d, S> {
                 out.insert("final".into(), J::Object(f));
                 out.insert(
                     "apply".into(),
-                    json!({ "verb": "apply", "changes": accepted, "expect": o.version }),
+                    json!({ "verb": "apply", "changes": accepted, "expect": o.version.name() }),
                 );
             }
             out.insert(

@@ -11,12 +11,13 @@ import { Empty, Loading } from "./load";
 
 type Steps = {
   version: number;
+  name: string;
   // What `undo` takes back, newest first
   steps: { label: string; source: string }[];
   // What `redo` applies again, next first; any new change clears it
   redo: { label: string; source: string }[];
   // Every change since the host opened the build, newest first
-  changes: { version: number; label: string; source: string; commit?: string | null }[];
+  changes: { version: number; name: string; label: string; source: string; commit?: string | null }[];
 };
 type Version = { version: string; time: number; label: string; source: string; trailers: [string, string][] };
 // `error` says why the history fails, if it does
@@ -35,6 +36,26 @@ function SourceBadge({ source }: { source: string }) {
   return <span class={`source source-${kind}`}>{sourceLabel(source)}</span>;
 }
 
+// The build's version, in the top bar: the last commit in its history and
+// how many of your edits came after it
+export function VersionName(_: { rev: number }) {
+  const host = engine.hosted!;
+  const [, again] = useState(0);
+  useEffect(() => host.onEvent(() => again((n) => n + 1)), []);
+  const name = host.versionName;
+  // Before the first commit it is only a count
+  if (!/^[0-9a-f]{10}/.test(name)) return null;
+  const waiting = name.split("+")[1];
+  const title = waiting
+    ? `Version ${name}: ${waiting} ${waiting === "1" ? "change" : "changes"} after the last one in the history`
+    : `Version ${name}, in the build's history`;
+  return (
+    <code class="version-name" title={title}>
+      {name}
+    </code>
+  );
+}
+
 function when(t: number): string {
   return new Date(t * 1000).toLocaleString();
 }
@@ -44,11 +65,14 @@ export function HistoryTab({ act, rev }: TabProps) {
   const [steps, setSteps] = useState<Steps | null>(null);
   const [history, setHistory] = useState<History | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Your edits were committed: the same build, a new version in the list
+  const [commits, setCommits] = useState(0);
+  useEffect(() => host.onEvent((e) => e.event === "commit" && e.build === host.build && setCommits((n) => n + 1)), []);
 
   useEffect(() => {
     host.host<Steps>("steps").then(setSteps, (e) => setError(String(e.message ?? e)));
     host.host<History>("history", { n: 100 }).then(setHistory, (e) => setError(String(e.message ?? e)));
-  }, [rev]);
+  }, [rev, commits]);
 
   const [asked, setAsked] = useState<Version | null>(null);
   const [renew, setRenew] = useState(false);
@@ -89,7 +113,7 @@ export function HistoryTab({ act, rev }: TabProps) {
               <li key={c.version}>
                 <SourceBadge source={c.source} />
                 <span class="label">{c.label}</span>
-                <span class="muted">v{c.version}</span>
+                <code class="muted">{c.name}</code>
               </li>
             ))}
           </ol>
@@ -150,7 +174,7 @@ export function HistoryTab({ act, rev }: TabProps) {
                       {v.trailers.length ? <span class="muted"> · {v.trailers.map(([k, x]) => `${k} ${x}`).join(", ")}</span> : null}
                     </td>
                     <td>
-                      <code>{v.version.slice(0, 7)}</code>
+                      <code>{v.version.slice(0, 10)}</code>
                     </td>
                     <td>{i === 0 && !history?.pending ? <span class="muted">current</span> : <button onClick={() => setAsked(v)}>Restore</button>}</td>
                   </tr>

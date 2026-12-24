@@ -43,9 +43,8 @@ fn build() -> J {
 
 fn expect() -> J {
     json!({
-        "type": "integer",
-        "minimum": 0,
-        "description": "the version the change was planned on; refused if the build changed since",
+        "type": "string",
+        "description": "the version the change was planned on, as answers give it (`1a2b3c4d5e+2`); refused if the build changed since",
     })
 }
 
@@ -306,7 +305,7 @@ pub fn input_schema(verb: &str) -> Option<J> {
             &[],
         ),
         "changes_since" => (
-            json!({ "build": build(), "version": { "type": "integer", "minimum": 0 } }),
+            json!({ "build": build(), "version": { "type": "string", "description": "a version as answers or `history` give it; default: as the host opened the build" } }),
             &[],
         ),
         "evaluate_item" => (

@@ -128,6 +128,14 @@ test("a page the host served uses its WebSocket", async () => {
   assert.equal(events.length, 2);
   assert.equal(events[1].source, "outside");
   assert.equal(e.hosted.version, 4);
+  // Edits committed later: the same version by another name
+  ws.push({ event: "commit", build: "RF", version: 4, name: "1a2b3c4d5e" });
+  assert.equal(e.hosted.versionName, "1a2b3c4d5e");
+  // Late news of an older version changes nothing
+  ws.push({ event: "commit", build: "RF", version: 3, name: "0000000000" });
+  ws.push({ event: "commit", build: "Other", version: 9, name: "0000000000" });
+  assert.equal(e.hosted.versionName, "1a2b3c4d5e");
+  events.length = 2;
 
   // Errors are the engine's
   const bad = e.call("nope");

@@ -121,7 +121,7 @@ impl<'d, S: Store> Agent<'d, S> {
         let name = grant.api_name(&view.build);
         out.insert("build".into(), json!(name));
         out.insert("tab".into(), json!(view.tab));
-        out.insert("version".into(), json!(self.version(&view.build)?));
+        out.insert("version".into(), json!(self.version(&view.build)?.1));
         let mut text = Map::new();
         if let Some(sel) = &view.selection {
             let s = self.describe_selection(&view.build, sel, &mut text)?;

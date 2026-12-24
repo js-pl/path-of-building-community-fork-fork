@@ -117,6 +117,25 @@ fn ui_and_agent_on_one_build() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A page of the web app. When the user's edits are committed is a matter
+/// of time, so that news is left out (`outside.rs` tests it)
+struct Page(WsClient);
+
+impl Page {
+    fn send(&mut self, text: &str) -> Result<(), String> {
+        self.0.send(text)
+    }
+
+    fn recv(&mut self) -> Result<J, String> {
+        loop {
+            let m = self.0.recv()?;
+            if m["event"] != "commit" {
+                return Ok(m);
+            }
+        }
+    }
+}
+
 fn ui_client(port: u16, key: String, msgs: mpsc::Sender<Msg>, xml: String, builds: PathBuf) {
     let stop = Stop(msgs.clone());
 
@@ -144,8 +163,9 @@ fn ui_client(port: u16, key: String, msgs: mpsc::Sender<Msg>, xml: String, build
     let e = WsClient::connect(port, "nope", &own).err().unwrap();
     assert!(e.contains("403"), "{e}");
 
-    let mut ui = WsClient::connect(port, &key, &own).unwrap();
-    let mut other = WsClient::connect(port, &key, &format!("http://localhost:{port}")).unwrap();
+    let mut ui = Page(WsClient::connect(port, &key, &own).unwrap());
+    let mut other =
+        Page(WsClient::connect(port, &key, &format!("http://localhost:{port}")).unwrap());
     let hello = ui.recv().unwrap();
     assert_eq!(hello["event"], "hello", "{hello}");
     assert_eq!(hello["build"], "RF");
@@ -185,7 +205,7 @@ fn ui_client(port: u16, key: String, msgs: mpsc::Sender<Msg>, xml: String, build
     // An agent's step: pushed to the clients, after the UI's
     let grant = Grant::new("claude", "claude-1").with_build("RF");
     let r = agent_call(&msgs, &grant, json!({ "verb": "set_level", "level": 90 }));
-    assert_eq!(r["ok"]["version"], 2, "{r}");
+    assert_eq!(r["ok"]["version"], r["ok"]["commit"], "{r}");
     let e = ui.recv().unwrap();
     assert_eq!(e["version"], 2, "{e}");
     assert_eq!(e["source"], "agent claude");
@@ -207,22 +227,13 @@ fn ui_client(port: u16, key: String, msgs: mpsc::Sender<Msg>, xml: String, build
     other.recv().unwrap();
 
     // `changes_since` gives what the events gave
-    let r = agent_call(
-        &msgs,
-        &grant,
-        json!({ "verb": "changes_since", "version": 0 }),
-    );
+    let r = agent_call(&msgs, &grant, json!({ "verb": "changes_since" }));
     let changes = r["ok"]["changes"].as_array().unwrap();
-    let got: Vec<(u64, &str)> = changes
+    let got: Vec<&str> = changes
         .iter()
-        .map(|c| {
-            (
-                c["version"].as_u64().unwrap(),
-                c["source"].as_str().unwrap(),
-            )
-        })
+        .map(|c| c["source"].as_str().unwrap())
         .collect();
-    assert_eq!(got, [(1, "user"), (2, "agent claude"), (3, "user")], "{r}");
+    assert_eq!(got, ["user", "agent claude", "user"], "{r}");
 
     // The history: the build as found, the user's edit committed before
     // the agent's step, the step, and the undo once the user was quiet
@@ -670,18 +681,16 @@ fn several_open_builds() {
     let grant = Grant::new("claude", "claude-1")
         .with_build("RF")
         .with_build("Other");
-    let r = agent_call_h(
+    agent_call_h(
         &mut h,
         &grant,
         json!({ "verb": "set_level", "level": 90, "build": "RF" }),
     );
-    assert_eq!(r["ok"]["version"], 1, "{r}");
-    let r = agent_call_h(
+    agent_call_h(
         &mut h,
         &grant,
         json!({ "verb": "set_level", "level": 80, "build": "Other" }),
     );
-    assert_eq!(r["ok"]["version"], 2, "{r}");
     let changes: Vec<(String, u64, String)> = frames(&out1)
         .into_iter()
         .filter(|v| v["event"] == "change")
@@ -716,13 +725,18 @@ fn several_open_builds() {
     assert!(log[0].ends_with("|user"), "{log:?}");
     // Opened again, its version goes on
     let r = agent_call_h(&mut h, &grant, json!({ "verb": "builds" }));
-    assert_eq!(r["ok"]["builds"][1]["version"], 3, "{r}");
+    let v = r["ok"]["builds"][1]["version"].clone();
+    assert!(!v.as_str().unwrap().contains('+'), "{r}");
     let r = agent_call_h(
         &mut h,
         &grant,
-        json!({ "verb": "set_level", "level": 85, "build": "Other", "expect": 3 }),
+        json!({ "verb": "set_level", "level": 85, "build": "Other", "expect": v }),
     );
-    assert_eq!(r["ok"]["version"], 4, "{r}");
+    assert!(r.get("ok").is_some(), "{r}");
+    assert_eq!(
+        h.agent.version(&agent::BuildId::user("Other")).unwrap().0,
+        4
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

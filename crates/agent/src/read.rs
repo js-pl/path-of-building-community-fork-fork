@@ -2,10 +2,12 @@
 //! author's text only under `untrusted`.
 
 use crate::text::{self, LINE_CAP, NAME_CAP, NOTES_CAP, clean, plain, untrusted};
+use crate::version::{is_commit, split};
 use crate::{Agent, BuildId, Grant, R, Store, check_fields, cmd, opt_bool, opt_str, opt_u64};
 use engine::item::{Item, ModLine};
 use serde_json::{Map, Value as J, json};
 use session::Dispatcher;
+use std::collections::HashSet;
 
 /// The stats a change reports, by output key: label, and whether it is in
 /// points (resistances, chances) rather than a ratio
@@ -84,7 +86,7 @@ impl<'d, S: Store> Agent<'d, S> {
                 // only control characters XML can't hold anyway are absent
                 f.insert("xml".into(), json!(xml));
                 let (k, v) = untrusted(f);
-                Ok(json!({ "build": name, "version": o.version, "format": "xml", k: v }))
+                Ok(json!({ "build": name, "version": o.version.name(), "format": "xml", k: v }))
             }
             "search" => {
                 check_fields(
@@ -121,22 +123,7 @@ impl<'d, S: Store> Agent<'d, S> {
             }
             "changes_since" => {
                 check_fields(req, &["build", "version"])?;
-                let since = opt_u64(req, "version")?.unwrap_or(0);
-                let o = self.open(id)?;
-                let changes: Vec<J> = o
-                    .changes
-                    .iter()
-                    .filter(|c| c.version > since)
-                    .map(|c| {
-                        json!({
-                            "version": c.version,
-                            "label": c.label,
-                            "source": c.source,
-                            "commit": c.commit.as_deref().map(short),
-                        })
-                    })
-                    .collect();
-                Ok(json!({ "build": name, "version": o.version, "changes": changes }))
+                self.changes_since(id, name, opt_str(req, "version")?)
             }
             _ => unreachable!("{verb}"),
         }
@@ -176,7 +163,7 @@ impl<'d, S: Store> Agent<'d, S> {
         let main_skill = main_skill(controls, &skills);
         Ok(json!({
             "build": name,
-            "version": o.version,
+            "version": o.version.name(),
             "class": state["className"],
             "ascendancy": state["ascendClassName"],
             "level": state["level"],
@@ -237,7 +224,7 @@ impl<'d, S: Store> Agent<'d, S> {
         }
         Ok(json!({
             "build": name,
-            "version": o.version,
+            "version": o.version.name(),
             "class": sidebar["className"],
             "ascendancy": sidebar["ascendClassName"],
             "tree_version": sidebar["treeVersion"],
@@ -256,8 +243,9 @@ impl<'d, S: Store> Agent<'d, S> {
     }
 
     fn skills(&mut self, id: &BuildId, name: String) -> R<J> {
-        let (mut v, version) =
-            self.with_open(id, |a, o| Ok((a.skills_of(&mut o.session)?, o.version)))?;
+        let (mut v, version) = self.with_open(id, |a, o| {
+            Ok((a.skills_of(&mut o.session)?, o.version.name()))
+        })?;
         v["build"] = json!(name);
         v["version"] = json!(version);
         Ok(v)
@@ -312,7 +300,10 @@ impl<'d, S: Store> Agent<'d, S> {
         let (mut v, version) = self.with_open(id, |a, o| {
             let items = cmd(&mut o.session, json!({ "cmd": "items" }))?;
             let uniques = a.unique_names(&mut o.session)?;
-            Ok((describe_items(data, &items, uniques, with_text), o.version))
+            Ok((
+                describe_items(data, &items, uniques, with_text),
+                o.version.name(),
+            ))
         })?;
         v["build"] = json!(name);
         v["version"] = json!(version);
@@ -339,7 +330,7 @@ impl<'d, S: Store> Agent<'d, S> {
             .sum();
         Ok(json!({
             "build": name,
-            "version": o.version,
+            "version": o.version.name(),
             "set": set,
             "custom_mods": format!("{} groups, {lines} lines; their text is in `notes`", custom.len()),
             "config_sets": config["configSets"].as_array().map(|a| a.iter().map(|s| s["id"].clone()).collect::<Vec<_>>()),
@@ -410,7 +401,7 @@ impl<'d, S: Store> Agent<'d, S> {
         f.insert("config_sets".into(), titles(&config, "configSets"));
         f.insert("custom_mods".into(), json!(custom));
         let (k, v) = untrusted(f);
-        Ok(json!({ "build": name, "version": o.version, k: v }))
+        Ok(json!({ "build": name, "version": o.version.name(), k: v }))
     }
 
     fn search(&mut self, id: &BuildId, req: &J) -> R<J> {
@@ -563,6 +554,69 @@ impl<'d, S: Store> Agent<'d, S> {
         let total = found.len();
         let found: Vec<J> = found.into_iter().take(limit).map(|(_, v)| v).collect();
         Ok(json!({ "kind": kind, "found": found, "total": total }))
+    }
+}
+
+impl<'d, S: Store> Agent<'d, S> {
+    /// The changes after a version: each change of this run, and for a
+    /// version from before the host opened the build, the commits up to
+    /// then
+    fn changes_since(&mut self, id: &BuildId, name: String, since: Option<&str>) -> R<J> {
+        let o = self.open(id)?;
+        let after = match since {
+            None => Some(0),
+            Some(v) => o.version.find(v),
+        };
+        let mut changes = Vec::new();
+        if after.is_none() {
+            let v = clean(since.unwrap_or_default(), NAME_CAP, false);
+            let unknown = || {
+                format!(
+                    "no version {v} is known; `history` lists the versions, `summary` gives the build as it is"
+                )
+            };
+            let (commit, _) = split(&v).ok_or_else(unknown)?;
+            let log = self.store.log(id, usize::MAX)?;
+            let at = log
+                .iter()
+                .position(|e| is_commit(&e.version, commit))
+                .ok_or_else(unknown)?;
+            // This run's changes follow the last commit
+            let shown: HashSet<&str> = self.open[id]
+                .changes
+                .iter()
+                .filter_map(|c| c.commit.as_deref())
+                .collect();
+            changes.extend(
+                log[..at]
+                    .iter()
+                    .rev()
+                    .filter(|e| !shown.contains(e.version.as_str()))
+                    .map(|e| {
+                        json!({
+                            "version": short(&e.version),
+                            "label": clean(&e.label, LINE_CAP, false),
+                            "source": clean(&e.source, NAME_CAP, false),
+                            "commit": short(&e.version),
+                        })
+                    }),
+            );
+        }
+        let o = &self.open[id];
+        changes.extend(
+            o.changes
+                .iter()
+                .filter(|c| c.version > after.unwrap_or(0))
+                .map(|c| {
+                    json!({
+                        "version": o.version.name_of(c.version),
+                        "label": c.label,
+                        "source": c.source,
+                        "commit": c.commit.as_deref().map(short),
+                    })
+                }),
+        );
+        Ok(json!({ "build": name, "version": o.version.name(), "changes": changes }))
     }
 }
 

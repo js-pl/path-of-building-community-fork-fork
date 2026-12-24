@@ -55,16 +55,20 @@ try {
   const before = await sidebar.innerText();
 
   // An agent's edit shows at once
+  const opened = ctl("summary").version;
   const r = ctl("allocate", "nodes=[36634]");
-  assert.ok(r.version >= 1, JSON.stringify(r));
+  assert.match(r.version, /^[0-9a-f]{10}$/, JSON.stringify(r));
   await page.waitForFunction((b) => document.querySelector("aside.sidebar")?.innerText !== b, before, { timeout: 30_000 });
   console.log(`agent's step shown: ${r.label}`);
+  // The version shown is the commit
+  const versionName = page.locator(".topbar .version-name");
+  await page.waitForFunction((v) => document.querySelector(".topbar .version-name")?.textContent === v, r.version, { timeout: 30_000 });
 
   // The UI's undo undoes it, as the user
   await page.getByRole("tab", { name: "Tree" }).click();
   await page.getByRole("button", { name: "Undo" }).click();
   await page.waitForFunction((b) => document.querySelector("aside.sidebar")?.innerText === b, before, { timeout: 30_000 });
-  const changes = ctl("changes_since", "version=0").changes;
+  const changes = ctl("changes_since", `version=${opened}`).changes;
   assert.deepEqual(
     changes.map((c) => c.source),
     ["agent ctl", "user"],
@@ -82,7 +86,7 @@ try {
   // Redo the agent's step the undo took back, then undo it again
   await page.getByRole("button", { name: /^Redo/ }).click();
   await changesShown(3);
-  const redone = ctl("changes_since", "version=2").changes[0];
+  const redone = ctl("changes_since").changes[2];
   assert.ok(redone.label.startsWith("redo allocate"), JSON.stringify(redone));
   await page.getByRole("button", { name: /^Undo/ }).click();
   await changesShown(4);
@@ -94,7 +98,7 @@ try {
   await restoreButtons.first().click();
   await page.getByRole("dialog", { name: "Restore" }).getByRole("button", { name: "Restore" }).click();
   await changesShown(5);
-  const last = ctl("changes_since", "version=4").changes[0];
+  const last = ctl("changes_since").changes[4];
   assert.ok(last.label.startsWith("restore "), JSON.stringify(last));
   assert.equal(await page.getByRole("button", { name: /^Redo/ }).count(), 0);
 
@@ -179,7 +183,7 @@ try {
   await second.goto(new URL("/?build=RF", url).href);
   await second.waitForFunction(() => document.querySelector(".build-picker select")?.value === "RF", null, { timeout: 120_000 });
   const tryEdit = JSON.parse(execFileSync(pob, ["ctl", "--socket", socket, "--build", "try", "--json", "set_level", "level=42"], { encoding: "utf8" })).ok;
-  assert.equal(tryEdit.version, 1, JSON.stringify(tryEdit));
+  assert.match(tryEdit.version, /^[0-9a-f]{10}$/, JSON.stringify(tryEdit));
   assert.equal(await second.locator(".build-picker select").inputValue(), "RF");
   await second.close();
   await picker.selectOption("RF");

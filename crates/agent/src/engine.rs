@@ -8,7 +8,7 @@
 use crate::read::short;
 use crate::text::{LINE_CAP, clean};
 use crate::write::stats;
-use crate::{Agent, BuildId, Event, R, Store, Who, cmd};
+use crate::{Agent, BuildId, Committed, Event, R, Store, Who, cmd};
 use serde_json::{Value as J, json};
 use session::dispatch::READ_ONLY;
 
@@ -134,6 +134,7 @@ impl<'d, S: Store> Agent<'d, S> {
             .map(|c| {
                 json!({
                     "version": c.version,
+                    "name": o.version.name_of(c.version),
                     "label": c.label,
                     "source": c.source,
                     "commit": c.commit.as_deref().map(short),
@@ -142,16 +143,19 @@ impl<'d, S: Store> Agent<'d, S> {
             .collect();
         Ok(json!({
             "build": id.name,
-            "version": o.version,
+            "version": o.version.count(),
+            "name": o.version.name(),
             "steps": steps,
             "redo": redo,
             "changes": changes,
         }))
     }
 
-    /// A build's version, opening it
-    pub fn version(&mut self, id: &BuildId) -> R<u64> {
-        Ok(self.open(id)?.version)
+    /// A build's version, counted since the host opened it, and its name
+    /// (`1a2b3c4d5e+2`); opens it
+    pub fn version(&mut self, id: &BuildId) -> R<(u64, String)> {
+        let v = &self.open(id)?.version;
+        Ok((v.count(), v.name()))
     }
 
     /// Whether a build is open
@@ -170,6 +174,11 @@ impl<'d, S: Store> Agent<'d, S> {
     /// sends its clients as change events
     pub fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)
+    }
+
+    /// The versions committed after they were made, since the last call
+    pub fn take_commits(&mut self) -> Vec<Committed> {
+        std::mem::take(&mut self.commits)
     }
 }
 
@@ -228,12 +237,19 @@ fn label_of(req: &J) -> String {
     clean(&label, LINE_CAP, false)
 }
 
+/// A commit of changes made before as JSON, for the clients: the version
+/// has another name
+pub fn committed_json(c: &Committed, build: &str) -> J {
+    json!({ "event": "commit", "build": build, "version": c.version, "name": c.name })
+}
+
 /// A change event as JSON, for the clients
 pub fn event_json(e: &Event, build: &str) -> J {
     json!({
         "event": "change",
         "build": build,
         "version": e.version,
+        "name": e.name,
         "label": e.label,
         "source": e.source,
         "commit": e.commit.as_deref().map(short),

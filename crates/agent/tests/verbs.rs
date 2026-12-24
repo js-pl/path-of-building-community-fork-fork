@@ -202,9 +202,9 @@ fn an_edit_is_a_committed_undo_step(d: &'static TypedData) {
     let r = ok(
         &mut a,
         &g,
-        json!({ "verb": "allocate", "nodes": ["#36634"], "expect": 0 }),
+        json!({ "verb": "allocate", "nodes": ["#36634"], "expect": "v1" }),
     );
-    assert_eq!(r["version"], 1);
+    assert_eq!(r["version"], "v2");
     let label = r["label"].as_str().unwrap();
     assert!(label.starts_with("allocate "), "{label}");
     assert!(label.contains("(3 points)"), "{label}");
@@ -229,9 +229,12 @@ fn an_edit_is_a_committed_undo_step(d: &'static TypedData) {
     let e = err(
         &mut a,
         &g,
-        json!({ "verb": "deallocate", "nodes": [36634], "expect": 0 }),
+        json!({ "verb": "deallocate", "nodes": [36634], "expect": "v1" }),
     );
-    assert!(e.contains("changed since version 0"), "{e}");
+    assert!(
+        e.contains("changed since version v1; it is at version v2 now"),
+        "{e}"
+    );
     // Undone byte for byte, as a new version
     let u = ok(&mut a, &g, json!({ "verb": "undo" }));
     assert!(
@@ -242,7 +245,11 @@ fn an_edit_is_a_committed_undo_step(d: &'static TypedData) {
     assert_eq!(before, after);
     assert_eq!(a.store().log(&BuildId::user("RF"), 10).unwrap().len(), 3);
     assert!(err(&mut a, &g, json!({ "verb": "undo" })).contains("nothing to undo"));
-    let c = ok(&mut a, &g, json!({ "verb": "changes_since", "version": 0 }));
+    let c = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "changes_since", "version": "v1" }),
+    );
     assert_eq!(c["changes"].as_array().unwrap().len(), 2, "{c}");
     // Restored from the history: the allocation is back
     ok(&mut a, &g, json!({ "verb": "restore", "version": "v2" }));
@@ -283,7 +290,7 @@ fn apply_is_one_step_or_none(d: &'static TypedData) {
             { "verb": "set_level", "level": 90 },
         ] }),
     );
-    assert_eq!(r["version"], 1);
+    assert_eq!(r["version"], "v2");
     assert!(!r["changed"].as_array().unwrap().is_empty(), "{r}");
     assert_eq!(a.store().log(&BuildId::user("RF"), 10).unwrap().len(), 2);
     let k = ok(&mut a, &g, json!({ "verb": "skills" }));
@@ -797,7 +804,7 @@ fn craft_anoints(d: &'static TypedData) {
     let r = ok(
         &mut a,
         &g,
-        json!({ "verb": "craft", "slot": "Amulet", "anoint": "herbalism", "expect": 0 }),
+        json!({ "verb": "craft", "slot": "Amulet", "anoint": "herbalism", "expect": "v1" }),
     );
     let label = r["label"].as_str().unwrap();
     assert!(
@@ -1158,7 +1165,11 @@ fn undo_and_redo_across_sources(d: &'static TypedData) {
     }
 
     // `changes_since` and the events name the redos
-    let c = ok(&mut a, &g, json!({ "verb": "changes_since", "version": 0 }));
+    let c = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "changes_since", "version": "v1" }),
+    );
     let labels: Vec<&str> = c["changes"]
         .as_array()
         .unwrap()
@@ -1187,7 +1198,7 @@ fn several_builds(d: &'static TypedData) {
         &g,
         json!({ "verb": "allocate", "nodes": [36634], "build": "RF" }),
     );
-    assert_eq!(r["version"], 1);
+    assert_eq!(r["version"], "v2");
     let s = ok(&mut a, &g, json!({ "verb": "summary", "build": "Other" }));
     assert_eq!(s["build"], "Other", "{s}");
     a.take_events();
@@ -1195,22 +1206,22 @@ fn several_builds(d: &'static TypedData) {
     ok(&mut a, &g, json!({ "verb": "summary", "build": "Other" }));
     assert_eq!(a.open_builds(), std::slice::from_ref(&other));
     let b = ok(&mut a, &g, json!({ "verb": "builds" }));
-    assert_eq!(b["builds"][0]["version"], 1, "{b}");
+    assert_eq!(b["builds"][0]["version"], "v2", "{b}");
     // Opened again: the version goes on, the changes are kept, the undo
     // list is gone (the history has it)
     let c = ok(
         &mut a,
         &g,
-        json!({ "verb": "changes_since", "version": 0, "build": "RF" }),
+        json!({ "verb": "changes_since", "version": "v1", "build": "RF" }),
     );
     assert_eq!(c["changes"].as_array().unwrap().len(), 1, "{c}");
     assert_eq!(a.open_builds(), std::slice::from_ref(&rf));
     let r = ok(
         &mut a,
         &g,
-        json!({ "verb": "set_level", "level": 80, "build": "RF", "expect": 1 }),
+        json!({ "verb": "set_level", "level": 80, "build": "RF", "expect": "v2" }),
     );
-    assert_eq!(r["version"], 2, "{r}");
+    assert_eq!(r["version"], "v3", "{r}");
     let events = a.take_events();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].build, rf);

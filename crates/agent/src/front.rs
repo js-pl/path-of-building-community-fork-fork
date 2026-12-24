@@ -740,7 +740,7 @@ fn run(
     xml: String,
     mut names: Names,
     name: &str,
-    version: u64,
+    version: String,
     dominating: bool,
 ) -> R<J> {
     let budget = &job.budget;
@@ -1190,7 +1190,7 @@ impl<'d, S: Store> Agent<'d, S> {
                 .as_str()
                 .ok_or("saveXml gave no XML")?
                 .to_string();
-            Ok((xml, o.version))
+            Ok((xml, o.version.name()))
         })?;
         let names = self.names.clone();
         let req = req.clone();
@@ -1200,7 +1200,7 @@ impl<'d, S: Store> Agent<'d, S> {
             build: id,
             name: name.clone(),
             by: grant.connection.clone(),
-            version,
+            version: version.clone(),
             seconds,
             wait,
         };

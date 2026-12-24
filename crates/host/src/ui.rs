@@ -9,10 +9,11 @@
 //!
 //! ```text
 //! → {"id": 1, "req": {"cmd": "state"}}        the engine API, on the client's build
-//! ← {"id": 1, "ok": {...}, "version": 3}
+//! ← {"id": 1, "ok": {...}, "version": 3, "name": "1a2b3c4d5e+2"}
 //! → {"id": 2, "host": "builds", "args": {}}   the host's own requests
 //! ← {"id": 2, "ok": {...}}
-//! ← {"event": "change", "build": "RF", "version": 4, "label": "...", "source": "agent claude", "commit": "1a2b3c4"}
+//! ← {"event": "change", "build": "RF", "version": 4, "name": "2b3c4d5e6f", "label": "...", "source": "agent claude", "commit": "2b3c4d5e6f"}
+//! ← {"event": "commit", "build": "RF", "version": 4, "name": "2b3c4d5e6f"}   your edits were committed: another name
 //! ← {"event": "history", "build": "RF", "error": "git ...: ..."}   the history fails (`null`: works again)
 //! ```
 //!
@@ -26,7 +27,7 @@ use crate::FsStore;
 use crate::control::Call;
 use crate::store::AGENTS_DIR;
 use crate::ws::Out;
-use agent::engine::{OPENS_A_BUILD, event_json};
+use agent::engine::{OPENS_A_BUILD, committed_json, event_json};
 use agent::{Agent, BuildId, Owner, Store};
 use serde_json::{Value as J, json};
 use session::Dispatcher;
@@ -157,9 +158,9 @@ impl<'d> Host<'d> {
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
             self.agent.poll();
-            // What other programs wrote to the open builds
-            self.agent.look_outside();
             self.agent.store_mut().tick();
+            // What other programs wrote to the open builds, and the commits
+            self.agent.look_outside();
             self.broadcast();
         }
         self.agent.store_mut().close();
@@ -198,11 +199,12 @@ impl<'d> Host<'d> {
                 self.active = Some(client);
                 let hello = match self.initial_build() {
                     Ok(id) => {
-                        let version = self.agent.version(&id).unwrap_or_default();
+                        let (version, name) = self.agent.version(&id).unwrap_or_default();
                         let v = json!({
                             "event": "hello",
                             "build": ui_name(&id),
                             "version": version,
+                            "name": name,
                             "history": self.agent.store().has_history(),
                             "historyError": self.agent.store().failing(&id),
                         });
@@ -339,8 +341,19 @@ impl<'d> Host<'d> {
                 self.send(*k, &v);
             }
         }
-        for e in self.agent.take_events() {
-            let v = event_json(&e, &ui_name(&e.build)).to_string();
+        let changes: Vec<String> = self
+            .agent
+            .take_events()
+            .iter()
+            .map(|e| event_json(e, &ui_name(&e.build)).to_string())
+            .collect();
+        let commits: Vec<String> = self
+            .agent
+            .take_commits()
+            .iter()
+            .map(|c| committed_json(c, &ui_name(&c.build)).to_string())
+            .collect();
+        for v in changes.into_iter().chain(commits) {
             for c in self.clients.values() {
                 let _ = c.out.send(Out::Text(v.clone()));
             }
@@ -440,7 +453,9 @@ impl<'d> Host<'d> {
                 return Ok(json!({ "ok": { "build": ui_name(&id) } }));
             }
             let mut a = self.agent.engine(&build, req);
-            a["version"] = json!(self.agent.version(&build).unwrap_or_default());
+            let (version, name) = self.agent.version(&build).unwrap_or_default();
+            a["version"] = json!(version);
+            a["name"] = json!(name);
             return Ok(a);
         }
         let what = msg["host"]
@@ -595,7 +610,8 @@ impl<'d> Host<'d> {
                     return Err(format!("no build {name}"));
                 }
                 self.open(client, id.clone())?;
-                json!({ "build": ui_name(&id), "version": self.agent.version(&id)? })
+                let (version, v) = self.agent.version(&id)?;
+                json!({ "build": ui_name(&id), "version": version, "name": v })
             }
             other => return Err(format!("no host request {other:?}")),
         };
@@ -668,7 +684,7 @@ impl<'d> Host<'d> {
 
     /// Shows a build in a client
     fn open(&mut self, client: u64, id: BuildId) -> R<()> {
-        let version = self.agent.version(&id)?;
+        let (version, name) = self.agent.version(&id)?;
         if let Some(c) = self.clients.get_mut(&client) {
             if c.build.as_ref() != Some(&id) {
                 c.selection = None;
@@ -681,6 +697,7 @@ impl<'d> Host<'d> {
                 "event": "open",
                 "build": ui_name(&id),
                 "version": version,
+                "name": name,
                 "historyError": self.agent.store().failing(&id),
             }),
         );
