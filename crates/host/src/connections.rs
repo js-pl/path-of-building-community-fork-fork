@@ -2,10 +2,10 @@
 //! user can list them and close one (`pob agents connections`,
 //! `pob agents disconnect`).
 
-use agent::Grant;
+use agent::{Cancel, Grant};
 use serde_json::{Value as J, json};
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
 
 /// How a connection is closed from outside it
 pub type Closer = Box<dyn Fn() + Send>;
@@ -26,6 +26,44 @@ struct Entry {
     close: Closer,
 }
 
+/// A control connection's requests, one at a time, which a second
+/// connection can cancel by their number
+#[derive(Default)]
+struct Requests {
+    /// The one begun last
+    last: Option<(u64, Arc<Cancel>)>,
+    /// The highest number cancelled before its request came
+    early: Option<u64>,
+}
+
+/// Lets a second connection cancel a control connection's requests while
+/// it exists. Only the connection itself is told `key`, in its hello's
+/// answer.
+pub struct Cancellable<'a> {
+    registry: &'a Registry,
+    pub key: String,
+}
+
+impl Cancellable<'_> {
+    /// The connection's request `n` begins; a client numbers them upwards
+    pub fn begin(&self, n: u64) -> Arc<Cancel> {
+        let cancel = Arc::new(Cancel::default());
+        if let Some(r) = self.registry.requests.lock().unwrap().get_mut(&self.key) {
+            if r.early == Some(n) {
+                cancel.cancel();
+            }
+            r.last = Some((n, cancel.clone()));
+        }
+        cancel
+    }
+}
+
+impl Drop for Cancellable<'_> {
+    fn drop(&mut self) {
+        self.registry.requests.lock().unwrap().remove(&self.key);
+    }
+}
+
 /// The open connections
 #[derive(Default)]
 pub struct Registry {
@@ -36,6 +74,8 @@ pub struct Registry {
     /// Asks the engine thread for what only it can do (admin requests on
     /// agent directories)
     engine: Mutex<Option<Engine>>,
+    /// The control connections' requests, by the connection's key
+    requests: Mutex<HashMap<String, Requests>>,
 }
 
 impl Registry {
@@ -93,6 +133,41 @@ impl Registry {
             },
         );
         id
+    }
+
+    /// Makes a control connection's requests cancellable; `None` without
+    /// randomness for its key
+    pub fn cancellable(&self) -> Option<Cancellable<'_>> {
+        let key: String = crate::tokens::random(16)
+            .ok()?
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let mut r = self.requests.lock().unwrap();
+        r.insert(key.clone(), Requests::default());
+        Some(Cancellable {
+            registry: self,
+            key,
+        })
+    }
+
+    /// Cancels request `n` of the control connection with `key`, also one
+    /// still to come; one answered already, or of an unknown key, is
+    /// ignored
+    pub fn cancel_request(&self, key: &str, n: u64) {
+        let cancel = {
+            let mut g = self.requests.lock().unwrap();
+            let Some(r) = g.get_mut(key) else { return };
+            match &r.last {
+                Some((last, _)) if n < *last => return,
+                Some((last, c)) if n == *last => c.clone(),
+                _ => {
+                    r.early = r.early.max(Some(n));
+                    return;
+                }
+            }
+        };
+        cancel.cancel();
     }
 
     /// Notes a call on a connection
@@ -171,5 +246,38 @@ impl Registry {
                 })
                 .collect(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cancel reaches the request it numbers, before or after that one
+    /// comes, and no other request or connection
+    #[test]
+    fn cancelled_requests() {
+        let r = Registry::default();
+        let (a, b) = (r.cancellable().unwrap(), r.cancellable().unwrap());
+        assert_ne!(a.key, b.key);
+        let (a1, b1) = (a.begin(1), b.begin(1));
+        r.cancel_request("", 1);
+        assert!(!a1.cancelled() && !b1.cancelled());
+        r.cancel_request(&a.key, 1);
+        assert!(a1.cancelled() && !b1.cancelled());
+        // Sent on another connection, a cancel can overtake its request
+        r.cancel_request(&a.key, 3);
+        assert!(!a.begin(2).cancelled());
+        assert!(a.begin(3).cancelled());
+        // Too late: the next one isn't hit
+        let a4 = a.begin(4);
+        r.cancel_request(&a.key, 3);
+        assert!(!a4.cancelled());
+        assert!(!b1.cancelled());
+        let key = b.key.clone();
+        drop(b);
+        r.cancel_request(&key, 1);
+        assert!(!b1.cancelled());
+        assert_eq!(r.requests.lock().unwrap().len(), 1);
     }
 }

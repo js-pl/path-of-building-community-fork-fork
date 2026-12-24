@@ -9,10 +9,8 @@
 //! squatted on.
 
 use crate::connections::{Closer, Registry};
-use crate::control::{Call, ask, connection_in, now, read_line};
-use serde_json::{Value as J, json};
+use crate::control::{Call, connection_in, now};
 use std::fs::File;
-use std::io::{BufReader, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
 use std::path::Path;
@@ -228,7 +226,7 @@ pub fn listen(path: &Path) -> Result<Listener, String> {
     let wname = wide(&name);
     let next = Listener::instance(&wname, &sd, true).map_err(|e| {
         if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
-            if answers(path) {
+            if connect(path).is_ok() {
                 format!("a host is running already on {name}")
             } else {
                 format!("{name} exists and isn't this user's host's")
@@ -308,9 +306,9 @@ pub fn serve(
     }
 }
 
-/// Opens the pipe `path` as a client, after checking that its owner is
-/// the current user
-fn open(path: &Path) -> Result<File, String> {
+/// Connects to the host on the pipe `path`, after checking that its owner
+/// is the current user
+pub fn connect(path: &Path) -> Result<Stream, String> {
     let name = name_of(path)?;
     let mut waited = false;
     let f = loop {
@@ -355,63 +353,4 @@ fn open(path: &Path) -> Result<File, String> {
         return Err(format!("{name} isn't this user's: not connecting"));
     }
     Ok(f)
-}
-
-/// Whether a host answers on `path`
-pub fn answers(path: &Path) -> bool {
-    open(path).is_ok()
-}
-
-/// An `admin` request to the host on `path`
-pub fn admin(path: &Path, req: J) -> Result<J, String> {
-    let f = open(path)?;
-    let mut w = &f;
-    writeln!(w, "{}", json!({ "admin": req })).map_err(|e| e.to_string())?;
-    let line = read_line(&mut BufReader::new(&f))
-        .map_err(|e| e.to_string())?
-        .ok_or("the host closed the connection")?;
-    let v: J = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-    match v.get("error") {
-        Some(e) => Err(e.as_str().unwrap_or_default().to_string()),
-        None => Ok(v["ok"].clone()),
-    }
-}
-
-/// A client of the control pipe
-pub struct Client {
-    reader: BufReader<File>,
-    writer: File,
-    /// The hello's answer
-    pub hello: J,
-}
-
-impl Client {
-    /// Connects and says hello
-    pub fn connect(path: &Path, hello: &J) -> Result<Client, String> {
-        let f = open(path).map_err(|e| format!("{e} (start one with `pob host --headless`)"))?;
-        let writer = f.try_clone().map_err(|e| e.to_string())?;
-        let mut c = Client {
-            reader: BufReader::new(f),
-            writer,
-            hello: J::Null,
-        };
-        let h = c.call(hello)?;
-        if let Some(e) = h.get("error") {
-            return Err(e.as_str().unwrap_or_default().to_string());
-        }
-        c.hello = h["ok"].clone();
-        Ok(c)
-    }
-
-    /// One request's answer, `{"ok": ...}` or `{"error": ...}`
-    pub fn call(&mut self, req: &J) -> Result<J, String> {
-        ask(&mut self.reader, &mut self.writer, req, None)
-    }
-
-    /// [`Client::call`], with the state of a search job the request waits
-    /// for given to `progress`, by a host that sends it
-    pub fn call_with(&mut self, req: &J, progress: &mut dyn FnMut(&J)) -> Result<J, String> {
-        let progress = (self.hello["progress"] == true).then_some(progress);
-        ask(&mut self.reader, &mut self.writer, req, progress)
-    }
 }
