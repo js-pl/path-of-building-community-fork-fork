@@ -180,6 +180,13 @@ fn versions_are_backed_up() {
     assert_eq!(b["version"], dir.head("RF"));
     assert_eq!(b["branch"], "builds/RF");
     assert!(b["time"].as_u64().unwrap() > 1_700_000_000, "{b}");
+    // Each later step too, not only what was there when the host started
+    for level in [70, 71] {
+        r.level(level);
+        while dir.backed_up() != [(rf.clone(), dir.head("RF"))] {
+            r.wait(|m| m["event"] == "backup");
+        }
+    }
     r.stop();
 
     // What is new when the host stops goes along

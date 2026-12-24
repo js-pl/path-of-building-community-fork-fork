@@ -373,17 +373,22 @@ impl<'d> Host<'d> {
                 self.send(*k, &v);
             }
         }
-        let changes: Vec<String> = self
-            .agent
-            .take_events()
+        let events = self.agent.take_events();
+        let commits = self.agent.take_commits();
+        // A step's own commit comes with its event, the user's edits'
+        // later. An agent's own copies aren't pushed.
+        let stepped = events.iter().filter(|e| e.commit.is_some());
+        for id in stepped
+            .map(|e| &e.build)
+            .chain(commits.iter().map(|c| &c.build))
+            .filter(|b| b.owner == Owner::User)
+        {
+            self.backup.touched(&id.name);
+        }
+        let changes: Vec<String> = events
             .iter()
             .map(|e| event_json(e, &ui_name(&e.build)).to_string())
             .collect();
-        let commits = self.agent.take_commits();
-        // An agent's own copies aren't pushed
-        for c in commits.iter().filter(|c| c.build.owner == Owner::User) {
-            self.backup.touched(&c.build.name);
-        }
         let commits: Vec<String> = commits
             .iter()
             .map(|c| committed_json(c, &ui_name(&c.build)).to_string())
