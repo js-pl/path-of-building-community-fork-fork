@@ -612,12 +612,9 @@ impl<'a> Perform<'a> {
         }
     }
 
-    /// `calcs.defence`, `calcs.buildDefenceEstimations`, `calcs.triggers`
-    /// and `calcs.offence` of `env.minion`, after the player's
-    pub fn minion_calcs(&mut self) -> Result<()> {
-        let Some(actor) = self.minion_actor() else {
-            return Ok(());
-        };
+    /// `MinionsGainYourSpellSuppressionChance`, between the player's
+    /// calculations and the minion's `calcs.defence`
+    pub(crate) fn give_spell_suppression(&mut self, actor: usize) -> Result<()> {
         let pdb = self.pdb();
         if self
             .c
@@ -631,13 +628,7 @@ impl<'a> Perform<'a> {
             self.c
                 .add(db, src("SpellSuppressionChance", Base, v, "Player"));
         }
-        self.defence(actor)?;
-        self.defence_estimations(actor)?;
-        self.triggers(actor)?;
-        let main = self
-            .actor_main(actor)
-            .ok_or("a minion without a main skill")?;
-        self.offence(actor, main)
+        Ok(())
     }
 
     /// `addMinionModifiers(modList, skillCfg, minion)`

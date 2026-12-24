@@ -447,6 +447,7 @@ impl<'a> Perform<'a> {
         }
         self.player_offence()?;
         if let Some(a) = self.minion_actor() {
+            self.give_spell_suppression(a)?;
             self.defence(a)?;
             if !skip {
                 self.defence_estimations(a)?;
