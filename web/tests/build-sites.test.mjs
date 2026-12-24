@@ -27,8 +27,16 @@ test("other text is no link", () => {
 
 test("downloading", async () => {
   const link = buildLink("https://rentry.co/abc");
-  assert.equal(await downloadBuild(link, async (url) => new Response(`code of ${url}\n`)), "code of https://rentry.co/paste/abc/raw");
-  await assert.rejects(downloadBuild(link, async () => new Response("", { status: 404 })), /no build at this link \(404\)/);
+  assert.equal(await downloadBuild(link, false, async (url) => new Response(`code of ${url}\n`)), "code of https://rentry.co/paste/abc/raw");
+  await assert.rejects(downloadBuild(link, false, async () => new Response("", { status: 404 })), /no build at this link \(404\)/);
   // How fetch fails when the site does not allow it
-  await assert.rejects(downloadBuild(link, async () => Promise.reject(new TypeError("Failed to fetch"))), CannotDownload);
+  await assert.rejects(downloadBuild(link, false, async () => Promise.reject(new TypeError("Failed to fetch"))), CannotDownload);
+});
+
+test("downloading through the host", async () => {
+  const link = buildLink("https://pobb.in/abc");
+  assert.equal(await downloadBuild(link, true, async (url) => new Response(`code of ${url}\n`)), "code of /download?https://pobb.in/pob/abc");
+  await assert.rejects(downloadBuild(link, true, async () => new Response("", { status: 404 })), /no build at this link \(404\)/);
+  // The site refused the host too, or can't be reached
+  await assert.rejects(downloadBuild(link, true, async () => new Response("", { status: 502 })), CannotDownload);
 });

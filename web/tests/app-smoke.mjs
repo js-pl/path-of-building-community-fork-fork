@@ -308,11 +308,19 @@ async function whole(page, what) {
   assert.ok(!cut && box.x >= 0 && box.x + box.width <= v.width, `${what}: wider than the screen`);
 }
 
-// Manage Loadouts from the loadouts' drop-down: a new one by name, moved up
+// The loadout chosen in the sidebar, once the engine answered
+const loadout = (page, name) =>
+  page.waitForFunction((l) => document.querySelector(".loadout-picker select")?.selectedOptions[0]?.textContent.trim() === l && !document.querySelector(".busy-bar.shown"), name);
+
+// The sidebar's loadouts: Manage makes a new one by name and moves it up,
+// and the drop-down switches between them
 async function loadouts(page, touch) {
   await sidebar(page, touch);
-  const drop = page.locator(".sidebar .control", { has: page.getByText("Loadout", { exact: true }) }).locator("select");
-  await drop.selectOption({ label: "Manage" });
+  const drop = page.locator(".loadout-picker select");
+  const points = () => page.locator(".points").textContent();
+  const [own, used] = [await drop.evaluate((e) => e.selectedOptions[0].textContent.trim()), await points()];
+  const open = page.getByRole("button", { name: "Manage..." }).and(page.locator(".loadout-picker button"));
+  await (touch ? open.tap() : open.press("Enter"));
   const manage = page.getByRole("dialog", { name: "Manage Loadouts" });
   const rows = manage.getByRole("option");
   await rows.first().waitFor();
@@ -344,10 +352,13 @@ async function loadouts(page, touch) {
   await manage.locator(`li:nth-child(${before})[aria-selected="true"]`, { hasText: "Bossing" }).waitFor();
   await page.keyboard.press("Escape");
   await manage.waitFor({ state: "detached" });
-  // The drop-down has it, and switches to it
-  await drop.selectOption({ label: "Bossing" });
-  await page.waitForFunction(() => !document.querySelector(".busy-bar.shown"));
-  await page.waitForFunction((l) => [...document.querySelectorAll(".sidebar label")].some((e) => e.textContent.startsWith("Loadout") && e.querySelector("select").selectedOptions[0].textContent.trim() === l), "Bossing");
+  // The drop-down has it, and switches to it, back and again: each its own
+  // tree
+  for (const name of ["Bossing", own, "Bossing"]) {
+    await drop.selectOption({ label: name });
+    await loadout(page, name);
+    await page.waitForFunction(([t, same]) => (document.querySelector(".points").textContent === t) === same, [used, name === own]);
+  }
 }
 
 // Manage Spectres at the minion's choice: one searched, added and chosen

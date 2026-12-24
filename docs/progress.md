@@ -1213,11 +1213,10 @@ What the engine and the session answer `not ported: ...` for, by area
   Buy similar, with the `controls` and tooltips of their buttons.
 - **Downloading a linked build** in the session: a party link's Go starts
   a download that never answers, as upstream's headless one. The web app
-  downloads the code itself where the site lets it: only rentry.co sends
-  `access-control-allow-origin`; pobb.in, pastebin.com, poe.ninja and
-  poedb.tw do not, so a page cannot read them and links to the raw code to
-  paste. Downloading from those needs a server between (for example a
-  route of `pob host` that fetches the sites of `BuildSiteTools.lua` only).
+  downloads the code itself: on `pob host` through the host, from all of
+  upstream's sites; in the browser alone where the site lets it, which is
+  only rentry.co (`access-control-allow-origin`), and for the others it
+  links to the raw code to paste.
 - **Where upstream fails too** (`(upstream fails)`): rebuilding cluster
   subgraphs that shared an id; an enemy level without a monster accuracy.
   Also copying a loadout to a name with a new link id, deleting one beside

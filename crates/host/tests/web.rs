@@ -134,6 +134,9 @@ fn ui_client(port: u16, key: String, msgs: mpsc::Sender<Msg>, xml: String, build
     assert!(body.contains(HOST_META), "{body}");
     assert_eq!(get(port, "/main.js", &cookie).2, "1");
     assert_eq!(get(port, "/../x", &cookie).0, 404);
+    // Build codes are downloaded for the page only, from known sites only
+    assert_eq!(get(port, "/download?https://pobb.in/pob/x", "").0, 403);
+    assert_eq!(get(port, "/download?https://127.0.0.1/x", &cookie).0, 400);
 
     // The WebSocket wants the host's own origin and the key
     let own = format!("http://127.0.0.1:{port}");
