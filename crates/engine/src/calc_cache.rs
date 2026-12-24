@@ -182,8 +182,7 @@ impl Recalc for Recalculator<'_, '_> {
         };
         env.skills.main_skill = main;
         // `fullEnv.buildBreakdown = false`
-        let mut input = PerformInput::new(&build, self.data, false)?;
-        input.recalc = Some(self);
+        let mut input = PerformInput::new(&build, self.data, self, false)?;
         input.limited = limited.to_vec();
         input.skip_ehp = true;
         crate::calc_perform::perform(env, input)?.finish_owned()?;
@@ -345,9 +344,8 @@ impl Recalc for Recalculator<'_, '_> {
         let mut limited = limited.to_vec();
         limited.push(skill_uuid(&copy, &env.groups));
         ext.skill = copy;
-        let mut input = PerformInput::new(&build, self.data, false)?;
+        let mut input = PerformInput::new(&build, self.data, self, false)?;
         input.keep_cfgs = self.mode == CalcMode::Calcs;
-        input.recalc = Some(self);
         input.limited = limited;
         input.external = Some(ext);
         let mut p = crate::calc_perform::perform(env, input)?;
@@ -409,10 +407,7 @@ impl<'a> Perform<'a> {
         let minion = self
             .minion_actor()
             .map(|a| self.c.actors.actors[a].output.clone());
-        let Some(recalc) = self.input.recalc else {
-            let player = std::mem::take(&mut self.c.actors.actors[crate::calc::PLAYER].output);
-            return Ok((player, minion));
-        };
+        let recalc = self.input.recalc;
         let main = self.main();
         let uuid = self.skill_uuid(main);
         let skill = self.skill(main).clone();
@@ -461,9 +456,7 @@ impl<'a> Perform<'a> {
 
     /// `cacheData(cacheSkillUUID(env.player.mainSkill, env), env)`
     pub fn cache_main(&self) {
-        let Some(recalc) = self.input.recalc else {
-            return;
-        };
+        let recalc = self.input.recalc;
         let main = self.main();
         recalc.store(
             &self.skill_uuid(main),
@@ -492,10 +485,7 @@ impl<'a> Perform<'a> {
         limit_self: bool,
         refresh: bool,
     ) -> Result<Option<Arc<CachedCalc>>> {
-        let recalc = self
-            .input
-            .recalc
-            .ok_or("not ported: calculations of other skills without a recalculator")?;
+        let recalc = self.input.recalc;
         let uuid = self.skill_uuid(i);
         if recalc.cached(&uuid).is_none() || (refresh && recalc.calculator()) {
             let mut limited = self.input.limited.clone();

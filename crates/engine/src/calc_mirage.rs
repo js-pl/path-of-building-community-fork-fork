@@ -283,15 +283,11 @@ impl<'a> Perform<'a> {
         }
         let name = self.skill_name(main).to_string();
         let (list, cfg) = (self.lists[main].list, self.cfg(main));
-        let recalc = || {
-            self.input
-                .recalc
-                .ok_or_else(|| "not ported: mirages without a recalculator".to_string())
-        };
+        let recalc = self.input.recalc;
         if self.sd_truthy(main, "triggeredByMirageArcher") {
             let count = self.c.base(list, Some(&cfg), &["MirageArcherMaxCount"])?;
             let ext = self.external_from_here(main, MirageKind::Archer);
-            let output = recalc()?.mirage(ext, &self.input.limited)?.output;
+            let output = recalc.mirage(ext, &self.input.limited)?.output;
             let mods = self.mods_mut(main);
             if mods.info_message.is_none() {
                 let n = crate::pat::num(count);
@@ -367,7 +363,7 @@ impl<'a> Perform<'a> {
                 gem,
                 mod_flags,
                 env,
-            } = recalc()?.mirage(ext, &self.input.limited)?;
+            } = recalc.mirage(ext, &self.input.limited)?;
             self.main_copy_gem = gem;
             self.main_copy_mod_flags = mod_flags;
             self.main_copy_env = Some(env);
@@ -434,7 +430,7 @@ impl<'a> Perform<'a> {
                 gem,
                 mod_flags,
                 env,
-            } = recalc()?.mirage(ext, &self.input.limited)?;
+            } = recalc.mirage(ext, &self.input.limited)?;
             self.main_copy_gem = gem;
             self.main_copy_mod_flags = mod_flags;
             self.main_copy_env = Some(env);
@@ -469,7 +465,7 @@ impl<'a> Perform<'a> {
                     cast_chance,
                 },
             );
-            let output = recalc()?.mirage(ext, &self.input.limited)?.output;
+            let output = recalc.mirage(ext, &self.input.limited)?.output;
             let mods = self.mods_mut(main);
             if mods.info_message.is_none() {
                 let n = count.map_or("nil".into(), crate::pat::num);

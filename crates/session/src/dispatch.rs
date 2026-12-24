@@ -41,6 +41,16 @@ pub const READ_ONLY: &[&str] = &[
     "notes",
     "saveXml",
     "saveCode",
+    "compare",
+    "compareSummary",
+    "compareSkills",
+    "compareItems",
+    "compareConfig",
+    "compareCalcs",
+    "compareCalcsTooltip",
+    "compareBuffs",
+    "compareItemTooltip",
+    "compareEquipTooltip",
 ];
 
 /// A build session answering JSON requests, as `Session::request` does.
@@ -411,6 +421,14 @@ impl<'d> Dispatcher<'d> {
                 self.edit(json, |s| s.item_db_control(&req))
             }
             "control"
+                if req["path"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with("compare.")) =>
+            {
+                let req = req.clone();
+                self.edit(json, |s| s.compare_control(&req))
+            }
+            "control"
                 if req["path"] == "popup.confirm"
                     && req["click"] == true
                     && self.typed.as_ref()?.has_class_popup() =>
@@ -421,6 +439,55 @@ impl<'d> Dispatcher<'d> {
                 let req = req.clone();
                 self.edit(json, |s| s.control(&req))
             }
+            "compareImport" => {
+                let xml = req["xml"].as_str()?.to_string();
+                let label = req["label"].as_str().map(String::from);
+                self.edit(json, |s| s.compare_import(&xml, label.as_deref()))
+            }
+            "compareSkills" => view(&mut self.typed_error, self.typed.as_ref()?.compare_skills()),
+            "compareItems" => view(&mut self.typed_error, self.typed.as_mut()?.compare_items()),
+            "compareCalcs" => {
+                let only = req["onlyDifferences"] == true;
+                view(
+                    &mut self.typed_error,
+                    self.typed.as_mut()?.compare_calcs(only),
+                )
+            }
+            "compareCalcsTooltip" => {
+                let cell: Vec<usize> = (req["cell"].as_array().into_iter().flatten())
+                    .filter_map(|n| n.as_f64().map(|n| n as usize))
+                    .collect();
+                let r = self.typed.as_mut()?.compare_calcs_tooltip(&cell);
+                view(&mut self.typed_error, r)
+            }
+            "compareBuffs" => {
+                let key = req["key"].as_str().unwrap_or("");
+                let r = (self.typed.as_mut()?).compare_buffs(key, req["compare"] == true);
+                view(&mut self.typed_error, r)
+            }
+            "compareConfig" => {
+                let search = req["search"].as_str().unwrap_or("");
+                let r = (self.typed.as_ref()?).compare_config(req["showAll"] == true, search);
+                view(&mut self.typed_error, r)
+            }
+            "compareItemTooltip" => {
+                let (slot, compare) = (req["slot"].as_str()?, req["compare"] == true);
+                let r = self.typed.as_mut()?.compare_item_tooltip(slot, compare);
+                view(&mut self.typed_error, r)
+            }
+            "compareEquipTooltip" => {
+                let r = (self.typed.as_mut()?).compare_equip_tooltip(req["slot"].as_str()?);
+                view(&mut self.typed_error, r)
+            }
+            "compareCopyItem" => {
+                let (slot, equip) = (req["slot"].as_str()?.to_string(), req["use"] == true);
+                self.edit(json, |s| s.compare_copy_item(&slot, equip))
+            }
+            "compare" => view(&mut self.typed_error, self.typed.as_ref()?.compare()),
+            "compareSummary" => view(
+                &mut self.typed_error,
+                self.typed.as_ref()?.compare_summary(),
+            ),
             "controls" => {
                 let paths: Vec<&str> = req["paths"]
                     .as_array()?
@@ -732,12 +799,18 @@ impl<'d> Dispatcher<'d> {
         // What a reference replays, as the build was before
         let req = serde_json::from_str::<J>(json).unwrap_or_default();
         let replay = (self.typed.as_ref()).and_then(|t| t.reference_replay(&req));
+        // An edit that fails for a data file still to be added is asked
+        // again, on the build as it was
+        let before = self.data.lazy_files.then(|| self.typed.clone()).flatten();
         let typed = self.typed.as_mut()?;
         typed.keep_groups();
         let r = f(typed).or_else(|e| match req["cmd"] == "control" {
             true => typed.unhandled_control(&req, e),
             false => Err(e),
         });
+        if before.is_some() && matches!(&r, Err(e) if e.contains("missing data file")) {
+            self.typed = before;
+        }
         match r {
             // Upstream fails the same way
             Err(e) if e.starts_with(UPSTREAM_ERROR) => Some(upstream_error(&e)),

@@ -41,6 +41,22 @@ impl<'d> TypedSession<'d> {
         }
     }
 
+    /// `jewelData.limitDisabled` as the sidebar's calculation leaves it on
+    /// the socketed jewels: the next time the tree is built, those over
+    /// their limit conquer no nodes and give no nodes unconnected
+    pub(super) fn mark_jewel_limits(&mut self) {
+        let Some(sb) = &self.main.sidebar else {
+            return;
+        };
+        for (id, over) in &sb.over_limit {
+            if let Some(item) = self.build.items.items.get_mut(id)
+                && item.limit_disabled != *over
+            {
+                Arc::make_mut(item).limit_disabled = *over;
+            }
+        }
+    }
+
     /// What a frame does after `buildFlag` is set: both calculations again
     pub(super) fn rebuild(&mut self) -> Result<()> {
         // A switch the loadouts made waits for the request's one calculation
@@ -61,6 +77,7 @@ impl<'d> TypedSession<'d> {
         if shown.is_some_and(|u| self.group_row(u).is_none()) {
             self.display_group = None;
         }
+        self.mark_jewel_limits();
         self.clamp_main_socket_group();
         self.calcs = None;
         self.ui.output_revision += 1.0;

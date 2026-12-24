@@ -18,6 +18,7 @@ use crate::mod_parser::ModParser;
 use crate::mods::{Mod, Store, Sym};
 use crate::skill_data::SkillData;
 use crate::skills::{ExplodeSource, SocketGroup, update_socket_groups};
+use crate::tree::PassiveTree;
 use std::sync::{Arc, Mutex};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -30,6 +31,9 @@ pub struct CalcData<'a> {
     pub parser: &'a ModParser,
     /// The labels of the jewel radii (`data.jewelRadius`)
     pub jewel_radius: &'a [String],
+    /// `build.latestTree`, whose ascendancy passives items can grant on an
+    /// older tree
+    pub latest_tree: &'a PassiveTree,
 }
 
 /// Which calculation this is (`env.mode`)
@@ -353,6 +357,7 @@ fn init_env_pass(
         .map_or(vec![], |s| s.socket_group_list().to_vec());
     let items_input = ItemsInput {
         spec,
+        latest_tree: data.latest_tree,
         alloc: &allocation.nodes,
         ovr,
         tab: &build.items,

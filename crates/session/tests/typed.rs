@@ -19,6 +19,14 @@ fn src() -> PathBuf {
 
 /// The XML builds of `corpus/corpus.toml`, by id
 fn corpus() -> Vec<(String, PathBuf)> {
+    let filter = std::env::var("SESSION_FILTER").unwrap_or_default();
+    let mut out = corpus_files();
+    out.retain(|(id, _)| filter.split(',').any(|f| id.contains(f)));
+    out
+}
+
+/// Every build file of the corpus
+fn corpus_files() -> Vec<(String, PathBuf)> {
     let text = std::fs::read_to_string(root().join("corpus/corpus.toml")).unwrap();
     let value = |l: &str| {
         l.split_once('=')
@@ -42,10 +50,7 @@ fn corpus() -> Vec<(String, PathBuf)> {
             root().join(format!("corpus/generated/gen-{seed:04}.xml")),
         ));
     }
-    let filter = std::env::var("SESSION_FILTER").unwrap_or_default();
-    out.retain(|(id, p)| {
-        p.extension().is_some_and(|e| e == "xml") && filter.split(',').any(|f| id.contains(f))
-    });
+    out.retain(|(_, p)| p.extension().is_some_and(|e| e == "xml"));
     out
 }
 
@@ -471,7 +476,7 @@ fn session() -> Session {
 
 /// The phases of `typed_session_matches_oracle`, with the number of
 /// shards each splits the corpus into
-const PHASES: [(&str, usize); 16] = [
+const PHASES: [(&str, usize); 17] = [
     ("commands", 2),
     ("geometry", 3),
     ("calcs", 3),
@@ -488,6 +493,7 @@ const PHASES: [(&str, usize); 16] = [
     ("variants", 2),
     ("nodepower", 2),
     ("specs", 3),
+    ("compare", 3),
 ];
 
 /// The typed engine's commands against the oracle's: the
@@ -554,6 +560,7 @@ fn typed_session_matches_oracle() {
         "new" => new_build_matches(&mut d),
         "power" => power_sorts_match(&mut d),
         "nodepower" => node_power_match(data, &mut d),
+        "compare" => compare_tab_matches(data, &mut d),
         _ => panic!("unknown phase {phase}"),
     }
     at_build(&mut d, "");
@@ -1500,6 +1507,287 @@ fn compare_views(d: &mut Dispatcher, cmds: &[&str], label: &str, out: &mut Vec<S
         let tr = answer(d.reference_request(&q), cmd);
         diff(&typed, &tr, &format!("{label} {cmd}"), out);
     }
+}
+
+/// The Compare tab's views
+const COMPARE_VIEWS: [&str; 5] = [
+    "state",
+    "compare",
+    "compareSummary",
+    "compareSkills",
+    "compareItems",
+];
+
+/// A random change of the Compare tab's selectors: another set, spec, main
+/// skill or part of it on the build compared with, or another build
+fn compare_edit(d: &mut Dispatcher, rng: &mut Lcg) -> Option<J> {
+    let c = answer(d.request(r#"{"cmd":"compare"}"#), "compare");
+    let shown: Vec<(&String, &J)> = c["ok"]["controls"]
+        .as_object()?
+        .iter()
+        .filter(|(_, c)| {
+            c["shown"] == true
+                && (c["class"] == "EditControl"
+                    || c["list"].as_array().is_some_and(|l| l.len() > 1))
+        })
+        .collect();
+    let (path, c) = shown.get(rng.below(shown.len()))?;
+    Some(if c["class"] == "EditControl" {
+        let text = ["1", "3", "10", ""][rng.below(4)];
+        json!({"cmd": "control", "path": path, "text": text})
+    } else {
+        let n = c["list"].as_array().map_or(1, Vec::len);
+        json!({"cmd": "control", "path": path, "sel": rng.below(n) + 1})
+    })
+}
+
+/// A random change of an option in the Compare tab's configuration, on
+/// either build
+fn compare_option_edit(d: &mut Dispatcher, rng: &mut Lcg) -> Option<J> {
+    let q = json!({"cmd": "compareConfig", "showAll": rng.below(2) == 0}).to_string();
+    let c = answer(d.request(&q), "compareConfig");
+    let rows: Vec<&J> = (c["ok"]["sections"].as_array()?.iter())
+        .flat_map(|s| s["rows"].as_array().into_iter().flatten())
+        .collect();
+    let row = rows.get(rng.below(rows.len()))?;
+    let side = ["p", "c"][rng.below(2)];
+    let path = format!("compare.cfg_{side}_{}", row["var"].as_str()?);
+    let c = &row[side];
+    Some(if let Some(state) = c["state"].as_bool() {
+        json!({"cmd": "control", "path": path, "state": !state})
+    } else if let Some(list) = c["list"].as_array() {
+        json!({"cmd": "control", "path": path, "sel": rng.below(list.len()) + 1})
+    } else {
+        let text = ["", "0", "5", "100", "-10", "3.5"][rng.below(6)];
+        json!({"cmd": "control", "path": path, "text": text})
+    })
+}
+
+/// The mods of a `compareCalcsTooltip` with the same value, which come in
+/// the order the calculation added them (as [`unordered`]'s breakdown
+/// rows), by text. The order by value stays.
+fn sort_equal_mods(tooltip: &mut J) {
+    // The open build's value, or the only one
+    fn value(l: &J) -> Option<&str> {
+        let t = l["text"].as_str()?.strip_prefix("    ^")?;
+        let t = t.strip_prefix("x33FF77").or(t.strip_prefix('7'))?;
+        Some(t.split("^7").next()?.trim_end())
+    }
+    let Some(lines) = tooltip["ok"]["lines"].as_array_mut() else {
+        return;
+    };
+    for run in lines.chunk_by_mut(|a, b| value(a).is_some() && value(a) == value(b)) {
+        run.sort_by_key(|l| l["text"].to_string());
+    }
+}
+
+/// [`align_keystone_sources`] for the lines of a `compareCalcsTooltip`:
+/// one of a tree keystone's mods that the oracle shows with another source,
+/// alike otherwise, takes the typed one. The number of lines so aligned.
+fn align_keystone_lines(typed: &J, tr: &mut J, tree: &engine::tree::PassiveTree) -> usize {
+    let texts = |t: &J| -> Vec<String> {
+        (t["ok"]["lines"].as_array().into_iter().flatten())
+            .map(|l| l["text"].as_str().unwrap_or("").to_string())
+            .collect()
+    };
+    let (ours, theirs) = (texts(typed), texts(tr));
+    let mut aligned = 0;
+    for a in ours.iter().filter(|a| !theirs.contains(a)) {
+        let Some((value, source)) = a.split_once("^7Tree   ^7") else {
+            continue;
+        };
+        let name = source.split("  ").next().unwrap_or("");
+        if !tree.keystone_map.contains_key(name) {
+            continue;
+        }
+        let stat = &source[name.len()..];
+        let other = (theirs.iter()).position(|b| {
+            b.starts_with(value) && b.ends_with(stat) && !b.contains("^7Tree ") && !ours.contains(b)
+        });
+        if let Some(i) = other {
+            tr["ok"]["lines"][i]["text"] = json!(a);
+            aligned += 1;
+        }
+    }
+    aligned
+}
+
+/// Two builds imported to compare each build with, changes of the
+/// Compare tab's selectors and of the open build, and the removal of one
+/// give the oracle's Compare tab after each step
+fn compare_tab_matches(data: &TypedData, d: &mut Dispatcher) {
+    let latest = data.tree(data.game.latest_tree_version()).unwrap();
+    let (mut mirages, mut aligned) = (0, 0);
+    let (mut failures, mut steps, mut times) = (Vec::new(), 0, [Duration::ZERO; 2]);
+    let steps_per_build: usize = std::env::var("SESSION_STEPS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(4);
+    // The builds to compare with come from the whole corpus, whatever
+    // `SESSION_FILTER` leaves
+    let all = corpus_files();
+    for (id, path) in mine(corpus()) {
+        at_build(d, &id);
+        let xml = std::fs::read_to_string(&path).unwrap();
+        let load = json!({"cmd": "loadXml", "xml": xml}).to_string();
+        answer(d.request(&load), "load");
+        if !d.typed_active() {
+            continue;
+        }
+        let mut rng = Lcg(seed(&id) + 17);
+        let mut out = Vec::new();
+        // The Saviour's mirage picks its skill from the global cache, which
+        // upstream's builds share and importing one wipes: afterwards the
+        // tooltips of the other depend on LuaJIT's string hash, so they are
+        // left out
+        let mut mirage = xml.contains("The Saviour");
+        let mut log = Vec::new();
+        for label in [Some("Imported - A - B"), None] {
+            let (other, file) = &all[rng.below(all.len())];
+            let xml = std::fs::read_to_string(file).unwrap();
+            mirage |= xml.contains("The Saviour");
+            let mut r = json!({"cmd": "compareImport", "xml": xml});
+            if let Some(l) = label {
+                r["label"] = json!(l);
+            }
+            let t = Instant::now();
+            let typed = answer(d.request(&r.to_string()), "import");
+            times[0] += t.elapsed();
+            log.push(format!("import {other}"));
+            if !d.typed_active() {
+                break;
+            }
+            assert_eq!(typed["ok"]["imported"], true, "{id} with {other}: {typed}");
+        }
+        for step in 0..=steps_per_build {
+            if !d.typed_active() || !out.is_empty() {
+                break;
+            }
+            if step > 0 {
+                let r = if step == steps_per_build {
+                    Some(json!({"cmd": "control", "path": "compare.removeBtn", "click": true}))
+                } else if rng.below(4) == 0
+                    && let Some(slot) = {
+                        let items = answer(d.request(r#"{"cmd":"compareItems"}"#), "items");
+                        let slots = items["ok"]["slots"].as_array().cloned().unwrap_or_default();
+                        let slots: Vec<J> =
+                            slots.into_iter().filter(|s| s.get("c").is_some()).collect();
+                        slots.get(rng.below(slots.len())).map(|s| s["slot"].clone())
+                    }
+                {
+                    Some(json!({"cmd": "compareCopyItem", "slot": slot, "use": rng.below(3) > 0}))
+                } else if rng.below(3) == 0 {
+                    compare_option_edit(d, &mut rng)
+                } else if rng.below(8) == 0 {
+                    let copy = ["copySpecBtn", "copySpecUseBtn", "copyConfigBtn"][rng.below(3)];
+                    let path = format!("compare.{copy}");
+                    Some(json!({"cmd": "control", "path": path, "click": true}))
+                } else if rng.below(5) == 0 {
+                    // The open build changes under the comparison
+                    Some(json!({"cmd": "control", "path": "build.mainSocketGroup",
+                        "sel": rng.below(6) + 1}))
+                } else {
+                    compare_edit(d, &mut rng)
+                };
+                let Some(r) = r else { continue };
+                log.push(r.to_string());
+                answer(d.request(&r.to_string()), "compare edit");
+                if !d.typed_active() {
+                    break;
+                }
+            }
+            let label = format!("step {step}");
+            let mut queries: Vec<J> = COMPARE_VIEWS.map(|c| json!({ "cmd": c })).into();
+            // An item's tooltip on either side and that of equipping the
+            // other build's
+            let items = answer(d.request(r#"{"cmd":"compareItems"}"#), "items");
+            let slots = items["ok"]["slots"].as_array().cloned().unwrap_or_default();
+            let slot = &slots[rng.below(slots.len())];
+            if mirage {
+                mirages += 1;
+            }
+            if slot.get("p").is_some() && !mirage {
+                queries.push(json!({"cmd": "compareItemTooltip", "slot": slot["slot"]}));
+            }
+            if slot.get("c").is_some() && !mirage {
+                let slot = &slot["slot"];
+                queries.push(json!({"cmd": "compareItemTooltip", "slot": slot, "compare": true}));
+                queries.push(json!({"cmd": "compareEquipTooltip", "slot": slot}));
+            }
+            queries.push(match rng.below(3) {
+                0 => json!({"cmd": "compareConfig"}),
+                1 => json!({"cmd": "compareConfig", "showAll": true}),
+                _ => {
+                    let search = ["enemy", "is it", "life|mana", "%", "charges"][rng.below(5)];
+                    json!({"cmd": "compareConfig", "search": search, "showAll": true})
+                }
+            });
+            // The calcs, a few of their rows' tooltips and a build's buffs
+            let only = rng.below(2) == 0;
+            let calcs = json!({"cmd": "compareCalcs", "onlyDifferences": only});
+            let view = answer(d.request(&calcs.to_string()), "calcs");
+            queries.push(calcs);
+            let rows: Vec<&J> = (view["ok"]["sections"].as_array().into_iter().flatten())
+                .flat_map(|s| s["subs"].as_array().into_iter().flatten())
+                .flat_map(|s| s["rows"].as_array().into_iter().flatten())
+                .collect();
+            for _ in 0..if mirage || rows.is_empty() { 0 } else { 6 } {
+                let cell = &rows[rng.below(rows.len())]["cell"];
+                queries.push(json!({"cmd": "compareCalcsTooltip", "cell": cell}));
+            }
+            let key = ["SkillBuffs", "SkillDebuffs"][rng.below(2)];
+            let compare = rng.below(2) == 0;
+            queries.push(json!({"cmd": "compareBuffs", "key": key, "compare": compare}));
+            for q in queries {
+                let cmd = q["cmd"].as_str().unwrap_or("");
+                let text = q.to_string();
+                let t = Instant::now();
+                let mut typed = answer(d.request(&text), cmd);
+                times[0] += t.elapsed();
+                assert!(d.typed_active(), "{id} {text}: {:?}", d.typed_error);
+                let t = Instant::now();
+                let mut tr = answer(d.reference_request(&text), cmd);
+                times[1] += t.elapsed();
+                if cmd == "compareBuffs" {
+                    // A mod's table as its value, by address
+                    let rows = typed["ok"]["rows"].as_array().into_iter().flatten();
+                    let theirs = tr["ok"]["rows"].as_array_mut().into_iter().flatten();
+                    for (a, b) in rows.zip(theirs) {
+                        if b[0].as_str().is_some_and(|v| v.starts_with("table: 0x")) {
+                            assert!(a[0].as_str().is_some_and(|v| v.starts_with("Modifier: ")));
+                            b[0] = a[0].clone();
+                        }
+                    }
+                }
+                if cmd == "compareCalcsTooltip" {
+                    aligned += align_keystone_lines(&typed, &mut tr, latest);
+                    sort_equal_mods(&mut typed);
+                    sort_equal_mods(&mut tr);
+                }
+                diff(&typed, &tr, &format!("{label} {text}"), &mut out);
+            }
+            steps += 1;
+        }
+        if !out.is_empty() {
+            let n = out.len();
+            out.truncate(10);
+            failures.push(format!(
+                "{id}: {n} differences\n    {}\n    {}",
+                log.join("\n    "),
+                out.join("\n    ")
+            ));
+        }
+    }
+    eprintln!(
+        "{steps} compare edits ({mirages} without tooltips for a mirage, {aligned} keystone sources aligned), typed {:.1?}, oracle {:.1?}",
+        times[0], times[1]
+    );
+    assert!(
+        failures.is_empty(),
+        "{} builds differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 /// A random edit of the Configuration tab's shown options, the class,
@@ -5466,6 +5754,108 @@ fn items_tab_controls_match() {
         }
         compare_saves(&mut d, &id, &mut out);
     }
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
+/// Timeless jewels put in a build loaded without one, two of them over
+/// their limit: the second conquers its nodes until the calculation marks
+/// it (`jewelData.limitDisabled`), from the next change of the tree on it
+/// does not, and does again once the first is taken out
+#[test]
+fn timeless_jewels_over_their_limit_match() {
+    let data = data();
+    let mut d = Dispatcher::new(session(), data);
+    let mut out = Vec::new();
+    let jewel = |name: &str, line: &str| {
+        format!(
+            "Rarity: UNIQUE\n{name}\nTimeless Jewel\nLimited to: 1 Historic\nRadius: Large\nImplicits: 0\n{line}\nHistoric"
+        )
+    };
+    let first = jewel(
+        "Lethal Pride",
+        "Commanded leadership over 12345 warriors under Kaom\nPassives in radius are Conquered by the Karui",
+    );
+    let second = jewel(
+        "Elegant Hubris",
+        "Commissioned 80000 coins to commemorate Cadiro\nPassives in radius are Conquered by the Eternal Empire",
+    );
+    let mut compared = 0;
+    for (id, path) in corpus() {
+        if compared == 3 {
+            break;
+        }
+        let xml = std::fs::read_to_string(path).unwrap();
+        if !id.starts_with("gen-")
+            || xml.contains("Timeless Jewel")
+            || xml.contains("Conquered by the Abyssal")
+        {
+            continue;
+        }
+        answer(
+            d.request(&json!({"cmd": "loadXml", "xml": xml}).to_string()),
+            "load",
+        );
+        assert!(d.typed_active(), "{id} load: {:?}", d.typed_error);
+        let state = answer(d.request(r#"{"cmd":"treeState"}"#), "treeState");
+        let alloc: Vec<u64> = state["ok"]["alloc"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(J::as_u64)
+            .collect();
+        let tree = answer(d.request(r#"{"cmd":"tree"}"#), "tree");
+        let nodes: Vec<&J> = tree["ok"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["id"].as_u64().is_some_and(|i| alloc.contains(&i)))
+            .collect();
+        let sockets: Vec<&&J> = nodes.iter().filter(|n| n["kind"] == "Socket").collect();
+        // Two Large radii (1800) apart: which of two jewels conquers a node
+        // both reach follows the order `PopulateSlots` fills `spec.jewels`
+        // in, `pairs` by slot name, which LuaJIT seeds per process
+        let apart = |a: &J, b: &J| {
+            let d = |k: &str| a[k].as_f64().unwrap() - b[k].as_f64().unwrap();
+            d("x").hypot(d("y")) > 2.0 * 1800.0
+        };
+        let pair = sockets.iter().enumerate().find_map(|(i, a)| {
+            let b = sockets[i + 1..].iter().find(|b| apart(a, b))?;
+            Some((a, b))
+        });
+        let Some((a, b)) = pair else {
+            continue;
+        };
+        let (a, b) = (format!("Jewel {}", a["id"]), format!("Jewel {}", b["id"]));
+        // A node to take out and back in: a change of the tree
+        let leaf = nodes
+            .iter()
+            .filter(|n| n["kind"] == "Normal" && n["ascendancy"].is_null())
+            .find_map(|n| {
+                let r = json!({"cmd": "nodePath", "id": n["id"]}).to_string();
+                let path = answer(d.request(&r), "nodePath");
+                let alone = path["ok"]["path"].as_array().is_some_and(|p| p.len() == 1);
+                alone.then(|| n["id"].clone())
+            });
+        let Some(leaf) = leaf else {
+            continue;
+        };
+        compared += 1;
+        for r in [
+            json!({"cmd": "addItem", "text": first, "slot": a}),
+            json!({"cmd": "addItem", "text": second, "slot": b}),
+            json!({"cmd": "clickNode", "id": leaf}),
+            json!({"cmd": "clickNode", "id": leaf}),
+            json!({"cmd": "equipItem", "slot": a, "id": 0}),
+            json!({"cmd": "clickNode", "id": leaf}),
+        ] {
+            answer(d.request(&r.to_string()), "typed");
+            assert!(d.typed_active(), "{id} {r}: {:?}", d.typed_error);
+            let label = format!("{id} {}", r["cmd"]);
+            compare_views(&mut d, &["state", "treeState", "outputs"], &label, &mut out);
+        }
+        compare_saves(&mut d, &id, &mut out);
+    }
+    assert_eq!(compared, 3, "builds with two allocated sockets apart");
     assert!(out.is_empty(), "{}", out.join("\n"));
 }
 

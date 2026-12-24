@@ -1,7 +1,7 @@
 // Upstream's own controls (dropdowns, edit boxes, check boxes), rendered as
 // native inputs; changing one calls its upstream handler through the engine.
 
-import type { Control } from "../engine/types";
+import type { Control, TooltipLine } from "../engine/types";
 import { ColorText, stripColors } from "./ColorText";
 import { Check, Select, Text } from "./Field";
 import { listKeys, rowTab } from "./keys";
@@ -81,10 +81,14 @@ type Props = {
   // Of an edit box: see `Text`
   live?: boolean;
   onEnter?: (path: string, text: string) => void;
+  // Loads its tooltip where the engine makes it for the option chosen, of
+  // the build as of `rev`
+  tip?: () => Promise<TooltipLine[]>;
+  rev?: number;
 };
 
-export function ControlView({ path, c, set, label, live, onEnter }: Props) {
-  const tips = useTips(c?.tooltip);
+export function ControlView({ path, c, set, label, live, onEnter, tip, rev }: Props) {
+  const tips = useTips(tip ? rev : c?.tooltip);
   if (!c || !c.shown) return null;
   const about = c.tooltip ? stripColors(c.tooltip) : undefined;
   const disabled = !c.enabled;
@@ -164,7 +168,7 @@ export function ControlView({ path, c, set, label, live, onEnter }: Props) {
   const Box = c.class === "ButtonControl" && !text ? "div" : "label";
   return (
     <>
-      <Box class="control" {...(c.tooltip ? tips.on("", () => textLines(c.tooltip!)) : {})}>
+      <Box class="control" {...(tip ? tips.on(`${c.sel}`, tip) : c.tooltip ? tips.on("", () => textLines(c.tooltip!)) : {})}>
         {text ? <span class="control-label">{stripColors(text)}</span> : null}
         {input}
       </Box>

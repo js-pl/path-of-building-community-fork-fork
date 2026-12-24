@@ -481,7 +481,7 @@ impl ItemsTab {
         for i in 0..self.ordered_slots.len() {
             let name = self.ordered_slots[i].slot_name.clone();
             let mut sel = match self.ordered_slots[i].node_id {
-                Some(node) => spec.jewels.get(&node).copied().unwrap_or(0.0),
+                Some(node) => spec.jewels.get(node).copied().unwrap_or(0.0),
                 None => {
                     let s = self.item_sets[&set_id]
                         .slots

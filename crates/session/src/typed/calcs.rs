@@ -6,6 +6,8 @@
 //!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
+mod compare;
+
 use super::sidebar::Drop;
 use super::{NOT_PORTED, Result, TypedSession, num};
 use engine::actor::OutVal;
@@ -205,7 +207,7 @@ impl<'a> Ctx<'a> {
         } else {
             None
         };
-        let missing = || format!("{NOT_PORTED}: a main skill copied from a mirage");
+        let missing = || "a main skill copied without its calculation";
         Ok(match (store, cfg_name) {
             (Some(s), _) => (self.r.query(), s, cfg),
             // `mainSkill.skillModList`: a mirage's copy's in its calculation
@@ -535,11 +537,10 @@ impl TypedSession<'_> {
         r
     }
 
-    /// `calcs`: the tab's sections with the cells shown, formatted
-    pub fn calcs(&mut self) -> Result<J> {
+    /// The skill selection section's `updateFunc`, whether or not the cells
+    /// after it are ported
+    pub(super) fn refresh_calcs_select(&mut self) -> Result<()> {
         self.calcs_output()?;
-        // The skill selection section's `updateFunc`, whether or not the
-        // cells after it are ported
         let mut c = std::mem::take(&mut self.calcs_select);
         let view = self.calcs.as_ref().and_then(|o| o.view.as_ref());
         let res = match view {
@@ -549,7 +550,12 @@ impl TypedSession<'_> {
             None => Ok(()),
         };
         self.calcs_select = c;
-        res?;
+        res
+    }
+
+    /// `calcs`: the tab's sections with the cells shown, formatted
+    pub fn calcs(&mut self) -> Result<J> {
+        self.refresh_calcs_select()?;
         let show_minion = self.build.calcs.show_minion;
         let mut rows_enabled = Vec::new();
         let r = self.with_calcs(|ctx, _, _| {
@@ -1056,12 +1062,8 @@ impl TypedSession<'_> {
                     if let Some(&i) = spec.index.get(&id) {
                         return Ok(Some(spec.dn(i).to_string()));
                     }
-                    let node = spec.tree.node(id).or_else(|| {
-                        self.data
-                            .tree(self.data.game.latest_tree_version())
-                            .ok()?
-                            .node(id)
-                    });
+                    let node = spec.tree.node(id);
+                    let node = node.or_else(|| self.data.latest_tree.node(id));
                     Some(node.ok_or("attempt to index local 'node'")?.dn.to_string())
                 }
                 None => match rest("Tree:([%w_]+)") {
@@ -1074,7 +1076,8 @@ impl TypedSession<'_> {
                         .find(|t| *t.id == *text)
                     {
                         Some(t) => Some(t.dn.to_string()),
-                        None => return Err(format!("{NOT_PORTED}: timeless jewel sources")),
+                        // A timeless jewel's passive (`legion.nodes`)
+                        None => self.data.timeless()?.node_name(&text),
                     },
                     None => None,
                 },
