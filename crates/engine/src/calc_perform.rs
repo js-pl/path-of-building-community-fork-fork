@@ -3,10 +3,6 @@
 //! life and mana, reservations, charges, buffs, curses, auras and ailments,
 //! up to the defence and offence calculations.
 //!
-//! Not ported yet: minions, the party tab's buffs, skills whose stages come
-//! from their own cached calculation (Blight, Penance Brand, Earthquake),
-//! the overcapped lightning resistance's mana and allies' life pools.
-//!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 // Lua's `math.min` and `math.max`, which `clamp` is not for NaN
@@ -57,7 +53,7 @@ pub struct PerformInput<'a> {
     /// cells query them
     pub keep_cfgs: bool,
     /// Calculations of other skills and their cache
-    pub recalc: Option<&'a dyn crate::calc_cache::Recalc>,
+    pub recalc: &'a dyn crate::calc_cache::Recalc,
     /// `env.limitedSkills`: the skills whose own calculations are skipped
     pub limited: Vec<String>,
     /// `skipEHP`: no defence estimations and allies' life pools
@@ -6238,12 +6234,10 @@ impl<'a> Perform<'a> {
                     mark_slotted = false;
                 }
                 if !skip {
-                    if k < slots.len() {
-                        slots[k] = curse.clone();
-                    } else if k == slots.len() {
-                        slots.push(curse.clone());
-                    } else {
-                        return Err("not ported: a gap in the curse slots".into());
+                    // The first empty slot follows the last filled one
+                    match slots.get_mut(k) {
+                        Some(s) => *s = curse.clone(),
+                        None => slots.push(curse.clone()),
                     }
                 }
                 if curse.is_mark {
@@ -7123,6 +7117,7 @@ impl<'a> PerformInput<'a> {
     pub fn new<'t: 'a>(
         build: &'a crate::build::Build<'t>,
         data: &'a CalcData<'a>,
+        recalc: &'a dyn crate::calc_cache::Recalc,
         breakdown: bool,
     ) -> Result<PerformInput<'a>> {
         let tree = build.spec.tree;
@@ -7148,7 +7143,7 @@ impl<'a> PerformInput<'a> {
             tree_version: &tree.version,
             breakdown,
             keep_cfgs: false,
-            recalc: None,
+            recalc,
             limited: Vec::new(),
             skip_ehp: false,
             external: None,

@@ -217,7 +217,7 @@ impl<'d> TypedSession<'d> {
             .collect();
         let mut spec = self.new_spec(self.data.tree(&src.tree.version)?)?;
         spec.title = src.title.clone();
-        spec.jewels = src.jewels.clone();
+        spec.jewels = src.jewels.copied();
         // The undo state's `hashOverrides`, the same tattoos
         spec.hash_overrides = src.hash_overrides.clone();
         spec.import_from_node_list(class, ascend, None, &hash_list, &masteries)?;

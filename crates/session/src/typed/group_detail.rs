@@ -160,11 +160,7 @@ impl<'d> TypedSession<'d> {
             let c = color(&item.rarity).ok_or("no rarity colour")?;
             Ok(format!("{c}{}", item.name))
         };
-        let node_name = |id: u32| -> Result<String> {
-            let spec = &self.build.spec;
-            let i = spec.index.get(&id).ok_or("no source node")?;
-            Ok(spec.tree_node(*i).dn.to_string())
-        };
+        let node_name = |id: u32| self.source_node_name(id).ok_or("no source node");
         if !g.explode_sources.is_empty() {
             let mut label = "^7This is a special group created for the enemy explosion effect,\nwhich comes from the following sources:".to_string();
             for s in &g.explode_sources {

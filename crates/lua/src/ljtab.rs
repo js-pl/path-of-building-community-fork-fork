@@ -638,6 +638,18 @@ impl<V> LjMap<V> {
             .map(|(k, v)| (k.as_f64().unwrap() as u32, v.as_ref().unwrap()))
     }
 
+    /// A copy made entry by entry (`copyTable`), whose layout can differ
+    pub fn copied(&self) -> Self
+    where
+        V: Clone,
+    {
+        let mut out = LjMap::default();
+        for (k, v) in self.iter() {
+            out.insert(k, v.clone());
+        }
+        out
+    }
+
     pub fn len(&self) -> usize {
         self.iter().count()
     }

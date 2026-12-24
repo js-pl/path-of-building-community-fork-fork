@@ -151,6 +151,7 @@ impl TypedData {
             skills: &self.skills,
             parser: &self.parser,
             jewel_radius: &self.radius,
+            latest_tree: self.trees.loaded(self.trees.latest()).unwrap(),
         }
     }
 
@@ -179,9 +180,29 @@ impl TypedData {
             socket_ids: &self.socket_ids,
             one_hand: &one_hand,
             minions: &minions,
-            timeless: engine::build::has_timeless_jewel(root).then(|| self.timeless()),
+            timeless: {
+                // Not in the closure, as the trees' source is not shared by threads
+                let t = needs_timeless(root).then(|| self.timeless());
+                std::sync::Arc::new(move || {
+                    t.clone()
+                        .ok_or_else(|| "no timeless jewel data".to_string())
+                })
+            },
             setup: &self.setup,
         };
         engine::build::Build::load(root, &ctx, tree, &self.parser)
     }
+}
+
+/// Whether a build file has a timeless jewel
+fn needs_timeless(root: &engine::xml::Element) -> bool {
+    root.child("PathOfBuilding")
+        .and_then(|p| p.child("Items"))
+        .is_some_and(|items| {
+            items.elements().any(|i| {
+                i.text().is_some_and(|t| {
+                    t.contains("Timeless Jewel") || t.contains("Conquered by the Abyssal")
+                })
+            })
+        })
 }

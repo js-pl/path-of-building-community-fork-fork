@@ -394,9 +394,10 @@ impl<'a> Perform<'a> {
                 }
             }
             ("AvengingFlame", "preDamageFunc") => {
-                let life = match (self.sd(i, "triggerSourceUUID"), self.input.recalc) {
-                    (Some(ModValue::Str(u)), Some(r)) => {
-                        r.cached(u).and_then(|c| c.out("TotemLife")).unwrap_or(0.0)
+                let life = match self.sd(i, "triggerSourceUUID") {
+                    Some(ModValue::Str(u)) => {
+                        let source = self.input.recalc.cached(u);
+                        source.and_then(|c| c.out("TotemLife")).unwrap_or(0.0)
                     }
                     _ => 0.0,
                 };

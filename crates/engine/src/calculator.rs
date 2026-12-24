@@ -65,8 +65,7 @@ fn calculate(
     let recalc = Recalculator::new(&b, data, mode)
         .with_override(ovr)
         .with_cache(cache);
-    let mut input = PerformInput::new(&b, data, false)?;
-    input.recalc = Some(&recalc);
+    let input = PerformInput::new(&b, data, &recalc, false)?;
     let (player, minion) = perform(env, input)?.finish_owned()?;
     Ok((CalcOutput { player, minion }, recalc.into_cache(), granted))
 }

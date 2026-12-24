@@ -8,8 +8,8 @@
 //! Jewels that let nodes be allocated without a connection (Intuitive Leap
 //! and the like, Impossible Escape) and tattoos (`hashOverrides`) are
 //! ported, and so are timeless jewels' conquered nodes
-//! (`crate::timeless`) but the Abyss jewels'. Not ported yet: Split
-//! Personality's path, tree conversion and URLs.
+//! (`crate::timeless`). Not ported yet: Split Personality's highlighted
+//! path (`splitPersonalityPath`).
 //!
 //! Upstream keeps the nodes, allocated nodes and mastery selections in
 //! tables keyed by node id and visits them with `pairs`; which paths win
@@ -139,6 +139,8 @@ pub struct TreeJewel {
     pub keystones: Vec<Arc<str>>,
     /// A timeless jewel's `jewelData.conqueredBy`
     pub conquest: Option<crate::timeless::Conquest>,
+    /// `jewelData.limitDisabled`: over its limit in the last calculation
+    pub limit_disabled: bool,
 }
 
 impl TreeJewel {
@@ -162,6 +164,7 @@ impl TreeJewel {
             impossible_escape: truthy("impossibleEscapeKeystone"),
             keystones,
             conquest: crate::timeless::Conquest::of(jd),
+            limit_disabled: item.limit_disabled,
         };
         (j.intuitive_leap_like
             || j.impossible_escape
@@ -279,16 +282,18 @@ pub struct PassiveSpec<'t> {
     /// Allocated masteries by mastery name, in the order first counted
     pub allocated_mastery_types: Vec<(Arc<str>, u32)>,
     pub allocated_mastery_type_count: u32,
-    /// Jewel socket node id to the id of the item in it
-    pub jewels: BTreeMap<u32, f64>,
-    /// The socketed jewels that change paths, by socket
-    pub tree_jewels: BTreeMap<u32, TreeJewel>,
+    /// Jewel socket node id to the id of the item in it, in upstream's
+    /// `pairs` order: the last timeless jewel conquers a shared node
+    pub jewels: LjMap<f64>,
+    /// The socketed jewels that change paths, by socket, in `jewels`' order
+    pub tree_jewels: Vec<(u32, TreeJewel)>,
     /// `hashOverrides`: the tattoos, by node id
     pub hash_overrides: BTreeMap<u32, Arc<tree::Overlay>>,
     /// `allocatedTattooTypes`: allocated tattoos by type
     pub allocated_tattoo_types: Vec<(Arc<str>, u32)>,
-    /// The timeless jewels' data, which conquered nodes need
-    pub timeless: Option<Arc<crate::timeless::Timeless>>,
+    /// Where the timeless jewels' data comes from, which conquered nodes
+    /// need
+    pub timeless: Option<crate::timeless::Source<'t>>,
     pub title: Option<String>,
     /// `clusterHashFormatVersion`: 1 for builds saved with legacy cluster
     /// node ids
@@ -324,8 +329,8 @@ impl<'t> PassiveSpec<'t> {
             allocated_keystone_count: 0,
             allocated_mastery_types: Vec::new(),
             allocated_mastery_type_count: 0,
-            jewels: BTreeMap::new(),
-            tree_jewels: BTreeMap::new(),
+            jewels: LjMap::default(),
+            tree_jewels: Vec::new(),
             hash_overrides: BTreeMap::new(),
             allocated_tattoo_types: Vec::new(),
             timeless: None,
@@ -881,9 +886,8 @@ impl<'t> PassiveSpec<'t> {
         }
     }
 
-    /// `PostLoad()`, which rebuilds the cluster jewel subgraphs (not ported:
-    /// there are none here): allocated ids the spec now has are allocated,
-    /// then dependencies and paths are rebuilt.
+    /// `PostLoad()` of a spec without cluster jewels: allocated ids the spec
+    /// now has are allocated, then dependencies and paths are rebuilt
     pub fn post_load(&mut self) -> Result<()> {
         for id in std::mem::take(&mut self.alloc_subgraph_nodes) {
             if let Some(&i) = self.index.get(&id) {
@@ -1118,8 +1122,29 @@ impl<'t> PassiveSpec<'t> {
             .jewels
             .iter()
             .filter(|(_, id)| **id > 0.0)
-            .filter_map(|(&s, &id)| Some((s, TreeJewel::of(tab.item(id)?)?)))
+            .filter_map(|(s, &id)| Some((s, TreeJewel::of(tab.item(id)?)?)))
             .collect();
+    }
+
+    /// The jewel that changes paths in a socket
+    fn tree_jewel(&self, socket: u32) -> Option<&TreeJewel> {
+        let (_, j) = self.tree_jewels.iter().find(|(s, _)| *s == socket)?;
+        Some(j)
+    }
+
+    /// Puts another jewel in a socket of `tree_jewels`, or takes it out
+    pub fn replace_tree_jewel(&mut self, socket: u32, jewel: Option<TreeJewel>) {
+        let mut old = std::mem::take(&mut self.tree_jewels);
+        let mut jewel = jewel;
+        for (s, _) in self.jewels.iter() {
+            let j = if s == socket {
+                jewel.take()
+            } else {
+                let at = old.iter().position(|(o, _)| *o == s);
+                at.map(|i| old.swap_remove(i).1)
+            };
+            self.tree_jewels.extend(j.map(|j| (s, j)));
+        }
     }
 
     /// The ids of the nodes in a radius of a tree node, in upstream's
@@ -1139,7 +1164,7 @@ impl<'t> PassiveSpec<'t> {
     /// in the socket lets go unconnected
     fn nodes_in_intuitive_radius(&self, socket: usize) -> Vec<usize> {
         let mut out = Vec::new();
-        let Some(j) = self.tree_jewels.get(&self.nodes[socket].id) else {
+        let Some(j) = self.tree_jewel(self.nodes[socket].id) else {
             return out;
         };
         let mut add = |ids: LjMap<()>| {
@@ -1164,13 +1189,18 @@ impl<'t> PassiveSpec<'t> {
         out
     }
 
+    /// The timeless jewels' data
+    pub(crate) fn timeless_data(&self) -> Result<Arc<crate::timeless::Timeless>> {
+        self.timeless.as_ref().ok_or("no timeless jewel data")?()
+    }
+
     /// `BuildAllDependsAndPaths()`
     pub fn build_all_depends_and_paths(&mut self) -> Result<()> {
         // The allocated jewels that change paths, and the nodes in their
         // radius
         let mut radius_jewels: Vec<RadiusJewel> = Vec::new();
         for (socket, j) in &self.tree_jewels {
-            if j.radius_index.is_none() || !self.alloc_nodes.contains(*socket) {
+            if j.radius_index.is_none() || j.limit_disabled || !self.alloc_nodes.contains(*socket) {
                 continue;
             }
             let Some(&si) = self.index.get(socket) else {
@@ -1191,7 +1221,7 @@ impl<'t> PassiveSpec<'t> {
             let Some(c) = &j.conquest else {
                 continue;
             };
-            let Some(ty) = c.jewel_type().filter(|&t| t >= 7) else {
+            let Some(ty) = c.jewel_type().filter(|&t| t >= 7 && !j.limit_disabled) else {
                 continue;
             };
             let Some(&si) = self.index.get(socket) else {
@@ -1211,10 +1241,7 @@ impl<'t> PassiveSpec<'t> {
             } else {
                 None
             };
-            let timeless = self
-                .timeless
-                .clone()
-                .ok_or("not ported: no timeless jewel data")?;
+            let timeless = self.timeless_data()?;
             for (node, m) in timeless.read_abyss(c.seed, *socket, ty, path.as_deref())? {
                 abyss.insert(
                     node,
@@ -1452,9 +1479,9 @@ impl<'t> PassiveSpec<'t> {
                 let deps = self.nodes[i].depends.clone();
                 for d in deps {
                     let did = self.nodes[d].id;
-                    let holder = self.jewels.keys().copied().find(|s| {
+                    let holder = self.jewels.iter().map(|(s, _)| s).find(|s| {
                         self.alloc_nodes.contains(*s)
-                            && self.tree_jewels.get(s).is_some_and(|j| {
+                            && self.tree_jewel(*s).is_some_and(|j| {
                                 (j.intuitive_leap_like
                                     && j.radius_index.is_some()
                                     && self.radius_ids(*s, j.radius_index).contains(did))

@@ -63,28 +63,17 @@ impl<'d> TypedSession<'d> {
             };
             if has(0) && (m.lines.len() < 2 || has(1)) {
                 let loc = |i: usize| c.node_location.get(i).map(|&n| n as usize);
-                match (loc(0), loc(1)) {
-                    (Some(a), Some(b))
-                        if (1..=NODES).contains(&a) && selections[a - 1].is_some() =>
-                    {
-                        if (1..=NODES).contains(&b) {
-                            selections[b - 1] = Some(m.id.clone());
-                        }
-                    }
-                    (Some(a), _) if (1..=NODES).contains(&a) => {
-                        selections[a - 1] = Some(m.id.clone())
-                    }
-                    _ => return Err(format!("{NOT_PORTED}: a crucible mod off the tree")),
-                }
+                let node = match (loc(0), loc(1)) {
+                    (Some(a), Some(b)) if selections[a - 1].is_some() => b,
+                    (Some(a), _) => a,
+                    _ => return Err("a crucible mod without a node".into()),
+                };
+                selections[node - 1] = Some(m.id.clone());
             }
             let lines: Vec<String> = m.lines.iter().map(|l| self.line_for_allocates(l)).collect();
             let label = format!("{} - Tier: {}", lines.join("/"), engine::pat::num(c.tier));
             for &loc in &c.node_location {
-                let loc = loc as usize;
-                if !(1..=NODES).contains(&loc) {
-                    return Err(format!("{NOT_PORTED}: a crucible mod off the tree"));
-                }
-                lists[loc - 1].push(Entry::Mod {
+                lists[loc as usize - 1].push(Entry::Mod {
                     index,
                     label: label.clone(),
                     affix_type: m.typ.clone(),

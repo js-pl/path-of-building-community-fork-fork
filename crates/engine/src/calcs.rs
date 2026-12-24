@@ -6,9 +6,8 @@
 //! from the setup, where upstream reuses the first calculation's setup;
 //! the Calcs tab's calculation reuses the sidebar's Full DPS results.
 //!
-//! Not ported yet: the conditions and mods in use that the
-//! Configuration tab reads (`env.conditionsUsed`, ...; of them only
-//! `env.multipliersUsed`). The calculators are in `calculator.rs`.
+//! What the Configuration tab reads (`env.conditionsUsed`, ...) is
+//! `sidebar::ConfigUsed`; the calculators are in `calculator.rs`.
 //!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
@@ -401,8 +400,7 @@ pub fn calc_full_dps_with(
             }
         };
         env.skills.main_skill = i;
-        let mut input = PerformInput::new(&b, data, false)?;
-        input.recalc = Some(&recalc);
+        let mut input = PerformInput::new(&b, data, &recalc, false)?;
         input.skip_ehp = true;
         let mut p = perform(env, input)?;
         p.finish()?;
@@ -752,8 +750,7 @@ fn output_of(
     let base = env.mode;
     let recalc = Recalculator::new(build, data, mode);
     let breakdown = matches!(mode, CalcMode::Main | CalcMode::Calcs);
-    let mut input = PerformInput::new(build, data, breakdown)?;
-    input.recalc = Some(&recalc);
+    let input = PerformInput::new(build, data, &recalc, breakdown)?;
     let mut p = perform(env, input)?;
     p.finish()?;
     let picked = p

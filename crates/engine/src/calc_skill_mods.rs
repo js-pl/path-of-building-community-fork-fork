@@ -4,8 +4,6 @@
 //! active skill: its flags, weapons, cfg, the mods of its gem and supports,
 //! its skill data, its minion and the buffs it grants.
 //!
-//! Not ported yet: the skills of minions (`calcs.createMinionSkills`).
-//!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 // Lua's `math.min` and `math.max`, which `clamp` is not for NaN
