@@ -26,7 +26,7 @@ export function PartyTab({ rev, act, setControl }: TabProps) {
     const link = path === GO && change.click ? buildLink(text ?? "") : null;
     if (!link) return setControl(path, change);
     setFailed(null);
-    void downloadBuild(link)
+    void downloadBuild(link, !!engine.hosted)
       .then(async (code) => {
         await act("control", { path: CODE, text: code });
         setControl(GO, { click: true });
