@@ -564,13 +564,11 @@ impl<'d> TypedSession<'d> {
         if at < 1.0 || at.fract() != 0.0 || at as usize > len + 1 {
             return Err(format!("{NOT_PORTED}: dropping outside the list"));
         }
-        let mut id = 1.0;
-        while self.build.items.item_sets.contains_key(&(id as i64)) {
-            id += 1.0;
-        }
+        let id = self.free_item_set_id();
         let mut set = self.build.items.new_item_set(id);
         set.title = shared.title.clone();
         self.build.items.item_sets.insert(id as i64, set);
+        self.set_keys[super::item_sets::SetKind::Item as usize].insert(id as u32, ());
         for (slot, item) in &shared.slots {
             let mut new = self.item_from_raw(&item.raw)?;
             new.normalise_quality();

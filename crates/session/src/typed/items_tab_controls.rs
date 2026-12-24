@@ -48,19 +48,12 @@ impl<'d> TypedSession<'d> {
 
     /// `treeTab:GetSpecList()`: the specs' titles, an older tree's with
     /// its version
-    fn items_spec_list(&self) -> Vec<String> {
+    pub(super) fn items_spec_list(&self) -> Vec<String> {
         let latest = self.data.game.latest_tree_version();
         let n = self.specs.1.len();
         (1..=n)
             .map(|i| {
-                let version = if i == self.specs.0 || self.other_specs.is_empty() {
-                    self.build.spec.tree.version.to_string()
-                } else {
-                    self.other_specs
-                        .get(i - 1)
-                        .and_then(|s| s.as_ref())
-                        .map_or_else(String::new, |s| s.tree.version.to_string())
-                };
+                let version = self.spec_at(i).tree.version.to_string();
                 let title = self.specs.1[i - 1].clone();
                 if version != latest {
                     let display = self

@@ -73,6 +73,9 @@ fn link_of(title: &str) -> Option<(String, String)> {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Loadouts {
     pub list: Vec<String>,
+    /// The specs (1-based) of the loadouts whose sets share their name,
+    /// first in `list` (`loadoutsList`)
+    pub specs: Vec<usize>,
     pub item_links: Vec<(String, f64)>,
     pub skill_links: Vec<(String, f64)>,
     pub config_links: Vec<(String, f64)>,
@@ -87,11 +90,7 @@ impl<'d> TypedSession<'d> {
     /// The title of spec `i` (1-based) and its tree version
     fn spec_entry(&self, i: usize) -> Option<(String, String, &engine::spec::PassiveSpec<'d>)> {
         let title = self.specs.1.get(i.wrapping_sub(1))?.clone();
-        let spec = if i == self.specs.0 {
-            &*self.build.spec
-        } else {
-            &**self.other_specs.get(i - 1)?.as_ref()?
-        };
+        let spec = self.spec_at(i);
         Some((title, spec.tree.version.to_string(), spec))
     }
 
@@ -103,7 +102,7 @@ impl<'d> TypedSession<'d> {
     pub(super) fn compute_loadouts(&self) -> Loadouts {
         let latest = self.data.game.latest_tree_version();
         let tab = &self.build.items;
-        let mut tree_list: Vec<String> = Vec::new();
+        let mut tree_list: Vec<(usize, String)> = Vec::new();
         let mut tree_links: Vec<(String, String, usize)> = Vec::new();
         for i in 1..=self.spec_count() {
             let Some((title, version, _)) = self.spec_entry(i) else {
@@ -121,7 +120,7 @@ impl<'d> TypedSession<'d> {
                     } else {
                         String::new()
                     };
-                    tree_list.push(prefix + &title);
+                    tree_list.push((i, prefix + &title));
                 }
             }
         }
@@ -180,13 +179,14 @@ impl<'d> TypedSession<'d> {
         let one_item = tab.item_set_order_list.len() == 1;
         let one_config = config.config_set_order_list.len() == 1;
         let has = |links: &[(String, f64)], id: &str| links.iter().any(|(x, _)| x == id);
-        let mut list = Vec::new();
-        for tree in &tree_list {
+        let (mut list, mut specs) = (Vec::new(), Vec::new());
+        for (i, tree) in &tree_list {
             if (one_item || item_titles.contains(tree))
                 && (one_skill || skill_titles.contains(tree))
                 && (one_config || config_titles.contains(tree))
             {
                 list.push(tree.clone());
+                specs.push(*i);
             }
         }
         // `treeListSpecialLinks[linkId]`: the last spec with the id
@@ -203,6 +203,7 @@ impl<'d> TypedSession<'d> {
         }
         Loadouts {
             list,
+            specs,
             item_links,
             skill_links,
             config_links,
@@ -753,10 +754,8 @@ impl<'d> TypedSession<'d> {
         match action {
             Deletion::Item(id) => self.list_delete_item(*id),
             Deletion::AllItems => self.delete_all_items(),
-            Deletion::Set { kind, index, id } => {
-                self.confirm_delete_set(*kind, *index, *id)?;
-                self.sync_loadouts_and_rebuild()
-            }
+            Deletion::Set { kind, index, id } => self.confirm_delete_set(*kind, *index, *id),
+            Deletion::Loadout { index } => self.confirm_delete_loadout(*index),
             Deletion::Group { index, uid } => self.remove_group_at(*index, *uid, true),
             Deletion::AllGroups => self.remove_all_groups(),
             Deletion::SharedItem { index } => self.confirm_delete_shared(*index, false),

@@ -293,16 +293,22 @@ impl<'d> TypedSession<'d> {
 
     /// `selectItemSet`: `ItemsTab:SetActiveItemSet(id)`
     pub fn select_item_set(&mut self, id: f64) -> Result<J> {
+        self.deferred(|s| {
+            s.activate_item_set(Some(id))?;
+            s.sync_loadouts()
+        })?;
+        Ok(json!([]))
+    }
+
+    /// `SetActiveItemSet(id, true)`: the set, or the first without one
+    pub(super) fn activate_item_set(&mut self, id: Option<f64>) -> Result<()> {
         let tab = &mut self.build.items;
-        let id = if tab.item_sets.contains_key(&(id as i64)) && id.fract() == 0.0 {
-            id
-        } else {
-            *tab.item_set_order_list.first().ok_or("no item set")?
+        let id = match id {
+            Some(id) if tab.item_sets.contains_key(&(id as i64)) && id.fract() == 0.0 => id,
+            _ => *tab.item_set_order_list.first().ok_or("no item set")?,
         };
         tab.active_item_set_id = id;
         self.populate_slots();
-        self.sync_loadouts()?;
-        self.rebuild()?;
-        Ok(json!([]))
+        self.rebuild()
     }
 }

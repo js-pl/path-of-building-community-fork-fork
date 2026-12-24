@@ -64,7 +64,10 @@ pub enum ItemPopup {
     RenameSpec(Box<super::spec_sets::RenameSpec>),
     RenameSet(Box<super::item_sets::RenameSet>),
     ImportTree(Box<super::tree_import::ImportTree>),
-    NewLoadout(Box<super::build_controls::NewLoadout>),
+    /// Manage Loadouts, its name popup and Create Custom Loadout
+    ManageLoadouts(Box<super::loadout_popups::ManageLoadouts>),
+    LoadoutName(Box<super::loadout_popups::LoadoutName>),
+    CustomLoadout(Box<super::loadout_popups::CustomLoadout>),
     SpectreLibrary(Box<super::spectre_library::SpectreLibrary>),
     /// Back with unsaved changes: `OpenSavePopup("LIST")`
     SaveChanges,
@@ -119,6 +122,10 @@ pub enum Deletion {
         uid: u64,
     },
     AllGroups,
+    /// The loadout at this row of the Manage Loadouts popup
+    Loadout {
+        index: usize,
+    },
     /// The set at this index of its list
     Set {
         kind: super::item_sets::SetKind,
@@ -206,7 +213,9 @@ impl<'d> TypedSession<'d> {
             Some(ItemPopup::ManageSets(m)) => {
                 name.split('.').next() == Some(m.kind_list()) || name.starts_with("sharedList")
             }
-            Some(ItemPopup::ManageSpecs(_)) => name.split('.').next() == Some("1"),
+            Some(ItemPopup::ManageSpecs(_) | ItemPopup::ManageLoadouts(_)) => {
+                name.split('.').next() == Some("1")
+            }
             Some(ItemPopup::SpectreLibrary(_)) => {
                 name.starts_with("list") || name.starts_with("source")
             }
@@ -242,6 +251,20 @@ impl<'d> TypedSession<'d> {
                 .position(|x| matches!(x, ItemPopup::ManageSpecs(_)))
             {
                 self.editor.popups[i] = ItemPopup::ManageSpecs(p);
+            }
+            self.refresh_item_popups();
+            return r.map(|_| json!([]));
+        }
+        if let Some(ItemPopup::ManageLoadouts(p)) = self.editor.popups.first() {
+            let mut p = p.clone();
+            let r = self.manage_loadouts_control(&mut p, name, req);
+            if let Some(i) = self
+                .editor
+                .popups
+                .iter()
+                .position(|x| matches!(x, ItemPopup::ManageLoadouts(_)))
+            {
+                self.editor.popups[i] = ItemPopup::ManageLoadouts(p);
             }
             self.refresh_item_popups();
             return r.map(|_| json!([]));
@@ -295,10 +318,17 @@ impl<'d> TypedSession<'d> {
             self.refresh_item_popups();
             return r.map(|_| json!([]));
         }
-        if let Some(ItemPopup::NewLoadout(p)) = self.editor.popups.first() {
+        if let Some(ItemPopup::LoadoutName(p)) = self.editor.popups.first() {
             let mut p = p.clone();
-            let r = self.new_loadout_control(&mut p, name, req);
-            self.editor.popups[0] = ItemPopup::NewLoadout(p);
+            let r = self.loadout_name_control(&mut p, name, req);
+            self.editor.popups[0] = ItemPopup::LoadoutName(p);
+            self.refresh_item_popups();
+            return r.map(|_| json!([]));
+        }
+        if let Some(ItemPopup::CustomLoadout(p)) = self.editor.popups.first() {
+            let mut p = p.clone();
+            let r = self.custom_loadout_control(&mut p, name, req);
+            self.editor.popups[0] = ItemPopup::CustomLoadout(p);
             self.refresh_item_popups();
             return r.map(|_| json!([]));
         }
@@ -450,8 +480,10 @@ impl<'d> TypedSession<'d> {
                 self.rename_spec_cancel(&p);
                 self.close_item_popup();
             }
-            (ItemPopup::RenameSet(p), "cancel") => {
-                self.rename_set_cancel(&p);
+            (
+                ItemPopup::RenameSet(_) | ItemPopup::LoadoutName(_) | ItemPopup::CustomLoadout(_),
+                "cancel",
+            ) => {
                 self.close_item_popup();
             }
             (ItemPopup::ResetTree, "reset") => {
@@ -564,9 +596,18 @@ impl<'d> TypedSession<'d> {
                 self.spectre_library_save(&p)?;
                 self.close_item_popup();
             }
-            (ItemPopup::NewLoadout(p), "save") => {
-                // The sets added, then `main:ClosePopup()`
-                self.new_loadout_save(&p)?;
+            (ItemPopup::ManageLoadouts(_), "2") => {
+                // The unnamed Done: the drop-down back on the active loadout
+                self.close_item_popup();
+                self.select_loadout(self.loadout.active as f64 + 1.0)?;
+            }
+            (ItemPopup::LoadoutName(p), "save") => {
+                // The change, then `main:ClosePopup()`
+                self.loadout_name_save(&p)?;
+                self.close_item_popup();
+            }
+            (ItemPopup::CustomLoadout(p), "save") => {
+                self.custom_loadout_save(&p)?;
                 self.close_item_popup();
             }
             (ItemPopup::ImportTree(mut p), "import") => {
@@ -580,7 +621,6 @@ impl<'d> TypedSession<'d> {
             (ItemPopup::RenameSet(p), "save") => {
                 // `main:ClosePopup()` after the changes
                 self.rename_set_save(&p)?;
-                self.sync_loadouts_and_rebuild()?;
                 self.close_item_popup();
             }
             (ItemPopup::Confirm { action, .. }, "confirm") => {
@@ -735,7 +775,9 @@ impl<'d> TypedSession<'d> {
             ItemPopup::RenameShared(p) => self.describe_rename_shared(p),
             ItemPopup::RenameSpec(p) => self.describe_rename_spec(p),
             ItemPopup::ImportTree(p) => self.describe_import_tree(p),
-            ItemPopup::NewLoadout(p) => self.describe_new_loadout(p),
+            ItemPopup::ManageLoadouts(p) => self.describe_manage_loadouts(p),
+            ItemPopup::LoadoutName(p) => self.describe_loadout_name(p),
+            ItemPopup::CustomLoadout(p) => self.describe_custom_loadout(p),
             ItemPopup::SpectreLibrary(p) => self.describe_spectre_library(p),
             ItemPopup::SaveChanges => json!({
                 "title": "Save Changes",

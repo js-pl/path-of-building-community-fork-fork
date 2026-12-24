@@ -251,12 +251,7 @@ impl<'d> TypedSession<'d> {
     /// A decoded spec added to the list: `SetActiveSpec(#specList)`,
     /// `spec:AddUndoState()`, a rebuild
     fn add_imported_spec(&mut self, spec: PassiveSpec<'d>, title: &str) -> Result<()> {
-        if self.other_specs.is_empty() {
-            // The list held the active spec alone
-            self.other_specs.push(None);
-        }
-        self.other_specs.push(Some(Arc::new(spec)));
-        self.specs.1.push(title.to_string());
+        self.push_spec(Arc::new(spec), title);
         let n = self.other_specs.len();
         self.select_tree_spec(n as f64)?;
         self.add_undo_state();

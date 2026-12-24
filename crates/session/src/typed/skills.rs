@@ -387,14 +387,21 @@ impl TypedSession<'_> {
 
     /// `selectSkillSet`
     pub fn select_skill_set(&mut self, id: Option<f64>) -> Result<J> {
+        self.deferred(|s| {
+            s.activate_skill_set(id)?;
+            s.sync_loadouts()
+        })?;
+        Ok(json!([]))
+    }
+
+    /// `SetActiveSkillSet(id, true)`: the set, or the active one again
+    pub(super) fn activate_skill_set(&mut self, id: Option<f64>) -> Result<()> {
         let data = &self.data.game.skills;
         let tab = self.build.skills.as_mut().ok_or("no skills tab")?;
         let id = id.unwrap_or(tab.active_skill_set_id);
         tab.set_active_skill_set(id, data);
         self.reset_display_group();
-        self.sync_loadouts()?;
-        self.rebuild()?;
-        Ok(json!([]))
+        self.rebuild()
     }
 }
 

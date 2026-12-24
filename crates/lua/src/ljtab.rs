@@ -609,6 +609,11 @@ impl<V> LjMap<V> {
         *self.0.slot(NKey::int(k as i64), Objs::default()) = None;
     }
 
+    /// `#t`: a border, which with holes depends on the table's history
+    pub fn border(&self) -> u32 {
+        self.0.border() as u32
+    }
+
     /// Removes every entry, keeping the layout (`wipeTable`).
     pub fn clear(&mut self) {
         self.0.clear_values();

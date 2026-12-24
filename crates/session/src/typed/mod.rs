@@ -31,6 +31,7 @@ mod item_tooltip;
 mod items;
 mod items_tab_controls;
 mod list_order;
+mod loadout_popups;
 mod loadouts;
 mod mod_browser;
 mod node_tooltip;
@@ -296,10 +297,13 @@ pub struct TypedSession<'d> {
     view_mode: String,
     /// Whether the Calcs tab's `showMinion` input was set
     show_minion_set: bool,
-    /// The tree tab's specs; the active one is the build's (`None` here)
+    /// The tree tab's specs; the build's is `None` here: the active one,
+    /// but where upstream loses track of it (`spec_position`)
     other_specs: Vec<Option<std::sync::Arc<engine::spec::PassiveSpec<'d>>>>,
     /// `ItemsTab.items` as upstream's table: its ids in `pairs` order
     item_keys: lua::ljtab::LjMap<()>,
+    /// The item, skill and config sets' ids as upstream's tables hold them
+    set_keys: [lua::ljtab::LjMap<()>; 3],
     /// Items added since the slots' lists were last populated, which
     /// those lists (`slot.items`) do not offer yet
     unlisted_items: Vec<f64>,
@@ -377,6 +381,7 @@ impl<'d> TypedSession<'d> {
             show_minion_set: false,
             other_specs: Vec::new(),
             item_keys: Default::default(),
+            set_keys: Default::default(),
             unlisted_items: Vec::new(),
             shared: Some(Default::default()),
             shared_sel: Default::default(),
@@ -423,6 +428,7 @@ impl<'d> TypedSession<'d> {
         for id in &s.build.items.item_order_list {
             s.item_keys.insert(*id as u32, ());
         }
+        s.load_set_keys();
         s.update_display_labels();
         s.estimate_progress()?;
         s.refresh_controls()?;
