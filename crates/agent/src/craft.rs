@@ -127,8 +127,8 @@ fn notable<'t>(tree: &'t PassiveTree, r: &J) -> R<&'t Node> {
 }
 
 /// The notable an enchantment line allocates (or grows, on a Putrid
-/// Seed), if it is an anoint: its
-/// name as the game has it, so the item's own text is never quoted
+/// Seed), if it is an anoint: its name as the game has it, so the item's
+/// own text is never quoted
 fn anointed<'t>(tree: &'t PassiveTree, line: &str) -> Option<&'t Node> {
     let name = line
         .strip_prefix("Allocates ")
