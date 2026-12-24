@@ -1,5 +1,5 @@
 # The default agent container (docs/agent.md, "The default container"):
-# two images from one file, built by `pob agent` (`--target proxy` and
+# two images from one file, built by `pob agent` with Podman or Docker (`--target proxy` and
 # `--target agent`) from the build context it writes: this file, `allow/`
 # and `proxy/` (crates/proxy's source).
 #
@@ -23,8 +23,11 @@ COPY allow/ /etc/pob-proxy/
 USER 65534:65534
 ENTRYPOINT ["/usr/local/bin/pob-proxy"]
 
-# The harnesses, as the image's non-root user `node` (uid 1000)
+# The harnesses, as the image's non-root user `node` (uid 1000; with Docker
+# another, crates/cli/src/container.rs says why)
 FROM ${NODE_IMAGE} AS agent
+ARG NODE_UID=1000
+RUN [ "$NODE_UID" = 1000 ] || { groupmod -g "$NODE_UID" node && usermod -u "$NODE_UID" node; }
 ARG CLAUDE_CODE_VERSION=2.1.330
 ARG CODEX_VERSION=0.171.0
 RUN apt-get update && apt-get install -y --no-install-recommends \

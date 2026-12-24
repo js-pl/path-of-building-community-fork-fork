@@ -37,7 +37,7 @@ See `docs/design.md` before making architectural decisions.
     importer runs upstream's data files with)
   - `equivalence` (tests against the oracle), `testkit` (sharded test runs)
 - `container/` holds the default agent container `pob agent` builds (the
-  Containerfile, the harnesses' allowlists) and its Podman smoke tests
+  Containerfile, the harnesses' allowlists) and its smoke tests (Podman, Docker)
 - `upstream/PathOfBuilding` is upstream PoB Community as a submodule, pinned to a commit on upstream `dev`; never edit it
 - `docs/` holds design decisions; `docs/drop-translation.md` records how
   the translation of upstream's program was removed
