@@ -69,10 +69,25 @@ pub fn endpoint_url() -> String {
     format!("http://pob-proxy:{ROUTE_PORT}{}", host::http::PATH)
 }
 
-/// The defaults the container runs with (docs/agent.md)
-pub const MEMORY: &str = "4g";
-pub const CPUS: &str = "2";
-pub const PIDS: &str = "512";
+/// The limits the agent container runs with (docs/agent.md): 4 GB, 2 CPUs
+/// and 512 processes, unless the settings say otherwise
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub memory: String,
+    pub cpus: String,
+    pub pids: String,
+}
+
+impl Limits {
+    pub fn new(s: &settings::AgentSettings) -> Limits {
+        let or = |v: &str, default: &str| if v.is_empty() { default } else { v }.to_string();
+        Limits {
+            memory: or(&s.memory, "4g"),
+            cpus: or(&s.cpus, "2"),
+            pids: or(&s.pids, "512"),
+        }
+    }
+}
 
 /// What runs the containers
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -652,6 +667,7 @@ pub fn agent_args(
     image: &str,
     proxy_ip: &str,
     tty: bool,
+    limits: &Limits,
     command: &[String],
 ) -> Vec<String> {
     let mut v: Vec<String> = vec!["run".into(), "--rm".into(), "-i".into()];
@@ -686,11 +702,11 @@ pub fn agent_args(
             "-v",
             &format!("{}:/work", n.scratch),
             "--memory",
-            MEMORY,
+            &limits.memory,
             "--cpus",
-            CPUS,
+            &limits.cpus,
             "--pids-limit",
-            PIDS,
+            &limits.pids,
         ]
         .map(String::from),
     );
@@ -863,12 +879,14 @@ mod tests {
         assert!(p.contains("--route 0.0.0.0:8731=unix:/run/pob/mcp.sock"));
         assert!(p.contains("--network pob-agent-42 "));
 
+        let limits = Limits::new(&Default::default());
         let a = agent_args(
             Engine::Podman,
             &n,
             "pob-agent:t",
             "10.89.0.2",
             true,
+            &limits,
             &["claude".into()],
         );
         let s = a.join(" ");
@@ -1033,7 +1051,8 @@ mod tests {
     #[test]
     fn docker_run_arguments() {
         let n = Names::new(Harness::Claude, "42");
-        let agent = |e| agent_args(e, &n, "i", "172.18.0.1", true, &["claude".into()]);
+        let limits = Limits::new(&Default::default());
+        let agent = |e| agent_args(e, &n, "i", "172.18.0.1", true, &limits, &["claude".into()]);
         let proxy = |e| {
             let dir = Some("/run/user/1000/pob-agent-42");
             proxy_args(e, &n, "i", Harness::Claude, &Route::Unix, 0, dir, &[])
@@ -1075,6 +1094,26 @@ mod tests {
                 assert!(!a[i + 1].starts_with('/'), "{}", a[i + 1]);
             }
         }
+    }
+
+    /// The settings change the limits alone, and one left out keeps its
+    /// default
+    #[test]
+    fn limits_from_the_settings() {
+        let mut s = settings::Settings::default();
+        s.set("agent.memory", "8g").unwrap();
+        s.set("agent.pids", "1024").unwrap();
+        let n = Names::new(Harness::Codex, "42");
+        let args = |l: &Limits| agent_args(Engine::Podman, &n, "i", "10.89.0.2", false, l, &[]);
+        let changed = args(&Limits::new(&s.agent)).join(" ");
+        assert_eq!(
+            changed,
+            args(&Limits::new(&Default::default()))
+                .join(" ")
+                .replace("--memory 4g", "--memory 8g")
+                .replace("--pids-limit 512", "--pids-limit 1024")
+        );
+        assert!(changed.contains("--memory 8g --cpus 2 --pids-limit 1024"));
     }
 
     #[test]

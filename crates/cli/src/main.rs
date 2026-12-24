@@ -67,7 +67,9 @@
 //!                             images, starts the proxy; --no-container runs the harness
 //!                             here with `pob mcp`, unsandboxed; --clean moves its agent
 //!                             directory to the trash when it ends; --exec runs the command
-//!                             after `--` in the container instead of the harness
+//!                             after `--` in the container instead of the harness; the
+//!                             settings have defaults for the engine, more hosts to
+//!                             allow and the container's limits
 
 #[cfg(not(target_arch = "wasm32"))]
 #[global_allocator]
@@ -1542,8 +1544,26 @@ fn agent_cmd(args: &[String]) {
         std::process::exit(status.code().unwrap_or(1));
     }
 
-    let want = container::Engine::parse(flag(&flags, "--engine").unwrap_or("auto"))
+    // The user's defaults; the command line goes before them
+    let (settings_path, settings) = load_settings();
+    let defaults = settings.agent;
+    if let Err(e) = defaults.check() {
+        die(format!("pob agent: {}: {e}", settings_path.display()));
+    }
+    let want = container::Engine::parse(flag(&flags, "--engine").unwrap_or(&defaults.engine))
         .unwrap_or_else(|e| die(format!("pob agent: --engine {e}")));
+    let mut allow = defaults.allow.clone();
+    for (_, h) in flags.iter().filter(|(f, _)| *f == "--allow") {
+        settings::check_host(h).unwrap_or_else(|e| die(format!("pob agent: --allow {e}")));
+        allow.push(h.to_string());
+    }
+    // Never wider than usual without a word
+    if !defaults.allow.is_empty() {
+        eprintln!(
+            "pob agent: the settings also allow {}",
+            defaults.allow.join(", ")
+        );
+    }
     let (engine, program, route) =
         find_engine(want).unwrap_or_else(|e| die(format!("pob agent: {e}")));
 
@@ -1694,11 +1714,6 @@ fn agent_cmd(args: &[String]) {
             step(container::relay_args(&names, &proxy_image, endpoint))?;
         }
         step(engine.network_args(&names.network))?;
-        let allow: Vec<String> = flags
-            .iter()
-            .filter(|(f, _)| *f == "--allow")
-            .map(|(_, v)| v.to_string())
-            .collect();
         let dir_s = route_dir.as_ref().map(|d| d.display().to_string());
         step(container::proxy_args(
             engine,
@@ -1744,6 +1759,7 @@ fn agent_cmd(args: &[String]) {
                 &agent_image,
                 &ip,
                 tty,
+                &container::Limits::new(&defaults),
                 &command,
             ))
             .env("POB_TOKEN", &token)

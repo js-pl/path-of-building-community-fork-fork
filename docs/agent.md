@@ -250,7 +250,9 @@ server's `instructions`, which harnesses pass on.
 
 One Podman setup, built from a Containerfile in this repository, so the
 safe way is also the easy way. Docker runs the same images where Podman
-isn't there ([below](#built-docker)). Its defaults are defensive, and each can be changed in the host's config:
+isn't there ([below](#built-docker)). Its defaults are defensive; the
+engine, the allowed hosts and the limits can be changed in the app's
+settings ([below](#built-the-containers-defaults-in-the-settings)):
 
 - **Rootless Podman**, the harness as a non-root user; all capabilities
   dropped, `no-new-privileges`, the default seccomp profile, a read-only
@@ -1185,8 +1187,6 @@ where the design above was silent:
   information for the user, and changes nothing the connection may do.
   Only connections known to be unsandboxed have it: a harness set up with
   `pob agents install` or a token may run in a sandbox of the user's own.
-- Not built yet: changing the defaults in the host's config (today they
-  are fixed, except `--allow` and `--engine`).
 
 The commands, on each platform:
 
@@ -1273,6 +1273,33 @@ What the sandbox needs, checked against Docker one by one:
   relay is Podman's alone.
 
 Docker Desktop, macOS and Windows are untested, as is rootless Docker.
+
+### Built: the container's defaults in the settings
+
+`agent.engine`, `agent.allow`, `agent.memory`, `agent.cpus` and
+`agent.pids` in the app's settings file ([settings.md](settings.md)), set
+with `pob settings <key> <value>`:
+
+- **The command line goes first:** `--engine` is used instead of
+  `agent.engine`. `--allow` adds to `agent.allow`, as both add to the
+  harness's list. The limits have no option, as nobody changes them by the
+  run.
+- **Only what a user has a reason to change.** The dropped capabilities,
+  the read-only root filesystem, the networks, the mounts and the proxy's
+  refusal of internal addresses have no setting. A limit can be another
+  number but not none (0 is refused), and an entry of `agent.allow` is a
+  host or `*.domain`, never everything.
+- **Checked when used too**, as the file may be edited by hand: `pob
+  agent` stops at a value `pob settings` would refuse.
+- **An agent in the container can't widen its own sandbox.** The settings
+  file is the user's, in their config directory, and isn't mounted in the
+  container; no verb of the agent API reads or writes it; and the web
+  app's Options dialog changes the history's settings alone, so no page
+  widens the container either. A program that runs as the user can write
+  the file, like any of the user's. That includes **a harness run with
+  `--no-container` or set up with `pob agents install`**: it isn't
+  sandboxed, and what it writes there holds for later containers. So `pob
+  agent` names the hosts the settings add at every start.
 
 ### Evaluating
 
@@ -1846,7 +1873,7 @@ starts: read GGG's developer docs and terms from the source.
   host's own services) and
   `container/smoke-agent.sh` (`pob agent --exec` end to end: MCP through
   the route with the token, another token refused, no host files, the
-  token revoked after), both on CI's `container` job, with Ubuntu's rootless
+  token revoked after, a host and a limit from the settings), both on CI's `container` job, with Ubuntu's rootless
   Podman and with its Docker (`ENGINE=docker`). The proxy's allowlist, CONNECT parsing and route have unit
   tests (`crates/proxy`), as do `pob agent`'s arguments for both engines,
   the choice of the engine, the checks of a Docker, harness configs,
