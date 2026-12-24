@@ -33,6 +33,7 @@ mod items_tab_controls;
 mod list_order;
 mod loadouts;
 mod mod_browser;
+mod node_power;
 mod node_tooltip;
 mod notes;
 mod party;
@@ -348,6 +349,8 @@ pub struct TypedSession<'d> {
     item_db_lists: [item_db_list::DbList; 2],
     /// `itemsTab.controls.selectDB`: the list shown, 1 uniques, 2 rares
     select_db: usize,
+    /// The node power search `nodePowerStart` started
+    power_run: Option<std::sync::Arc<node_power::PowerRun<'d>>>,
 }
 
 impl<'d> TypedSession<'d> {
@@ -400,6 +403,7 @@ impl<'d> TypedSession<'d> {
             editor: Default::default(),
             item_db_lists: Default::default(),
             select_db: 1,
+            power_run: None,
             root,
         };
         // `ConfigTab:Load` shows the loaded set
@@ -607,72 +611,6 @@ impl<'d> TypedSession<'d> {
             self.other_specs.push(Some(std::sync::Arc::new(spec)));
         }
         Ok(())
-    }
-
-    /// `nodePower`: `CalcsTab:PowerBuilder` with the tree tab's power stat
-    /// of this index (1-based), as the heat map shows it
-    /// `nodePower`: the powers `CalcsTab:PowerBuilder()` leaves on the
-    /// spec's nodes and in `powerMax`, and on the cluster notables
-    /// `cluster` names (by id) when given
-    pub fn node_power(&self, index: f64, cluster: Option<Vec<u32>>) -> Result<J> {
-        use engine::power::{PowerOptions, node_power, power_stats};
-        let stat = power_stats()
-            .into_iter()
-            .filter(|s| !s.ignore_for_nodes)
-            .nth((index as usize).wrapping_sub(1));
-        let combined = stat.as_ref().is_none_or(|s| s.stat.is_none());
-        let data = self.data.calc_data();
-        let calc = engine::calculator::MiscCalculator::new(&self.build, &data)?;
-        let opts = PowerOptions {
-            stat,
-            max_depth: self.tree_tab.max_depth,
-            cluster_nodes: cluster.clone().unwrap_or_default(),
-        };
-        let p = node_power(&calc, &opts)?;
-        let opt = |v: Option<f64>| v.map_or(J::Null, num);
-        let mut nodes = Map::new();
-        for (id, n) in &p.nodes {
-            let w = &n.power;
-            if w.single_stat.is_none() && w.offence.is_none() && w.defence.is_none() {
-                continue;
-            }
-            let mut o = Map::new();
-            for (k, v) in [
-                ("single", w.single_stat),
-                ("offence", w.offence),
-                ("defence", w.defence),
-                ("path", w.path_power),
-            ] {
-                if let Some(v) = v {
-                    o.insert(k.into(), num(v));
-                }
-            }
-            nodes.insert(id.to_string(), J::Object(o));
-        }
-        let m = &p.max;
-        let max = [
-            ("single", m.single_stat),
-            ("offence", m.offence),
-            ("defence", m.defence),
-            ("offencePerPoint", m.offence_per_point),
-            ("defencePerPoint", m.defence_per_point),
-        ];
-        let max: Map<String, J> = max
-            .iter()
-            .map(|(k, v)| (k.to_string(), opt(Some(*v))))
-            .collect();
-        let mut out = json!({ "combined": combined, "max": object(max), "nodes": object(nodes) });
-        if cluster.is_some() {
-            let c: Map<String, J> = p
-                .cluster
-                .iter()
-                .filter_map(|(id, w)| {
-                    Some((id.to_string(), json!({ "single": num(w.single_stat?) })))
-                })
-                .collect();
-            out["cluster"] = object(c);
-        }
-        Ok(out)
     }
 }
 
