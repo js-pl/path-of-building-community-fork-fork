@@ -24,11 +24,17 @@ fn gem_json(g: &GemInstance) -> J {
             o.insert(k.into(), num(v));
         }
     }
+    if let (None, Some(name)) = (g.level, g.level_name) {
+        o.insert("level".into(), json!(name));
+    }
     if let Some(q) = &g.quality_id {
         o.insert("qualityId".into(), json!(q));
     }
     o.insert("enabled".into(), J::Bool(g.enabled));
-    o.insert("color".into(), json!(g.color));
+    // One a failed edit added has no colour yet
+    if !g.color.is_empty() {
+        o.insert("color".into(), json!(g.color));
+    }
     if let Some(e) = &g.err_msg {
         o.insert("error".into(), json!(e));
     }
@@ -141,6 +147,9 @@ impl TypedSession<'_> {
                     "includeInFullDPS".into(),
                     J::Bool(g.include_in_full_dps == Some(true)),
                 );
+                if let Some(s) = &g.imbued_support {
+                    o.insert("imbuedSupport".into(), json!(s));
+                }
                 o.insert(
                     "gems".into(),
                     J::Array(g.gem_list.iter().map(gem_json).collect()),
@@ -396,6 +405,16 @@ impl TypedSession<'_> {
 
     /// `SetActiveSkillSet(id, true)`: the set, or the active one again
     pub(super) fn activate_skill_set(&mut self, id: Option<f64>) -> Result<()> {
+        // Upstream's frame made the Calcs tab's calculation, which wrote its
+        // skill part to the set left here
+        let parts = self.build.skills.as_ref().is_some_and(|t| {
+            let mut gems = t.socket_group_list().iter().flat_map(|g| &g.gem_list);
+            gems.any(|g| g.skill_part.is_some() && g.skill_part_calcs.is_none())
+        });
+        if parts && self.calcs.is_none() {
+            // A failing calculation wrote nothing upstream either
+            let _ = self.calcs_output();
+        }
         let data = &self.data.game.skills;
         let tab = self.build.skills.as_mut().ok_or("no skills tab")?;
         let id = id.unwrap_or(tab.active_skill_set_id);

@@ -119,7 +119,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ),
     (
         "ui_context",
-        "what the user is looking at in the UI: the build, the tab and the node, item or socket group selected or hovered",
+        "what the user is looking at in the UI: the build, the tab and the node, item, socket group, calcs cell or config option selected or hovered",
     ),
     ("history", "the build's last versions"),
     ("changes_since", "the changes after a version"),

@@ -533,7 +533,7 @@ What remains for the full migration, in order:
    `clearInputText` leaves `actor.modDB`). `party_controls_match`
    changes them at random on party builds (about 260 edits) and compares
    the tab, sidebar, outputs, a control's tooltip and the saved file.
-   Downloading a linked build is not ported. The Tree tab's
+   The Tree tab's
    controls that open no popup are typed (`typed/tree_tab.rs`): the
    search (saved as `TreeView`'s `searchStr`; one other than the saved
    leaves the build unsaved, as `Build:OnFrame` counts
@@ -1209,28 +1209,39 @@ What the engine and the session answer `not ported: ...` for, by area
 - **Tree and jewels:** timeless jewels without their data (an unknown
   type, conqueror or devotion variant, a socket not listed or without
   nodes in radius); a tattoo on a node the tree lacks; a crucible mod off
-  the tree; tree links of versions without a link.
-- **Items:** an enchantment or anoint slot past the item's enchantments,
-  anointing without an item, an item dragged without a base, a deleted
-  item in the list, crafting with the class change popup open.
-- **Skills:** gems without a level or quality in some tooltips and
-  copies, a main skill copied from a mirage, imbued supports in some
-  states.
-- **Session controls:** controls and popup inputs not ported
-  (`control <path>`, `control popup.<name> of <popup>`), drops outside a
-  list, a few edits on groups or trees no longer in their lists, party
-  imports that are not plain PathOfBuilding builds, loadouts whose sets
-  are not numbered 1 to n.
-- **Left to the translation until it was deleted** (the shipped engine has
-  answered them `not ported` since sub-step 7; the session test leaves
-  them to the oracle through `session::Paired`): `controls` of other tabs,
-  downloading a linked build, the trade URL, Trade for these items and
-  Buy similar (network access), Militant Faith's item while a devotion
-  variant is Any, choosing a gem or an imbued support by name
-  (`GemSelectControl`), the gem slots' quality and enabled boxes'
-  tooltips, the slot after a group's last gem.
+  the tree. Upstream's data has none of these.
+- **Trade** (network access): the trade URL, Trade for these items and
+  Buy similar, with the `controls` and tooltips of their buttons.
+- **Downloading a linked build** in the session: a party link's Go starts
+  a download that never answers, as upstream's headless one. The web app
+  downloads the code itself where the site lets it: only rentry.co sends
+  `access-control-allow-origin`; pobb.in, pastebin.com, poe.ninja and
+  poedb.tw do not, so a page cannot read them and links to the raw code to
+  paste. Downloading from those needs a server between (for example a
+  route of `pob host` that fetches the sites of `BuildSiteTools.lua` only).
 - **Where upstream fails too** (`(upstream fails)`): rebuilding cluster
   subgraphs that shared an id; an enemy level without a monster accuracy.
+  Also copying a loadout to a name with a new link id, deleting one beside
+  one of an older tree, and editing the trees after selecting one that is
+  not there.
+
+What the session answers otherwise than upstream on purpose, beyond the
+buttons that leave the build (see the sidebar's above). What upstream
+answers with an error the session answers with the same one, as far as the
+edit got (`UPSTREAM_ERROR`):
+
+- `controls` leaves out labels and controls that are not there or hidden,
+  and gives no tooltip for them; the drop-downs upstream fills when it draws
+  are empty in both.
+- A gem saved without a level or quality loads; upstream's load fails.
+- A gem slot's name can be chosen after its count or quality; upstream
+  fails.
+- Sorting the anoints by a stat without an item sorts by name; upstream's
+  coroutine dies.
+- Loading a build closes the item popups; upstream's stay open and act on
+  the build it dropped.
+- Selecting a tree that is not there keeps the active one; upstream is left
+  without one.
 
 ### In `initEnv`
 

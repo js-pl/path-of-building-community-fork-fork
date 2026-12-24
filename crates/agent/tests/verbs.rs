@@ -1234,6 +1234,53 @@ fn ui_context(d: &'static TypedData) {
     assert_eq!(r["selection"]["group"], 1, "{r}");
     assert!(r["selection"]["gems"].is_array(), "{r}");
     assert!(!trusted(&r).contains(MARK), "{r}");
+    // An option of the Config tab, as `config` names it
+    let on = |a: &mut Agent<MemStore>, tab: &str, sel: J| {
+        let sel = agent::ui::selection(&sel).unwrap();
+        a.set_ui(Some(view(BuildId::user("RF"), tab, Some(sel))));
+        ok(a, &g, json!({ "verb": "ui_context" }))
+    };
+    let r = on(&mut a, "Config", json!({ "option": "enemyIsBoss" }));
+    assert_eq!(r["selection"]["option"], "enemyIsBoss", "{r}");
+    assert!(r["selection"]["choices"].is_array(), "{r}");
+    assert!(r["selection"]["value"].is_string(), "{r}");
+    assert!(r["selection"]["set"].is_boolean(), "{r}");
+    let r = on(&mut a, "Config", json!({ "option": "noSuchOption" }));
+    assert!(r["selection"]["note"].is_string(), "{r}");
+    // Every option and every cell of the Calcs tab: the author's text only
+    // under untrusted
+    let engine = |a: &mut Agent<MemStore>, cmd: &str| {
+        a.engine(&BuildId::user("RF"), &json!({ "cmd": cmd }))["ok"].clone()
+    };
+    let list = |v: &J| v.as_array().cloned().unwrap_or_default();
+    for sec in list(&engine(&mut a, "config")["sections"]) {
+        for v in list(&sec["vars"]) {
+            let r = on(&mut a, "Config", json!({ "option": v["var"] }));
+            assert_eq!(r["selection"]["option"], v["var"], "{r}");
+            assert!(!trusted(&r).contains(MARK), "{r}");
+        }
+    }
+    let mut formulas = 0;
+    for sec in list(&engine(&mut a, "calcs")["sections"]) {
+        for sub in list(&sec["subs"]) {
+            for row in list(&sub["rows"]) {
+                for c in list(&row["cells"]) {
+                    let Some(cell) = c.get("breakdown") else {
+                        continue;
+                    };
+                    let r = on(&mut a, "Calcs", json!({ "calc": cell }));
+                    let s = &r["selection"];
+                    assert!(s["value"].is_string() && s["calc"].is_string(), "{r}");
+                    assert!(!s.to_string().contains("^7"), "{r}");
+                    assert!(!trusted(&r).contains(MARK), "{r}");
+                    formulas += s["breakdown"].is_array() as usize;
+                }
+            }
+        }
+    }
+    assert!(formulas > 10, "{formulas} cells with a formula");
+    let r = on(&mut a, "Calcs", json!({ "calc": [99, 1, 1, 1] }));
+    assert_eq!(r["selection"]["calc"], J::Null, "{r}");
     // A build outside the grant: not even its name, and requests naming
     // no build stay on the grant's first
     a.set_ui(Some(view(
@@ -1264,6 +1311,16 @@ fn ui_context(d: &'static TypedData) {
     // A selection a client can't send
     assert_eq!(agent::ui::selection(&json!({ "node": "x" })), None);
     assert_eq!(agent::ui::selection(&json!({ "path": "/etc" })), None);
+    for v in [
+        json!({ "calc": [1, 2, 3] }),
+        json!({ "calc": [1, 2, 3, "x"] }),
+        json!({ "calc": 1 }),
+        json!({ "option": "a b" }),
+        json!({ "option": "" }),
+        json!({ "option": 1 }),
+    ] {
+        assert_eq!(agent::ui::selection(&v), None, "{v}");
+    }
     assert_eq!(
         agent::ui::selection(&json!({ "group": 2, "gem": 1, "x": 1 })),
         Some(json!({ "group": 2, "gem": 1 }))

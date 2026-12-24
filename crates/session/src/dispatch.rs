@@ -445,6 +445,13 @@ impl<'d> Dispatcher<'d> {
                 let req = req.clone();
                 self.edit(json, |s| s.compare_control(&req))
             }
+            "control"
+                if req["path"] == "popup.confirm"
+                    && req["click"] == true
+                    && self.typed.as_ref()?.has_class_popup() =>
+            {
+                self.edit(json, |s| s.popup_button())
+            }
             "control" => {
                 let req = req.clone();
                 self.edit(json, |s| s.control(&req))
@@ -520,7 +527,7 @@ impl<'d> Dispatcher<'d> {
                     .iter()
                     .map(|p| p.as_str())
                     .collect::<Option<_>>()?;
-                self.typed.as_ref()?.controls(&paths).map(ok)
+                view(&mut self.typed_error, self.typed.as_ref()?.controls(&paths))
             }
             "breakdown" => {
                 let cell: Vec<usize> = req["cell"]
@@ -708,34 +715,29 @@ impl<'d> Dispatcher<'d> {
                     self.typed.as_mut()?.custom_block_tooltip(&name),
                 )
             }
-            "controlTooltip"
-                if req["path"].as_str().is_some_and(|p| p.starts_with("tree."))
-                    && (req["path"] != "tree.specSelect" || req["index"].is_null()) =>
-            {
-                let name = req["path"].as_str()?["tree.".len()..].to_string();
-                view(
-                    &mut self.typed_error,
-                    self.typed.as_ref()?.tree_tooltip(&name),
-                )
+            "controlTooltip" if req["path"] == "tree.specSelect" && req["index"].is_number() => {
+                let r = (self.typed.as_ref()?).tree_spec_tooltip(req["index"].as_f64()?);
+                self.view(r)
             }
             "controlTooltip"
-                if req["path"]
-                    .as_str()
-                    .is_some_and(|p| p.starts_with("party.")) =>
+                if req["path"].as_str()?.starts_with("popup.")
+                    && self.typed.as_ref()?.has_item_popup() =>
             {
-                let name = req["path"].as_str()?["party.".len()..].to_string();
-                view(
-                    &mut self.typed_error,
-                    self.typed.as_ref()?.party_tooltip(&name),
-                )
-            }
-            "controlTooltip" if self.typed.as_ref()?.has_item_popup() => {
                 let path = req["path"].as_str()?.to_string();
                 let index = req["index"].as_f64();
                 view(
                     &mut self.typed_error,
                     self.typed.as_mut()?.item_popup_tooltip(&path, index),
                 )
+            }
+            "controlTooltip" if req["path"].as_str()?.starts_with("config.") => {
+                let var = &req["path"].as_str()?["config.".len()..];
+                let r = (self.typed.as_ref()?).config_option_tooltip(var, req["index"].as_f64());
+                self.view(r)
+            }
+            "controlTooltip" => {
+                let r = (self.typed.as_ref()?).other_tooltip(req["path"].as_str()?);
+                self.view(r)
             }
             "popupButton" => {
                 // The typed session's popups are the class change popups,
@@ -860,12 +862,16 @@ impl<'d> Dispatcher<'d> {
         f: impl FnOnce(&mut TypedSession<'d>) -> crate::typed::Result<J>,
     ) -> Option<String> {
         // What a reference replays, as the build was before
-        let replay = serde_json::from_str::<J>(json)
-            .ok()
-            .and_then(|req| self.typed.as_ref()?.reference_replay(&req));
-        let r = f(self.typed.as_mut()?);
+        let req = serde_json::from_str::<J>(json).unwrap_or_default();
+        let replay = (self.typed.as_ref()).and_then(|t| t.reference_replay(&req));
+        let typed = self.typed.as_mut()?;
+        typed.keep_groups();
+        let r = f(typed).or_else(|e| match req["cmd"] == "control" {
+            true => typed.unhandled_control(&req, e),
+            false => Err(e),
+        });
         match r {
-            // Upstream fails the same way, before changing the build
+            // Upstream fails the same way
             Err(e) if e.starts_with(UPSTREAM_ERROR) => Some(upstream_error(&e)),
             Ok(v) => {
                 if self.record_replays
@@ -901,16 +907,6 @@ impl<'d> Dispatcher<'d> {
         match session {
             Ok(mut s) => {
                 if let Some(prev) = &self.typed {
-                    if prev.has_item_popup() {
-                        // Its buttons act on the items tab it came from
-                        self.typed = None;
-                        self.shared_known = false;
-                        self.typed_error = Some(format!(
-                            "{}: a load with an item popup open",
-                            crate::typed::NOT_PORTED
-                        ));
-                        return None;
-                    }
                     s.keep_popups(prev);
                     s.keep_shared(prev);
                 } else if !self.shared_known {

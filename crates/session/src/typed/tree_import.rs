@@ -10,7 +10,7 @@
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::item_popups::ItemPopup;
-use super::{NOT_PORTED, Result, TypedSession};
+use super::{NOT_PORTED, Result, TypedSession, UPSTREAM_ERROR};
 use engine::pat;
 use engine::spec::PassiveSpec;
 use serde_json::{Value as J, json};
@@ -40,7 +40,7 @@ pub struct ExportTree {
 /// A decoding error upstream fails on as well
 fn upstream_fails(e: String) -> String {
     if e.starts_with(engine::spec::MASTERY_NODE_MISSING) {
-        format!("{NOT_PORTED}: {e} (upstream fails)")
+        format!("{UPSTREAM_ERROR}attempt to index a nil value")
     } else {
         e
     }
@@ -63,7 +63,7 @@ impl<'d> TypedSession<'d> {
             .game
             .tree_version(&spec.tree.version)
             .map(|v| v.url.clone())
-            .ok_or_else(|| format!("{NOT_PORTED}: a tree version without a link"))?;
+            .ok_or("a tree version without a link")?;
         let edit = super::save::encode_url(spec, &url);
         self.editor.popups.insert(
             0,
@@ -166,16 +166,12 @@ impl<'d> TypedSession<'d> {
         let game = &self.data.game;
         let suffix = alt.map_or_else(String::new, |a| format!("_{}", pat::gsub(&a, "-", "_")));
         if let Some(v) = version {
-            let (major, minor) = match (v[0].parse::<i64>(), v[1].parse::<i64>()) {
-                (Ok(a), Ok(b)) => (a, b),
-                _ => {
-                    return Err(format!(
-                        "{NOT_PORTED}: a tree link's version {}.{}",
-                        v[0], v[1]
-                    ));
-                }
+            // Numbers too large to format are no version either
+            let num = match (v[0].parse::<i64>(), v[1].parse::<i64>()) {
+                (Ok(major), Ok(minor)) => pat::to_number(&format!("{major}.{minor:02}")),
+                _ => None,
             };
-            let num = pat::to_number(&format!("{major}.{minor:02}")).unwrap_or(0.0);
+            let num = num.unwrap_or(0.0);
             let bound = |v: &str| game.tree_version(v).map_or(0.0, |t| t.num);
             if num >= bound(game.default_tree_version()) && num <= bound(game.latest_tree_version())
             {
@@ -215,7 +211,10 @@ impl<'d> TypedSession<'d> {
         };
         // `decodeTreeLink(treeLink, newTreeVersion)`: always a new spec
         if !self.data.game.tree_versions.contains(&version) {
-            return Err(format!("{NOT_PORTED}: a tree link of version {version}"));
+            // An alternate tree the version does not have
+            return Err(format!(
+                "{UPSTREAM_ERROR}attempt to index field 'tree' (a nil value)"
+            ));
         }
         let tree = self.data.tree(&version)?;
         let mut spec = self.new_spec(tree)?;
