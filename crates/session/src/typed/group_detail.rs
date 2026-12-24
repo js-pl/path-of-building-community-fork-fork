@@ -10,6 +10,7 @@
 //!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
+use super::group_list::{find_group, no_group};
 use super::tooltip::{Tooltip, cc, color};
 use super::{NOT_PORTED, Result, TypedSession, num};
 use engine::skills::{ExplodeSource, SocketGroup, process_socket_group};
@@ -91,20 +92,10 @@ impl<'d> TypedSession<'d> {
         PATHS.contains(&path)
     }
 
-    /// The shown group, while it is in the list
-    fn display_group_ref(&self) -> Option<&SocketGroup> {
-        let uid = self.display_group?;
-        self.groups().iter().find(|g| g.uid.0 == uid)
-    }
-
     /// `controls` of one of the controls: they show with a group;
     /// `groupSlot`'s `enabled` reads the group, which fails without one
     pub fn group_detail_json(&self, path: &str) -> Option<J> {
-        let g = self.display_group_ref();
-        if self.display_group.is_some() && g.is_none() {
-            // The group left the list; upstream still shows it
-            return None;
-        }
+        let g = self.shown_group();
         let shown = g.is_some();
         let c = &self.detail;
         let source = g.is_some_and(|g| g.source.is_some());
@@ -205,92 +196,65 @@ impl<'d> TypedSession<'d> {
     }
 
     /// `control` of one of the controls; without a group shown their
-    /// handlers fail upstream after the control changed, which is not
-    /// ported
+    /// handlers fail after the control changed
     pub fn group_detail_control(&mut self, req: &J) -> Result<J> {
         let path = req["path"].as_str().unwrap_or("");
-        let Some(uid) = self
-            .display_group
-            .filter(|_| self.display_group_ref().is_some())
-        else {
-            return Err(format!(
-                "{NOT_PORTED}: control {path} without a group shown"
-            ));
-        };
         let text = req["text"].as_str();
         let state = req["state"].as_bool();
         let sel = req["sel"].as_f64();
         let data = &self.data.game.skills;
-        let g = self
-            .build
-            .skills
-            .as_mut()
-            .and_then(|s| s.socket_group_list_mut())
-            .and_then(|l| l.iter_mut().find(|g| g.uid.0 == uid))
-            .ok_or("no group")?;
+        let detail = &mut self.detail;
+        let tab = self.build.skills.as_mut().ok_or("no skills tab")?;
+        let imbued = &mut tab.imbued_support_by_slot;
+        let g = find_group(
+            &mut tab.skill_sets,
+            tab.active_skill_set_id,
+            &mut self.kept_groups,
+            self.display_group,
+        )
+        .ok_or_else(no_group);
         match (path, text, state, sel) {
             ("skills.groupLabel", Some(t), _, _) => {
-                self.detail.label = t.to_string();
+                detail.label = t.to_string();
+                let g = g?;
                 g.label = Some(t.to_string());
                 process_socket_group(g, data);
             }
             ("skills.groupEnabled", _, Some(s), _) => {
-                self.detail.enabled = s;
-                g.enabled = s;
+                detail.enabled = s;
+                g?.enabled = s;
             }
             ("skills.includeInFullDPS", _, Some(s), _) => {
-                self.detail.full_dps = s;
-                g.include_in_full_dps = Some(s);
+                detail.full_dps = s;
+                g?.include_in_full_dps = Some(s);
             }
             ("skills.groupCount", Some(t), _, _) => {
-                self.detail.count = t.to_string();
-                g.group_count = Some(engine::pat::to_number(t).unwrap_or(1.0));
+                detail.count = t.to_string();
+                g?.group_count = Some(engine::pat::to_number(t).unwrap_or(1.0));
             }
             ("skills.groupSlot", _, _, Some(sel)) => {
                 // `SetSel`: clamped, only a change calls it
                 let sel = sel.clamp(1.0, SLOTS.len() as f64) as usize;
-                if sel == self.detail.slot_sel {
+                if sel == detail.slot_sel {
                     return Ok(json!([]));
                 }
-                self.detail.slot_sel = sel;
+                detail.slot_sel = sel;
                 let new = SLOTS[sel - 1].1.map(String::from);
-                let old = g.slot.clone();
-                g.slot = new.clone();
-                let had_imbued = g.imbued_support.is_some();
-                let map = &mut self
-                    .build
-                    .skills
-                    .as_mut()
-                    .ok_or("no skills tab")?
-                    .imbued_support_by_slot;
+                let g = g?;
+                let old = std::mem::replace(&mut g.slot, new.clone());
                 // The imbued support moves with the group, if the new slot
                 // has none
-                let old_support = old.as_ref().and_then(|o| map.get(o).cloned());
-                if let Some(support) = old_support.filter(|_| had_imbued) {
-                    match &new {
-                        Some(n) if !map.contains_key(n) => {
-                            map.insert(n.clone(), support);
+                if g.imbued_support.is_some()
+                    && let Some(old) = old
+                    && let Some(support) = imbued.get(&old).cloned()
+                {
+                    match new {
+                        Some(new) if !imbued.contains_key(&new) => {
+                            imbued.insert(new, support);
                         }
-                        _ => {
-                            let g = self
-                                .build
-                                .skills
-                                .as_mut()
-                                .and_then(|s| s.socket_group_list_mut())
-                                .and_then(|l| l.iter_mut().find(|g| g.uid.0 == uid))
-                                .ok_or("no group")?;
-                            g.imbued_support = None;
-                        }
+                        _ => g.imbued_support = None,
                     }
-                    let map = &mut self
-                        .build
-                        .skills
-                        .as_mut()
-                        .ok_or("no skills tab")?
-                        .imbued_support_by_slot;
-                    if let Some(o) = &old {
-                        map.remove(o);
-                    }
+                    imbued.remove(&old);
                 }
             }
             _ => return Err(format!("{NOT_PORTED}: control {path}")),

@@ -409,6 +409,9 @@ pub struct Item {
     pub class_requirement_mod_lines: Vec<ModLine>,
     pub buff_mod_lines: Vec<ModLine>,
     pub enchant_mod_lines: Vec<ModLine>,
+    /// Lines `#enchantModLines` counts past a hole, which `ipairs` doesn't
+    /// reach: `BuildRaw` writes them in the implicits' count alone
+    pub lost_enchant_lines: usize,
     pub scourge_mod_lines: Vec<ModLine>,
     pub implicit_mod_lines: Vec<ModLine>,
     pub explicit_mod_lines: Vec<ModLine>,
@@ -1113,6 +1116,7 @@ impl Item {
         self.class_requirement_mod_lines = vec![];
         self.buff_mod_lines = vec![];
         self.enchant_mod_lines = vec![];
+        self.lost_enchant_lines = 0;
         self.scourge_mod_lines = vec![];
         self.implicit_mod_lines = vec![];
         self.explicit_mod_lines = vec![];

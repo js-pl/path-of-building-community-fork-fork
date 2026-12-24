@@ -6,7 +6,7 @@
 
 use super::item_display::{mod_lines, mod_lines_mut, range_line_index};
 use super::item_editor::{div_val, verify_range};
-use super::{NOT_PORTED, Result, TypedSession};
+use super::{NOT_PORTED, Result, TypedSession, UPSTREAM_ERROR};
 use engine::item::{INFLUENCES, Item, Socket};
 use engine::item_tools::Range;
 use serde_json::{Value as J, json};
@@ -139,10 +139,6 @@ impl<'d> TypedSession<'d> {
             ("addDisplayItem", Act::Click) => self.add_display_item()?,
             ("removeDisplayItem", Act::Click) => self.set_display_item(None, None).map(|_| ())?,
             ("editDisplayItem", Act::Click) => {
-                if self.display_item.is_none() {
-                    // Create Custom Item from Text
-                    return unported();
-                }
                 self.edit_display_item_text()?;
                 self.refresh_item_popups();
             }
@@ -272,6 +268,7 @@ impl<'d> TypedSession<'d> {
                 self.add_custom_modifier_to_display_item()?;
                 self.refresh_item_popups();
             }
+            ("displayItemAddImplicit", Act::Click) if self.display_item.is_none() => {}
             ("displayItemAddImplicit", Act::Click) => {
                 self.add_implicit_to_display_item()?;
                 self.refresh_item_popups();
@@ -287,7 +284,7 @@ impl<'d> TypedSession<'d> {
                     item.default_socket_color,
                     at.checked_sub(1).and_then(|p| item.sockets.get(p)),
                 ) else {
-                    return unported();
+                    return Err(format!("{UPSTREAM_ERROR}attempt to index a nil value"));
                 };
                 let group = prev.group + 1.0;
                 self.reparse_display(|item| {
@@ -502,7 +499,10 @@ impl<'d> TypedSession<'d> {
             }
             (n, Act::Click) if index_of(n, "displayItemCustomModifierRemove").is_some() => {
                 let j = index_of(n, "displayItemCustomModifierRemove").unwrap();
-                let item = self.display_item.as_ref().ok_or("no item in the editor")?;
+                let item = self
+                    .display_item
+                    .as_ref()
+                    .ok_or_else(|| format!("no control {path}"))?;
                 // The line of the j-th Remove button `UpdateCustomControls` made
                 let explicit = item.explicit_mod_lines.len();
                 let mut found = None;
@@ -529,7 +529,7 @@ impl<'d> TypedSession<'d> {
                         }
                     }
                 }
-                let index = found.ok_or_else(|| format!("{NOT_PORTED}: a hidden Remove button"))?;
+                let index = found.ok_or_else(|| format!("no control {path}"))?;
                 let mut item = self.display_item.take().unwrap();
                 if index >= explicit {
                     item.crucible_mod_lines.remove(index - explicit);

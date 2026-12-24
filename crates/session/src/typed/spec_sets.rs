@@ -43,7 +43,7 @@ fn version_display(v: &str) -> String {
 }
 
 /// `PassiveSpec:CountAllocNodes()`'s points used
-fn points_used(spec: &PassiveSpec) -> usize {
+pub(super) fn points_used(spec: &PassiveSpec) -> usize {
     spec.alloc_nodes
         .iter()
         .filter(|(_, i)| {
@@ -54,8 +54,8 @@ fn points_used(spec: &PassiveSpec) -> usize {
         .count()
 }
 
-/// `curClassName`, or `curAscendClassName` but "None"
-fn class_label(spec: &PassiveSpec) -> String {
+/// `curClassName` and `curAscendClassName`
+pub(super) fn class_names(spec: &PassiveSpec) -> (String, String) {
     let class = spec
         .cur_class_id
         .and_then(|id| spec.tree.classes.iter().find(|(i, _)| *i == id))
@@ -67,9 +67,16 @@ fn class_label(spec: &PassiveSpec) -> String {
             .find(|(i, _)| *i == id && id != 0)
             .map(|(_, a)| a.name.to_string())
     });
-    ascend
-        .or_else(|| class.map(|c| c.name.to_string()))
-        .unwrap_or_default()
+    (
+        class.map(|c| c.name.to_string()).unwrap_or_default(),
+        ascend.unwrap_or_else(|| "None".into()),
+    )
+}
+
+/// `curClassName`, or `curAscendClassName` but "None"
+fn class_label(spec: &PassiveSpec) -> String {
+    let (class, ascend) = class_names(spec);
+    if ascend == "None" { class } else { ascend }
 }
 
 impl<'d> TypedSession<'d> {

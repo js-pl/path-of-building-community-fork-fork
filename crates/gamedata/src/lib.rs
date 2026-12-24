@@ -240,7 +240,11 @@ impl Source {
 
     /// The options of the Configuration tab as its controls show them
     pub fn config_vars(&self) -> Result<Vec<engine::config_tab::ConfigVar>> {
-        Ok(engine::config_tab::config_vars(&self.config_options()?))
+        let data = Value::Table(self.data.clone());
+        Ok(engine::config_tab::config_vars(
+            &self.config_options()?,
+            &data,
+        ))
     }
 
     /// `Modules/ConfigOptions.lua`'s `varList`

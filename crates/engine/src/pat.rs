@@ -4,7 +4,7 @@
 //! patterns, so the results are upstream's.
 
 use lua::Value;
-use lua::pattern::{self, Repl};
+use lua::pattern::{self, PatternError, Repl};
 
 fn text(v: &Value) -> String {
     match v {
@@ -14,8 +14,13 @@ fn text(v: &Value) -> String {
     }
 }
 
-fn bad(p: &str) -> impl Fn(pattern::PatternError) -> String + '_ {
-    move |e| format!("bad pattern {p:?}: {e:?}")
+fn bad(p: &str) -> impl Fn(PatternError) -> String + '_ {
+    move |e| match e {
+        // As Lua words what a user can type
+        PatternError::MalformedEnd => "malformed pattern (ends with '%')".into(),
+        PatternError::MissingBracket => "malformed pattern (missing ']')".into(),
+        e => format!("bad pattern {p:?}: {e:?}"),
+    }
 }
 
 /// `s:find(p)`: the 0-based byte range of the first match.

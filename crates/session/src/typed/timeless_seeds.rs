@@ -898,7 +898,8 @@ const DEVOTION_VARIANTS: [(&str, &str); 16] = [
 impl<'d> TypedSession<'d> {
     /// `GetJewelItem(data)` of a results row: its text, and Militant
     /// Faith's alternate variants
-    fn timeless_jewel_text(&self, row: usize) -> Result<(String, Option<(usize, usize)>)> {
+    fn timeless_jewel_text(&mut self, row: usize) -> Result<(String, Option<(usize, usize)>)> {
+        let random = &mut self.random;
         let td = &self.tree_tab.timeless;
         let r = td.results.get(row - 1).ok_or("no row")?;
         let sh = td
@@ -938,15 +939,13 @@ impl<'d> TypedSession<'d> {
         let mut alt = None;
         if sh.jewel == 4 {
             let id = |i: usize| DEVOTION_IDS.get(sh.devotion[i].wrapping_sub(1)).copied();
-            let pick = |i: usize, stored: Option<usize>| match id(i) {
-                Some(v) if v != 1 => Some(v),
-                _ => stored,
+            // Any variant: the one the row got before, else a random one
+            let mut pick = |i: usize, stored: Option<usize>| match id(i) {
+                Some(v) if v != 1 => v,
+                _ => stored.unwrap_or_else(|| random.range(2, 17)),
             };
-            let (a1, a2) = match (pick(0, r.alt.map(|a| a.0)), pick(1, r.alt.map(|a| a.1))) {
-                (Some(a1), Some(a2)) => (a1, a2),
-                // A random devotion variant
-                _ => return Err(unported("Militant Faith with any devotion variant")),
-            };
+            let a1 = pick(0, r.alt.map(|a| a.0));
+            let a2 = pick(1, r.alt.map(|a| a.1));
             let a1 = if a1 == a2 { a1 % 16 + 2 } else { a1 };
             alt = Some((a1, a2));
             text.push_str("Has Alt Variant: true\nHas Alt Variant Two: true\n");

@@ -758,7 +758,7 @@ impl<'d> TypedSession<'d> {
             Deletion::AllItems => self.delete_all_items(),
             Deletion::Set { kind, index, id } => self.confirm_delete_set(*kind, *index, *id),
             Deletion::Loadout { index } => self.confirm_delete_loadout(*index),
-            Deletion::Group { index, uid } => self.remove_group_at(*index, *uid, true),
+            Deletion::Group { index, uid } => self.remove_group_at(*index, *uid),
             Deletion::AllGroups => self.remove_all_groups(),
             Deletion::SharedItem { index } => self.confirm_delete_shared(*index, false),
             Deletion::SharedSet { index } => self.confirm_delete_shared(*index, true),
