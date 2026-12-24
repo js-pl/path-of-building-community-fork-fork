@@ -27,6 +27,7 @@ export type TabProps = {
   setControl: SetControl;
   rev: number;
   state: State;
+  openTab: (tab: Tab) => void;
 };
 
 const baseTabs = ["Import/Export", "Tree", "Skills", "Items", "Calcs", "Config", "Notes", "Party"] as const;
@@ -136,7 +137,7 @@ export function App() {
       </div>
     );
   }
-  const props: TabProps = { act, setControl, rev, state };
+  const props: TabProps = { act, setControl, rev, state, openTab: pickTab };
   return (
     <div class="app">
       <header class="topbar">

@@ -17,7 +17,9 @@
 //!
 //! On connecting, a client is sent `{"event": "hello", ...}` with the
 //! build it shows. `loadXml`, `loadCode` and `newBuild` open a new build
-//! (nothing replaces a build), and the client is sent `{"event": "open"}`.
+//! (they never replace one), and the client is sent `{"event": "open"}`.
+//! The host request `import` (`code` or `xml`) replaces the build shown,
+//! as one step on top of its history.
 
 use crate::FsStore;
 use crate::control::Call;
@@ -487,6 +489,13 @@ impl<'d> Host<'d> {
             "restore" => {
                 let v = req["version"].as_str().ok_or("restore names a version")?;
                 let a = self.agent.restore_by_user(&build, v);
+                if let Some(e) = a.get("error") {
+                    return Err(e.as_str().unwrap_or_default().to_string());
+                }
+                a["ok"].clone()
+            }
+            "import" => {
+                let a = self.agent.import_by_user(&build, req);
                 if let Some(e) = a.get("error") {
                     return Err(e.as_str().unwrap_or_default().to_string());
                 }
