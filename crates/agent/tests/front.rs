@@ -616,11 +616,59 @@ fn keystone_constraints(d: &'static TypedData) {
     }
 }
 
+/// The immunity constraints, checked on `eval`'s rows and against the
+/// engine's output
+fn immunity_constraints(d: &'static TypedData) {
+    let mut a = agent(d, corpus(BUILD));
+    let g = grant();
+    let boots = |l: &str| json!({ "verb": "add_item", "slot": "Boots", "text": format!("Rarity: RARE\nNew Item\nIron Greaves\nImplicits: 0\n{l}") });
+    let mut eval = |variants: J, constraints: J| {
+        ok(
+            &mut a,
+            &g,
+            json!({ "verb": "eval", "variants": variants, "constraints": constraints }),
+        )
+    };
+    let change = boots("100% chance to Avoid being Shocked");
+    assert_eq!(applied(d, &json!([change]))["ShockAvoidChance"], 100.0);
+    let r = eval(
+        json!([[change], [boots("60% chance to Avoid being Shocked")]]),
+        json!([{ "immune": "shock" }]),
+    );
+    let rows = r["rows"].as_array().unwrap();
+    assert!(rows[0].get("breaks").is_none(), "{r}");
+    assert_eq!(rows[0]["variant"], 1, "{r}");
+    assert_eq!(rows[1]["breaks"][0], "not immune to Shock: 60% to avoid it");
+    // One the build has is lost with the item that gave it
+    ok(&mut a, &g, change);
+    let r = ok(
+        &mut a,
+        &g,
+        json!({
+            "verb": "eval", "constraints": ["immunities"],
+            "variants": [[boots("+50 to maximum Life")], [{ "verb": "set_level", "level": 90 }]],
+        }),
+    );
+    let broken: Vec<&J> = r["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r.get("breaks"))
+        .collect();
+    assert_eq!(broken, [&json!(["no longer immune to Shock"])], "{r}");
+    let r = a.call(
+        &g,
+        &json!({ "verb": "eval", "variants": [[]], "constraints": [{ "immune": "Taxes" }] }),
+    );
+    assert!(r["error"].as_str().unwrap().contains("no immunity"), "{r}");
+}
+
 #[test]
 fn respec() {
     let d = data();
     respec_swaps(d);
     keystone_constraints(d);
+    immunity_constraints(d);
 }
 
 #[test]
