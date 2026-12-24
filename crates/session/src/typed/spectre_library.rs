@@ -257,8 +257,8 @@ impl<'d> TypedSession<'d> {
         let armour = m.num("armour").unwrap_or(1.0) * base("monsterArmourTable");
         let evasion = m.num("evasion").unwrap_or(1.0) * base("monsterEvasionTable");
         let last_mod = |name: &str| {
-            let mods = m.mod_list.iter().filter(|x| x.name.as_str() == name);
-            mods.last().and_then(|x| x.value.as_number()).unwrap_or(0.0)
+            let last = m.mod_list.iter().rfind(|x| x.name.as_str() == name);
+            last.and_then(|x| x.value.as_number()).unwrap_or(0.0)
         };
         let resist = |c: &str, k: &str| format!("{}{}", cc(c), n(num_of(k)));
         let resists = [

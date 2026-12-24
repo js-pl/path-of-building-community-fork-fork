@@ -2812,15 +2812,13 @@ fn drive_popups(
                 inputs.push(json!({"class": "PopupButton", "name": b}));
             }
             // Import Tree, Export Tree and Done, or Done alone, have no name
-            let unnamed = match title.as_str() {
-                "Manage Passive Trees" => 2..=4,
-                "Manage Loadouts" => 2..=2,
-                _ => 1..=0,
+            let unnamed: &[usize] = match title.as_str() {
+                "Manage Passive Trees" => &[2, 3, 4],
+                "Manage Loadouts" => &[2],
+                _ => &[],
             };
-            {
-                for k in unnamed {
-                    inputs.push(json!({"class": "ButtonControl", "path": format!("popup.{k}")}));
-                }
+            for k in unnamed {
+                inputs.push(json!({"class": "ButtonControl", "path": format!("popup.{k}")}));
             }
             if inputs.is_empty() {
                 continue;
@@ -5126,6 +5124,12 @@ fn items_dropped_on_slots_and_minion_sets() {
         &mut out,
     );
     step(&mut d, json!({"cmd": "closePopup"}), &mut out);
+    // Back from the new set, which is active, to the weapon's
+    step(
+        &mut d,
+        json!({"cmd": "control", "path": "items.setSelect", "sel": 1}),
+        &mut out,
+    );
     let skills = answer(d.request(r#"{"cmd":"skills"}"#), "skills");
     let group = skills["ok"]["groups"]
         .as_array()
@@ -6886,12 +6890,22 @@ fn skills_gem_select_match() {
         }
         diff(&t, &tr, &format!("{id} {r}"), &mut out);
         check(&mut d, "gem list", &mut out);
+        let before = out.len();
         for r in [
             c(&name(3), json!({"text": "support"})),
             c(&name(3), json!({"text": "a"})),
         ] {
             step(&mut d, r, &mut out);
         }
+        // Neither text is a gem's name: the slot's gem changes without a
+        // calculation, and the last outputs' requirements hold the gem
+        // itself, by its new name in the oracle
+        let names = out.split_off(before);
+        out.extend(names.into_iter().filter(|l| {
+            !["Str", "Dex", "Int"]
+                .iter()
+                .any(|a| l.contains(&format!("outputs.ok.player.Req{a}Item.sourceGem.$gem:")))
+        }));
         compare_saves_with(&mut d, &id, &mut out, without_support_skill_parts);
     }
     let expected: Vec<String> = UPSTREAM_GEM_LIST_FAILS
