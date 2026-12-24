@@ -8,6 +8,8 @@ import type { Breakdown, Calcs, Control } from "../engine/types";
 import { ColorText } from "./ColorText";
 import { ControlView } from "./Control";
 import { pressable } from "./keys";
+import { Answer } from "./Field";
+import { Loading, useLoad } from "./load";
 
 type Section = Calcs["sections"][number];
 
@@ -16,8 +18,6 @@ type Section = Calcs["sections"][number];
 const isWide = (s: Section) => s.subs.some((u) => u.rows.some((r) => r.cells.length > 3 || r.cells.some((c) => c.control)));
 
 export function CalcsTab({ rev, setControl }: TabProps) {
-  const [calcs, setCalcs] = useState<Calcs | null>(null);
-  const [controls, setControls] = useState<Record<string, Control>>({});
   const [cell, setCell] = useState<{ key: string; label: string; data: Breakdown } | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [width, setWidth] = useState(0);
@@ -25,23 +25,19 @@ export function CalcsTab({ rev, setControl }: TabProps) {
   // The open breakdown's cell, refreshed after every change
   const openCell = useRef<{ key: string; label: string; b: number[] } | null>(null);
 
-  useEffect(() => {
-    let stale = false;
-    (async () => {
-      const c = await engine.call<Calcs>("calcs");
-      const paths = c.sections.flatMap((s) => s.subs.flatMap((u) => u.rows.flatMap((r) => r.cells.filter((x) => x.control).map((x) => x.control!))));
-      const ctl = await engine.call<Record<string, Control>>("controls", { paths });
-      const o = openCell.current;
-      const data = o ? await engine.call<Breakdown>("breakdown", { cell: o.b }).catch(() => null) : null;
-      if (stale) return;
-      setControls(ctl);
-      setCalcs(c);
-      setCell(o && data ? { key: o.key, label: o.label, data } : null);
-    })();
-    return () => {
-      stale = true;
-    };
+  const loaded = useLoad(async () => {
+    const c = await engine.call<Calcs>("calcs");
+    const paths = c.sections.flatMap((s) => s.subs.flatMap((u) => u.rows.flatMap((r) => r.cells.filter((x) => x.control).map((x) => x.control!))));
+    const ctl = await engine.call<Record<string, Control>>("controls", { paths });
+    const o = openCell.current;
+    const data = o ? await engine.call<Breakdown>("breakdown", { cell: o.b }).catch(() => null) : null;
+    return { calcs: c, controls: ctl, cell: o && data ? { key: o.key, label: o.label, data } : null };
   }, [rev]);
+  const calcs = loaded.data?.calcs ?? null;
+  const controls = loaded.data?.controls ?? {};
+  useEffect(() => {
+    if (loaded.data) setCell(loaded.data.cell);
+  }, [loaded.data]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -79,19 +75,16 @@ export function CalcsTab({ rev, setControl }: TabProps) {
     return cols;
   }, [calcs, width]);
 
-  if (!calcs)
-    return (
-      <div class="tab-loading">
-        <span class="spinner" /> Loading calculations…
-      </div>
-    );
+  if (!calcs) return <Loading what="calculations" from={loaded} />;
   const open = async (key: string, label: string, b: number[]) => {
     if (cell?.key === key) {
       openCell.current = null;
       return setCell(null);
     }
     openCell.current = { key, label, b };
-    const data = await engine.call<Breakdown>("breakdown", { cell: b });
+    const data = await engine
+      .call<Breakdown>("breakdown", { cell: b })
+      .catch((e): Breakdown => ({ sections: [{ type: "text", lines: [`^1${e instanceof Error ? e.message : e}`] }] }));
     if (openCell.current?.key === key) setCell({ key, label, data });
   };
   const close = () => {
@@ -162,71 +155,73 @@ export function CalcsTab({ rev, setControl }: TabProps) {
   const above = wide.filter((si) => si < lastNarrow);
   const below = wide.filter((si) => si > lastNarrow);
   return (
-    <div class="calcs-tab">
-      {above.length ? <div class="calcs-wide">{above.map(section)}</div> : null}
-      <div class="calcs-grid" ref={grid}>
-        {columns.map((col, ci) => (
-          <div key={ci} class="calcs-col">
-            {col.map(section)}
-          </div>
-        ))}
-      </div>
-      {below.length ? <div class="calcs-wide">{below.map(section)}</div> : null}
-      {cell ? (
-        <aside class="breakdown">
-          <h3>
-            <ColorText text={cell.label} />
-            <button class="ghost" title="Close" onClick={close}>
-              ✕
-            </button>
-          </h3>
-          {cell.data.sections.length === 0 ? <p>No breakdown.</p> : null}
-          {cell.data.sections.map((s, i) =>
-            s.type === "text" ? (
-              <div key={i} class="bd-text">
-                {s.lines.map((l, j) => (
-                  <div key={j}>
-                    <ColorText text={l} />
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div key={i} class="bd-table">
-                {s.label ? (
-                  <h4>
-                    <ColorText text={s.label} />
-                  </h4>
-                ) : null}
-                <table>
-                  <thead>
-                    <tr>
-                      {s.cols.map((c) => (
-                        <th key={c.key}>{c.label}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {s.rows.map((r, j) => (
-                      <tr key={j}>
+    <Answer.Provider value={calcs}>
+      <div class="calcs-tab">
+        {above.length ? <div class="calcs-wide">{above.map(section)}</div> : null}
+        <div class="calcs-grid" ref={grid}>
+          {columns.map((col, ci) => (
+            <div key={ci} class="calcs-col">
+              {col.map(section)}
+            </div>
+          ))}
+        </div>
+        {below.length ? <div class="calcs-wide">{below.map(section)}</div> : null}
+        {cell ? (
+          <aside class="breakdown">
+            <h3>
+              <ColorText text={cell.label} />
+              <button class="ghost" title="Close" onClick={close}>
+                ✕
+              </button>
+            </h3>
+            {cell.data.sections.length === 0 ? <p>No breakdown.</p> : null}
+            {cell.data.sections.map((s, i) =>
+              s.type === "text" ? (
+                <div key={i} class="bd-text">
+                  {s.lines.map((l, j) => (
+                    <div key={j}>
+                      <ColorText text={l} />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div key={i} class="bd-table">
+                  {s.label ? (
+                    <h4>
+                      <ColorText text={s.label} />
+                    </h4>
+                  ) : null}
+                  <table>
+                    <thead>
+                      <tr>
                         {s.cols.map((c) => (
-                          <td key={c.key}>
-                            <ColorText text={r[c.key]} />
-                          </td>
+                          <th key={c.key}>{c.label}</th>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {s.footer ? (
-                  <p class="footer">
-                    <ColorText text={s.footer} />
-                  </p>
-                ) : null}
-              </div>
-            ),
-          )}
-        </aside>
-      ) : null}
-    </div>
+                    </thead>
+                    <tbody>
+                      {s.rows.map((r, j) => (
+                        <tr key={j}>
+                          {s.cols.map((c) => (
+                            <td key={c.key}>
+                              <ColorText text={r[c.key]} />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {s.footer ? (
+                    <p class="footer">
+                      <ColorText text={s.footer} />
+                    </p>
+                  ) : null}
+                </div>
+              ),
+            )}
+          </aside>
+        ) : null}
+      </div>
+    </Answer.Provider>
   );
 }

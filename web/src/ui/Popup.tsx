@@ -2,6 +2,7 @@ import type { MinionStats, Popup } from "../engine/types";
 import type { TabProps } from "../app";
 import { ColorText, stripColors } from "./ColorText";
 import { Dialog } from "./Dialog";
+import { Answer } from "./Field";
 import { ControlView } from "./Control";
 
 const MINION_STATS: [keyof MinionStats, string][] = [
@@ -48,14 +49,16 @@ export function PopupView({
           <ColorText text={l} />
         </p>
       ))}
-      {popup.controls.map((c) => (
-        <ControlView
-          key={c.path}
-          path={c.path!}
-          c={c}
-          set={(path, change) => act("control", { path, ...change })}
-        />
-      ))}
+      <Answer.Provider value={popup}>
+        {popup.controls.map((c) => (
+          <ControlView
+            key={c.path}
+            path={c.path!}
+            c={c}
+            set={(path, change) => act("control", { path, ...change })}
+          />
+        ))}
+      </Answer.Provider>
       {popup.minion ? <MinionStatsView minion={popup.minion} /> : null}
       <div class="buttons">
         {popup.buttons.map((b) => (

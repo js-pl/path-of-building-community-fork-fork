@@ -7,11 +7,21 @@ import assert from "node:assert/strict";
 
 class FakeWorker {
   static made = 0;
+  static sent = [];
   constructor() {
     FakeWorker.made++;
   }
-  postMessage() {}
+  postMessage(m) {
+    FakeWorker.sent.push(m);
+  }
 }
+
+// The engine's files: an empty wasm module, a bundle of three bytes
+const fetched = [];
+globalThis.fetch = async (url) => {
+  fetched.push(url);
+  return new Response(url.endsWith(".wasm") ? new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]) : new Uint8Array(3));
+};
 
 class FakeSocket {
   static last = null;
@@ -44,7 +54,7 @@ const { Engine, EngineError } = await import("../src/engine/client.ts");
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-test("a page of its own uses the workers", () => {
+test("a page of its own uses the workers", async () => {
   page(false);
   FakeWorker.made = 0;
   FakeSocket.last = null;
@@ -52,6 +62,15 @@ test("a page of its own uses the workers", () => {
   assert.equal(e.hosted, null);
   assert.equal(FakeWorker.made, 2);
   assert.equal(FakeSocket.last, null);
+  // Loaded once for both, sent before the first request
+  e.call("state");
+  while (FakeWorker.sent.length < 3) await tick();
+  assert.deepEqual(fetched.sort(), ["http://127.0.0.1:8730/data/core.bin", "http://127.0.0.1:8730/engine.wasm"]);
+  const [a, b, c] = FakeWorker.sent;
+  assert.ok(a.init.module instanceof WebAssembly.Module);
+  assert.equal(a.init, b.init);
+  assert.equal(a.init.bundle.byteLength, 3);
+  assert.deepEqual(c, { id: 1, req: { cmd: "state" } });
 });
 
 test("a page the host served uses its WebSocket", async () => {
@@ -106,6 +125,7 @@ test("a page the host served uses its WebSocket", async () => {
   const waiting = e.call("state");
   await tick();
   ws.onclose();
+  assert.deepEqual(events.at(-1), { event: "closed" });
   await assert.rejects(waiting, EngineError);
   await assert.rejects(e.call("state"), EngineError);
 });

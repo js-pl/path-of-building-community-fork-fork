@@ -112,7 +112,18 @@ try {
   await page.locator(".agents-tab .mark-unsandboxed").waitFor({ timeout: 30_000 });
   if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "agents.png") });
   mcp.stdin.end();
-  console.log("the agents tab: a build kept, an unsandboxed connection marked");
+
+  // ... a search an agent began: its progress, and cancelled here
+  const started = ctl("front", "seconds=300", "wait=0", "candidates=200", "combine=6", "beam=60").job;
+  assert.equal(started.status, "running", JSON.stringify(started));
+  const search = page.locator(".agents-tab .jobs tr").first();
+  await search.getByText("front on RF").waitFor({ timeout: 30_000 });
+  await search.getByText("Best so far:").waitFor({ timeout: 60_000 });
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "jobs.png") });
+  await search.getByRole("button", { name: "Cancel" }).click();
+  await search.getByText("cancelled").waitFor({ timeout: 60_000 });
+  assert.equal(ctl("job", `job=${started.id}`, "wait=0").job.status, "cancelled");
+  console.log("the agents tab: a build kept, an unsandboxed connection marked, a search cancelled");
 
   // Several builds: the picker shows another build in this page, and a
   // second page shows one of its own; an edit names its build
@@ -200,6 +211,10 @@ try {
     await page.locator(".history-tab .versions tr").first().waitFor();
     await page.screenshot({ path: join(process.env.SHOTS, "history.png") });
   }
+  // The host gone: the page says so
+  host.kill();
+  await page.getByText("The connection to pob host closed.").waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Reconnect" }).waitFor();
   console.log("ok: the UI and an agent on one build on the host");
 } finally {
   await browser.close();

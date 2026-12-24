@@ -743,7 +743,9 @@ step and commit, taken by `apply` and `eval`.
   directory, or all of them, with what is left in it, to the builds'
   `trash/` (a reserved name like `agents`), which only the user empties.
   A client showing a build that moved follows it (or shows the first
-  build).
+  build). What the tab asks again on a timer (`connections`, `agents`,
+  `jobs`) doesn't make its page the one the user used last. In between,
+  the searches running ([below](#built-jobs-front-and-dominating)).
 - **Cleaning up from the command line.** `pob agents dirs` lists the agent
   directories with their builds and sizes, `pob agents clean <dir>` moves
   one to `trash/`, and `pob agents clean` all of them but those a connected
@@ -904,8 +906,9 @@ for HTTP, axum).
   none; a default address taken is a warning, an asked-for one an error).
   One endpoint, `/mcp`, a hand-rolled HTTP/1.1 server on a thread per
   connection: a POST carries one JSON-RPC message (or a batch) and is
-  answered with one JSON body, or 202 for notifications. The host sends
-  nothing of its own, so there is no SSE stream: GET is 405. `initialize`
+  answered with one JSON body, or 202 for notifications, or with an SSE
+  stream when there is progress to tell (below). The host sends nothing
+  outside an answer, so there is no stream to open with GET: it is 405. `initialize`
   makes a session (`Mcp-Session-Id`); later requests carry it, and a
   session that ended or belongs to another token is 404, a request without
   one 400; DELETE ends one. An `MCP-Protocol-Version` header the host
@@ -931,6 +934,22 @@ for HTTP, axum).
   their id (the hash's first 8 hex digits) and grant. A token missing,
   wrong or revoked is 401 with `WWW-Authenticate: Bearer`. The spec's
   OAuth flow is not served: harnesses take a static bearer header.
+- **Progress.** A tool call with a `progressToken` (`params._meta`) that
+  waits for a search job (`front`, `dominating`, `respec`, `job`,
+  `cancel`) gets a `notifications/progress` about every second before its
+  answer: `progress` is the seconds the job has run, `total` its time
+  budget (the number of evaluations isn't known ahead), and `message`
+  what it is doing, its evaluations and the best found so far. On stdio
+  they are messages before the answer. Over HTTP the answer becomes an SSE
+  stream with the first notification, the notifications and then the
+  answer its events; a call that is answered sooner, has no token, or
+  whose `Accept` has no `text/event-stream`, gets one JSON body as before.
+  The stream has no event ids: a client that lost it asks `job`. On the
+  control socket, which `pob mcp` uses, a request sent as `{"progress":
+  true, "request": {...}}` gets `{"progress": <the job's state>}` lines
+  before its answer; the hello's answer says `"progress": true` where the
+  host does this, so a `pob mcp` works with an older host too. Not yet: a
+  client's `notifications/cancelled` stops no search (`cancel` does).
 - **Off loopback.** Any `--listen` address but loopback warns that the
   token is all that guards the endpoint. Plain HTTP is served on loopback
   and on what counts as a container network: link-local addresses
@@ -1277,7 +1296,8 @@ changes as `apply` takes them.
 
 ```
 {"verb": "best", "build"?, "generator": "tree" | "tree_remove" | "masteries" | "supports"
-   | "gem_levels" | "items_remove" | "anoints" | "uniques", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
+   | "gem_levels" | "items_remove" | "anoints" | "crafts"
+   | "corruptions" | "uniques", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
  "depth"?: 3, "candidates"?: 40, "group"?, "gem"?, "slot"?}
 → {"objective", "constraints", "stats", "base", "base_breaks", "rows": [{"apply": [...],
    "changes": "label", "values", "change", "gain", "points"?, "estimate"?, "breaks"?}],
@@ -1328,8 +1348,21 @@ changes as `apply` takes them.
   Measured on 4 threads, `gen-0003`: all 459 anoints evaluated exactly in
   3.5 s, or ranked with the best 40 evaluated in 1 s; the uniques of one
   slot in about 1.5 s, of all 19 slots (5198 moves) in 13 s, which is why
-  `uniques` is no default of `front` and `dominating`. Not yet: other
-  crafts and rares.
+  `uniques` is no default of `front` and `dominating`. Not yet: rares.
+- **`crafts`** makes, on each equipped item that isn't corrupted or
+  mirrored, the bench mods it has room for (its own crafted mod counts as
+  free, since the new one replaces it), the eldritch implicits and the
+  enchantments (a helmet's of the skills the build uses), each in its
+  highest tier. Room: an item the engine's editor crafted says its
+  affixes and their groups; a pasted one's are told by its lines, each
+  counted as a mod, an unknown one as a prefix and a suffix, so room is
+  rather missed than made up. Which implicit or lab enchantment comes is
+  chance in game, and the answer says so. **`corruptions`** is apart,
+  since a corruption is a gamble that can ruin the item. The mods that
+  need the item rolled again (essences, fossils, veiled) are no moves on
+  an item; `craft` still takes them. On `gen-0003` all slots' crafts take
+  4.4 s, one slot's under 2 s. A front combines one craft per source on
+  an item, and none with a corruption or a replacement of it.
 - **`uniques`** makes the templates the unique list shows by default (not
   those that no longer drop) whose level and attribute requirements the
   character meets now; the `requirements` constraint checks the build as
@@ -1485,8 +1518,15 @@ changes as `apply` takes them.
   now stays allocated) and `{"keystone": name}` (allocated), for every
   verb that takes constraints; each outcome now carries its allocated
   nodes and keystones.
-- Not yet: MCP progress notifications (the HTTP endpoint has no SSE
-  stream), the UI's view of jobs, flags as constraints (an ailment
+- A call waiting for a job tells its progress over MCP
+  ([above](#built-mcp)).
+- **The UI's view of jobs** is the Agents tab's Searches section: the
+  running ones, looked at every second, with the connection that began
+  each, its build, phase, evaluations, time and the best found so far,
+  and the last few that finished. Cancel stops one (`cancel_job`), and the
+  agent waiting for it gets the best found, status `cancelled`. Who began
+  a job is told to the UI only, not to other connections (`job`).
+- Not yet: flags as constraints (an ailment
   immunity), repairs by crafts; the unique, craft and rare generators
   (`add_item` with an item's text would quote the author's text in a
   search's answer, so they need changes of their own).
@@ -1658,10 +1698,10 @@ Each one a PR, as usual:
 7. `ui_context` and several open builds. Done
    ([below](#built-several-open-builds)).
 8. `eval`, `assumptions`, objectives, constraints, the generators, `best`
-   and `improve`. Done (#204, #208), except the craft and rare generators.
+   and `improve`. Done (#204, #208), except the rare generator.
 9. `dominating` and `front` with the combination and respec search; jobs
-   with progress and cancelling. Done (#212, #222), except the craft
-   and rare generators.
+   with progress and cancelling. Done (#212, #222), except the
+   rare generator.
 10. The port of the mod weights with its oracle test; `evaluate_item`.
     Done (#189, #195).
 11. Later: trade and prices, cloud sessions, an agent in the browser, a

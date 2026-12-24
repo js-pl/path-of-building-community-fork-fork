@@ -433,7 +433,12 @@ fn touched(m: &Move) -> Option<Touched> {
         "equip" | "add_item" => whole(format!("slot {}", c["slot"])),
         "craft" => Touched {
             thing: format!("slot {}", c["slot"]),
-            part: Some(format!("anoint {}", c["index"])),
+            // Nothing is crafted on a corrupted item
+            part: match c["source"].as_str() {
+                Some("corrupted") => None,
+                Some(source) => Some(source.to_string()),
+                None => Some(format!("anoint {}", c["index"])),
+            },
             room: m.room,
         },
         v => whole(v.to_string()),
@@ -597,7 +602,11 @@ impl Search<'_> {
             let r = &self.all[i].out;
             json!({
                 "changes": r.label(),
-                "change": stats.iter().map(|s| s.change(s.value(&base.out), s.value(&r.out))).collect::<Vec<_>>(),
+                // The stats that change, each named: `Full DPS +12.3%`
+                "change": stats.iter().filter_map(|s| {
+                    let c = s.change(s.value(&base.out), s.value(&r.out));
+                    (!c.is_empty()).then(|| format!("{} {c}", s.label))
+                }).collect::<Vec<_>>(),
             })
         })
     }
@@ -1022,6 +1031,7 @@ impl<'d, S: Store> Agent<'d, S> {
             verb,
             build: id,
             name: name.clone(),
+            by: grant.connection.clone(),
             version,
             seconds,
             wait,

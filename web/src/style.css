@@ -261,8 +261,24 @@ input[type="search"] {
   color: var(--muted);
   font-style: italic;
 }
-.dismiss {
-  color: var(--muted);
+.tab-failed {
+  padding: var(--s4);
+}
+.stage-failed {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.empty {
+  padding: 0 var(--s2);
+}
+/* The numbers are of the build before while the engine works */
+.sidebar .stats {
+  transition: opacity 0.15s;
+}
+.calculating .sidebar .stats {
+  opacity: 0.55;
 }
 .disclaimer {
   font-size: 11px;
@@ -1435,6 +1451,27 @@ label.inline {
 .source-agent {
   background: var(--accent-soft);
   color: var(--accent);
+}
+.agents-tab .jobs progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin: 6px 0 4px;
+  /* The browsers' own bar shows no fill this thin */
+  appearance: none;
+  border: none;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--border);
+}
+.agents-tab .jobs progress::-webkit-progress-bar {
+  background: var(--border);
+}
+.agents-tab .jobs progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.agents-tab .jobs progress::-moz-progress-bar {
+  background: var(--accent);
 }
 .mark-unsandboxed {
   margin-left: 6px;

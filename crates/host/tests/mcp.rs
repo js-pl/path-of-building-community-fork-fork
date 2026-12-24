@@ -100,7 +100,12 @@ fn mcp_on_stdio() {
             let hello = json!({ "hello": { "harness": harness, "builds": ["RF"] } });
             let mut c = local::Client::connect(&s, &hello)?;
             assert_eq!(c.hello["connection"], "claude-code");
-            Ok(Box::new(move |req: &J| c.call(req)) as host::mcp::Relay)
+            Ok(
+                Box::new(move |req: &J, p: Option<&mut dyn FnMut(&J)>| match p {
+                    Some(p) => c.call_with(req, p),
+                    None => c.call(req),
+                }) as host::mcp::Relay,
+            )
         })
         .unwrap();
         out

@@ -1004,7 +1004,10 @@ fn relay(
         }
     };
     let mut client = client;
-    Ok(Box::new(move |req| client.call(req)))
+    Ok(Box::new(move |req, progress| match progress {
+        Some(p) => client.call_with(req, p),
+        None => client.call(req),
+    }))
 }
 
 /// Whether a host listens on `socket` (then a failed hello is its answer)
