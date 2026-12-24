@@ -433,7 +433,12 @@ fn touched(m: &Move) -> Option<Touched> {
         "equip" | "add_item" => whole(format!("slot {}", c["slot"])),
         "craft" => Touched {
             thing: format!("slot {}", c["slot"]),
-            part: Some(format!("anoint {}", c["index"])),
+            // Nothing is crafted on a corrupted item
+            part: match c["source"].as_str() {
+                Some("corrupted") => None,
+                Some(source) => Some(source.to_string()),
+                None => Some(format!("anoint {}", c["index"])),
+            },
             room: m.room,
         },
         v => whole(v.to_string()),

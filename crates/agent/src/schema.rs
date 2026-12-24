@@ -92,7 +92,7 @@ fn search_fields() -> J {
         "candidates": { "type": "integer", "minimum": 1, "maximum": 500, "description": "how many moves of a ranked or long generator are evaluated exactly; default 40" },
         "group": index("supports: the socket group; default the main one"),
         "gem": index("supports: one gem of the group to replace"),
-        "slot": { "type": "string", "description": "anoints, uniques, items_remove: only this slot; default every slot shown" },
+        "slot": { "type": "string", "description": "anoints, crafts, corruptions, uniques, items_remove: only this slot; default every slot shown" },
     })
 }
 

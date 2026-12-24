@@ -7,6 +7,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { TabProps } from "../app";
 import { engine } from "../app";
 import { ConfirmDialog } from "./Dialog";
+import { Empty, Loading } from "./load";
 
 type Steps = {
   version: number;
@@ -65,7 +66,9 @@ export function HistoryTab({ act, rev }: TabProps) {
       <section>
         <h3>Changes</h3>
         <p class="muted">Every change since the host opened the build, newest first, and who made it.</p>
-        {steps && steps.changes.length ? (
+        {!steps ? (
+          error ? null : <Loading what="changes" />
+        ) : steps.changes.length ? (
           <ol class="steps">
             {steps.changes.map((c) => (
               <li key={c.version}>
@@ -103,6 +106,7 @@ export function HistoryTab({ act, rev }: TabProps) {
               Every version of the build, kept in its git repository. Your edits are committed together after 10 seconds without
               another, and before an agent's step.{history?.pending ? " Your latest edits wait to be committed." : ""}
             </p>
+            {history && !history.versions.length ? <Empty>No versions yet: the first is kept with your first edit.</Empty> : null}
             <table class="versions">
               <tbody>
                 {(history?.versions ?? []).map((v, i) => (

@@ -91,7 +91,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ),
     (
         "best",
-        "one generator's moves (tree, tree_remove, masteries, supports, gem_levels, items_remove, anoints, uniques), each evaluated exactly and ranked by an objective under constraints; says how much it searched; changes nothing",
+        "one generator's moves (tree, tree_remove, masteries, supports, gem_levels, items_remove, anoints, crafts, corruptions, uniques), each evaluated exactly and ranked by an objective under constraints; says how much it searched; changes nothing",
     ),
     (
         "improve",

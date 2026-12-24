@@ -261,8 +261,24 @@ input[type="search"] {
   color: var(--muted);
   font-style: italic;
 }
-.dismiss {
-  color: var(--muted);
+.tab-failed {
+  padding: var(--s4);
+}
+.stage-failed {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.empty {
+  padding: 0 var(--s2);
+}
+/* The numbers are of the build before while the engine works */
+.sidebar .stats {
+  transition: opacity 0.15s;
+}
+.calculating .sidebar .stats {
+  opacity: 0.55;
 }
 .disclaimer {
   font-size: 11px;

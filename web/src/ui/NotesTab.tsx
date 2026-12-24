@@ -1,23 +1,34 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { TabProps } from "../app";
 import { engine } from "../app";
-import { isNotPorted } from "../engine/client";
-import { NotPorted } from "./NotPorted";
+import { Loading, useLoad } from "./load";
 
-export function NotesTab({ act }: TabProps) {
+export function NotesTab({ act, rev }: TabProps) {
+  const loaded = useLoad(() => engine.call<{ text: string }>("notes"), [rev]);
   const [text, setText] = useState<string | null>(null);
-  const [unported, setUnported] = useState(false);
+  // What the user typed and the engine doesn't have yet
+  const edited = useRef<string | null>(null);
+  const save = () => {
+    const t = edited.current;
+    edited.current = null;
+    if (t !== null) void act("setNotes", { text: t });
+  };
   useEffect(() => {
-    engine
-      .call<{ text: string }>("notes")
-      .then((n) => setText(n.text))
-      .catch((e) => setUnported(isNotPorted(e)));
-  }, []);
-  if (unported) return <NotPorted what="notes" />;
-  if (text === null) return <p>Loading...</p>;
+    // Another build, or an undo: shown unless the user is typing
+    if (loaded.data && edited.current === null) setText(loaded.data.text);
+  }, [loaded.data]);
+  // Leaving the tab by a shortcut leaves the text without a blur
+  useEffect(() => save, []);
+  if (text === null) return <Loading what="notes" from={loaded} />;
   return (
     <div class="notes-tab">
-      <textarea value={text} onInput={(e) => setText((e.target as HTMLTextAreaElement).value)} onBlur={() => act("setNotes", { text })} />
+      <textarea
+        aria-label="Notes"
+        placeholder="Notes about this build"
+        value={text}
+        onInput={(e) => setText((edited.current = e.currentTarget.value))}
+        onBlur={save}
+      />
     </div>
   );
 }
