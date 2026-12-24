@@ -28,6 +28,7 @@ mod generate;
 mod goal;
 pub mod grant;
 pub mod jobs;
+mod rares;
 mod read;
 mod respec;
 pub mod schema;
@@ -91,7 +92,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ),
     (
         "best",
-        "one generator's moves (tree, tree_remove, masteries, supports, gem_levels, items_remove, anoints, crafts, corruptions, uniques), each evaluated exactly and ranked by an objective under constraints; says how much it searched; changes nothing",
+        "one generator's moves (tree, tree_remove, masteries, supports, gem_levels, items_remove, anoints, crafts, corruptions, uniques, rares), each evaluated exactly and ranked by an objective under constraints; says how much it searched; changes nothing",
     ),
     (
         "improve",
@@ -138,7 +139,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("set_main_skill", "the main socket group and skill"),
     (
         "add_item",
-        "an item from its text, as copied in game, or a unique by name",
+        "an item from its text, as copied in game, a unique by name, or a rare from its base and affixes",
     ),
     ("equip", "an item, or nothing, in a slot"),
     (

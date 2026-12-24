@@ -28,7 +28,10 @@ const CHANGES: &[(&str, &[&str])] = &[
     ("add_group", &["gems", "slot", "full_dps"]),
     ("set_group", &["group", "enabled", "full_dps", "slot"]),
     ("set_main_skill", &["group", "skill"]),
-    ("add_item", &["text", "unique", "variant", "slot"]),
+    (
+        "add_item",
+        &["text", "unique", "variant", "base", "mods", "slot"],
+    ),
     ("equip", &["slot", "item"]),
     ("craft", crate::craft::FIELDS),
     ("set_config", &["option", "value"]),
@@ -607,17 +610,41 @@ impl Names {
                 ))
             }
             "add_item" => {
-                let (unique, text) = match (opt_str(c, "unique")?, opt_str(c, "text")?) {
-                    (Some(u), None) => {
-                        let data = s.data();
-                        let (name, text) = crate::uniques::unique(data, u, c.get("variant"))?;
+                let given = |k: &str| c.get(k).is_some_and(|v| !v.is_null());
+                if given("variant") && !given("unique") {
+                    return Err("variant goes with unique".into());
+                }
+                if given("mods") && !given("base") {
+                    return Err("mods goes with base".into());
+                }
+                // The game's name of what is made, or the pasted text
+                let (named, text) = match (
+                    opt_str(c, "text")?,
+                    opt_str(c, "unique")?,
+                    opt_str(c, "base")?,
+                ) {
+                    (Some(t), None, None) => (None, t.to_string()),
+                    (None, Some(u), None) => {
+                        let (name, text) = crate::uniques::unique(s.data(), u, c.get("variant"))?;
                         (Some(name), text)
                     }
-                    (None, Some(t)) if c.get("variant").is_none_or(J::is_null) => {
-                        (None, t.to_string())
+                    (None, None, Some(base)) => {
+                        let mods: Vec<&str> = match c.get("mods") {
+                            None | Some(J::Null) => Vec::new(),
+                            Some(J::Array(l)) if l.len() <= 6 => l
+                                .iter()
+                                .map(|m| m.as_str().ok_or("mods is a list of affix ids"))
+                                .collect::<Result<_, _>>()?,
+                            Some(_) => return Err("mods is a list of up to 6 affix ids".into()),
+                        };
+                        let (label, text) = crate::rares::rare(s.data(), s, base, &mods)?;
+                        (Some(label), text)
                     }
-                    (None, Some(_)) => return Err("variant goes with unique".into()),
-                    _ => return Err("add_item takes text or unique, one of them".into()),
+                    _ => {
+                        return Err(
+                            "add_item takes one of text, unique and base (with mods)".into()
+                        );
+                    }
                 };
                 if text.len() > ITEM_CAP {
                     return Err(format!("an item's text is at most {ITEM_CAP} bytes"));
@@ -625,7 +652,7 @@ impl Names {
                 let slot = opt_str(c, "slot")?;
                 if let Some(slot) = slot {
                     check_slot(s, slot)?;
-                    if let Some(name) = &unique {
+                    if let Some(name) = &named {
                         let data = s.data();
                         let item = s.read_item(&text)?;
                         if !item.is_some_and(|i| crate::uniques::fits(data, s, &i, slot)) {
@@ -639,13 +666,13 @@ impl Names {
                 }
                 let r = cmd(s, e)?;
                 let base = item_base(s, r["id"].as_f64())?;
-                let what = clean(unique.as_deref().unwrap_or(&base), NAME_CAP, false);
+                let what = named.clone().unwrap_or_else(|| base.clone());
                 let label = match slot {
                     Some(slot) => format!("add {what} in {slot}"),
                     None => format!("add {what}"),
                 };
                 let mut did = json!({ "item": r["id"], "base": base, "slot": slot });
-                if unique.is_some() {
+                if c["unique"].is_string() {
                     did["unique"] = json!(what);
                 }
                 Ok((label, did))

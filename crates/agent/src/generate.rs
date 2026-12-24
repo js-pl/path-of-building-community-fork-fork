@@ -60,6 +60,10 @@ pub(crate) const GENERATORS: &[(&str, &str)] = &[
         "each equipped item corrupted with each implicit it can get, which is a gamble in game; ranked by the objective, the best `candidates` kept",
     ),
     (
+        "rares",
+        "rares made for each slot: on the best two bases the character can use, the affix that adds the most, one after the other, up to `affixes` (default 4)",
+    ),
+    (
         "uniques",
         "each unique that still drops, in each slot it fits and with each variant, that the character's level and attributes allow; ranked by the objective, the best `candidates` kept",
     ),
@@ -68,9 +72,8 @@ pub(crate) const GENERATORS: &[(&str, &str)] = &[
 /// Why no generator changes the configuration
 pub(crate) const NO_CONFIG: &str = "the configuration is no move: it sets up the conditions the numbers assume (the enemy, buffs, charges), and changing it makes any build look stronger without changing the build; no search changes it. `assumptions` with a `stat` shows how much a number depends on it";
 
-/// Not generated yet, with where they come
-pub(crate) const NOT_YET: &str =
-    "rares have no generator yet; evaluate_item evaluates a pasted item and its slot's mod weights";
+/// What no generator makes
+pub(crate) const NOT_YET: &str = "no generator makes influenced or cluster jewel rares, or mods of essences, fossils and the like; `add_item`, `craft` and `eval` take them, and evaluate_item evaluates a pasted item and its slot's mod weights";
 
 /// A move: changes as `apply` takes them
 #[derive(Clone, Debug)]
@@ -117,6 +120,8 @@ pub(crate) struct Options {
     pub candidates: usize,
     pub group: Option<u64>,
     pub gem: Option<u64>,
+    /// How many affixes the rares made get
+    pub affixes: usize,
     /// The one slot the generators of items change
     pub slot: Option<String>,
     /// The power stat the tree is ranked by, and whether lower is wanted
@@ -143,6 +148,7 @@ pub(crate) fn generate(
         "anoints" => anoints(data, s, o),
         "crafts" | "corruptions" => crafts(kind == "corruptions", data, s, o),
         "uniques" => uniques(data, s, o),
+        "rares" => rares(data, s, o),
         "config" => Err(NO_CONFIG.into()),
         k => Err(format!(
             "no generator {:?}; the generators: {}",
@@ -403,11 +409,7 @@ fn keep_best(
     let build = s.typed_build().ok_or("no build is open")?;
     let calc_data = data.calc_data();
     let calc = MiscCalculator::new(build, &calc_data)?;
-    let full_dps = o
-        .rankings
-        .iter()
-        .flatten()
-        .any(|w| w.stat.stat.as_deref() == Some("FullDPS"));
+    let full_dps = uses_full_dps(o);
     let base = calc.calculate(&Override::default(), full_dps)?;
     let overrides: Vec<Override> = moves
         .iter_mut()
@@ -629,6 +631,64 @@ fn uniques(data: &TypedData, s: &mut Dispatcher, o: &Options) -> R<Generated> {
         possible,
         how,
     })
+}
+
+/// Rares put together for each slot
+fn rares(data: &TypedData, s: &mut Dispatcher, o: &Options) -> R<Generated> {
+    let slots = slots(s, o)?;
+    let build = s.typed_build().ok_or("no build is open")?;
+    let calc_data = data.calc_data();
+    let calc = MiscCalculator::new(build, &calc_data)?;
+    let full_dps = uses_full_dps(o);
+    let now = calc.calculate(&Override::default(), full_dps)?;
+    let mut moves = Vec::new();
+    let mut possible = 0;
+    for (slot, id) in slots {
+        let worn = id
+            .and_then(|id| build.items.item(id))
+            .and_then(|i| i.base.as_ref())
+            .filter(|b| b.weapon.is_some())
+            .map(|b| b.typ.as_str());
+        let (found, tries) = crate::rares::best(
+            data,
+            s,
+            &calc,
+            &now,
+            &slot,
+            worn,
+            &o.rankings,
+            o.affixes,
+            full_dps,
+        )?;
+        // Those tried on the way too: a rare not kept may be better
+        possible += tries;
+        for f in found {
+            let change =
+                json!({ "verb": "add_item", "base": f.base, "mods": f.mods, "slot": slot });
+            moves.push((Move::new(change, None), slot.clone(), f.item));
+        }
+    }
+    if moves.is_empty() {
+        return Err("no rare the character can use adds to the objective".into());
+    }
+    let moves = keep_best(data, s, o, moves)?;
+    let what = format!(
+        "rares with up to {} affixes, put together for each slot one affix at a time by the misc calculator, on the two best bases the character can use now, each affix in its second-highest tier and rolled in the middle, no influence or crafted mods: what to look for, not every rare there is",
+        o.affixes
+    );
+    let how = how_kept(&what, possible, moves.len(), o);
+    Ok(Generated {
+        moves,
+        possible,
+        how,
+    })
+}
+
+fn uses_full_dps(o: &Options) -> bool {
+    o.rankings
+        .iter()
+        .flatten()
+        .any(|w| w.stat.stat.as_deref() == Some("FullDPS"))
 }
 
 /// The slots shown of the active item set, or the one asked for, with the

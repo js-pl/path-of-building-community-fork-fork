@@ -394,7 +394,7 @@ fn best_matches_the_engine(d: &'static TypedData) {
     for (req, want) in [
         (json!({ "verb": "best" }), "takes a generator"),
         (
-            json!({ "verb": "best", "generator": "rares" }),
+            json!({ "verb": "best", "generator": "spells" }),
             "no generator",
         ),
         (
@@ -534,6 +534,65 @@ fn best_crafts(d: &'static TypedData) {
     );
 }
 
+/// Rares: each row as `add_item` makes it, and with one affix the best of
+/// every one its base can have
+fn best_rares(d: &'static TypedData) {
+    let mut a = agent(d, corpus(BUILD));
+    let g = grant();
+    let req = |n: u64| json!({ "verb": "best", "generator": "rares", "slot": "Belt", "affixes": n, "stats": ["FullDPS", "TotalEHP"] });
+    let r = ok(&mut a, &g, req(4));
+    assert_eq!(r["search"]["effort"]["failed"], 0, "{r}");
+    check_rows(d, &r, &["FullDPS", "TotalEHP"], 2);
+    // Put together greedily: no claim to be the best there is
+    assert!(
+        r["claim"]
+            .as_str()
+            .unwrap()
+            .contains("a better one may exist"),
+        "{r}"
+    );
+    let first = &r["rows"][0]["apply"][0];
+    assert_eq!(first["mods"].as_array().unwrap().len(), 4, "{r}");
+    let one = ok(&mut a, &g, req(1));
+    let best = &one["rows"][0];
+    // Each affix put on adds, whatever the build wears now
+    let gain = |r: &J| r["gain"].as_f64().unwrap();
+    assert!(gain(&r["rows"][0]) > gain(best), "{r} {one}");
+    let base = best["apply"][0]["base"].as_str().unwrap();
+    let mut s = session::Dispatcher::typed(d);
+    s.request(&json!({ "cmd": "loadXml", "xml": corpus(BUILD), "name": "x" }).to_string())
+        .unwrap();
+    let blank = s.new_rare(base).unwrap();
+    use engine::item_craft::AffixTable;
+    let mut variants = Vec::new();
+    for (table, typ) in [
+        (AffixTable::Prefixes, "Prefix"),
+        (AffixTable::Suffixes, "Suffix"),
+    ] {
+        let (list, _) = blank
+            .affix_options(&d.game.items, Some(typ), table, 1)
+            .unwrap();
+        for series in list.iter().flatten() {
+            let id = &series.mod_list[series.mod_list.len().saturating_sub(2)];
+            variants
+                .push(json!([{ "verb": "add_item", "base": base, "mods": [id], "slot": "Belt" }]));
+        }
+    }
+    assert!(variants.len() > 15);
+    let all = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "eval", "variants": variants, "objective": "default" }),
+    );
+    let top = all["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["gain"].as_f64().unwrap())
+        .fold(f64::MIN, f64::max);
+    assert_eq!(best["gain"].as_f64().unwrap(), top, "{best}");
+}
+
 /// The uniques of one slot: ranked equals exhaustive, and exact
 fn best_uniques(d: &'static TypedData) {
     let mut a = agent(d, corpus(BUILD));
@@ -630,6 +689,11 @@ fn anoints() {
 #[test]
 fn crafts() {
     best_crafts(data());
+}
+
+#[test]
+fn rares() {
+    best_rares(data());
 }
 
 #[test]

@@ -548,6 +548,9 @@ above was silent:
   and `variant`, by number or name. The item is the engine's template, its
   rolls in the middle, added as a pasted text is; its name is the game's,
   so labels quote it. An item that doesn't go in `slot` is refused.
+- **Rares by base.** `add_item` also takes `base` and `mods`, the ids of up
+  to six affixes: a rare as the engine's editor crafts it, each affix one
+  the base can have beside those before it, rolled in the middle.
 - Not ported yet: `export` as JSON, setting the class, custom modifiers
   through `set_config`.
 
@@ -1304,15 +1307,15 @@ changes as `apply` takes them.
 ```
 {"verb": "best", "build"?, "generator": "tree" | "tree_remove" | "masteries" | "supports"
    | "gem_levels" | "items_remove" | "anoints" | "crafts"
-   | "corruptions" | "uniques", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
- "depth"?: 3, "candidates"?: 40, "group"?, "gem"?, "slot"?}
+   | "corruptions" | "uniques" | "rares", "objective"?, "constraints"?, "stats"?, "limit"?: 10,
+ "depth"?: 3, "candidates"?: 40, "group"?, "gem"?, "slot"?, "affixes"?: 4}
 → {"objective", "constraints", "stats", "base", "base_breaks", "rows": [{"apply": [...],
    "changes": "label", "values", "change", "gain", "points"?, "estimate"?, "breaks"?}],
    "search": {"moves_possible", "evaluated", "feasible", "better", "how", "effort",
    "failed"}, "claim", "exact", "not_yet"}
 
 {"verb": "improve", "build"?, "generators"?: ["masteries"], "objective"?,
- "constraints"?, "stats"?, "steps"?: 3, "depth"?, "candidates"?, "group"?, "gem"?, "slot"?}
+ "constraints"?, "stats"?, "steps"?: 3, "depth"?, "candidates"?, "group"?, "gem"?, "slot"?, "affixes"?}
 → {"steps": [{"step", "apply", "changes", "values", "change", "gain",
    "moves_evaluated", "generated"}], "final": {...}, "apply": {"verb": "apply",
    "changes": [...], "expect": <version>}, "search": {"generators",
@@ -1331,8 +1334,13 @@ changes as `apply` takes them.
   stat}` (no lower than now) and `{"points": n}` (at most n more passive
   points). Rows that break one come after those that don't, with what
   they break; the build's own breaks are `base_breaks`. Keystones to keep
-  and repairs came with step 9 ([below](#built-jobs-front-and-dominating));
-  not yet: flags to keep (an immunity).
+  and repairs came with step 9 ([below](#built-jobs-front-and-dominating)).
+- **Immunities as constraints**: `"immunities"` (every one the build has
+  now is kept) and `{"immune": name}` (an ailment, `Stun`, `Curse`,
+  `Silence`, `Blind`, `Impale`, `CorruptedBlood`, `Maim`, `Hinder`,
+  `Knockback`): immune is a chance of 100% to avoid it, or upstream's flag.
+  They rest on the configuration, as every number does: a flask's immunity
+  counts while the flask is on.
 - **Generators** (`generate::GENERATORS`), each making single moves that
   step 9's searches can combine: `tree` (each node within `depth` points
   with its path), `tree_remove` (each allocated node with what depends on
@@ -1355,7 +1363,19 @@ changes as `apply` takes them.
   Measured on 4 threads, `gen-0003`: all 459 anoints evaluated exactly in
   3.5 s, or ranked with the best 40 evaluated in 1 s; the uniques of one
   slot in about 1.5 s, of all 19 slots (5198 moves) in 13 s, which is why
-  `uniques` is no default of `front` and `dominating`. Not yet: rares.
+  `uniques` is no default of `front` and `dominating`.
+- **`rares`** puts rares together: on the two best bases of each slot
+  that the character can use now (of armours and weapons the highest of
+  each kind, in a weapon slot of the type worn), the affix that adds the
+  most to the objective, then the next one, up to `affixes` (default 4).
+  Each affix is one its base can roll, in its second-highest tier, rolled
+  in the middle. That is what to look for or craft, not a promise that
+  such an item exists, and greedy: a pair of affixes worth more together
+  than each alone can be missed. `moves_possible` counts every rare tried on
+  the way, so no answer claims the best there is. The objective's ratios are capped at
+  twice the build's, as upstream's; past that the next affix is told by
+  what it adds to the item as it is. On `gen-0003` one slot takes 1.5 s,
+  all of them 14 s.
 - **`crafts`** makes, on each equipped item that isn't corrupted or
   mirrored, the bench mods it has room for (its own crafted mod counts as
   free, since the new one replaces it), the eldritch implicits and the
@@ -1533,10 +1553,7 @@ changes as `apply` takes them.
   and the last few that finished. Cancel stops one (`cancel_job`), and the
   agent waiting for it gets the best found, status `cancelled`. Who began
   a job is told to the UI only, not to other connections (`job`).
-- Not yet: flags as constraints (an ailment
-  immunity), repairs by crafts; the unique, craft and rare generators
-  (`add_item` with an item's text would quote the author's text in a
-  search's answer, so they need changes of their own).
+- Not yet: repairs by crafts.
 
 ### Answers sized for an LLM
 
@@ -1705,10 +1722,9 @@ Each one a PR, as usual:
 7. `ui_context` and several open builds. Done
    ([below](#built-several-open-builds)).
 8. `eval`, `assumptions`, objectives, constraints, the generators, `best`
-   and `improve`. Done (#204, #208), except the rare generator.
+   and `improve`. Done (#204, #208).
 9. `dominating` and `front` with the combination and respec search; jobs
-   with progress and cancelling. Done (#212, #222), except the
-   rare generator.
+   with progress and cancelling. Done (#212, #222).
 10. The port of the mod weights with its oracle test; `evaluate_item`.
     Done (#189, #195).
 11. Later: trade and prices, cloud sessions, an agent in the browser, a

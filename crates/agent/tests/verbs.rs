@@ -709,13 +709,69 @@ fn add_uniques(d: &'static TypedData) {
         ),
         (
             json!({ "verb": "add_item", "unique": coil.name, "text": "x" }),
-            "text or unique",
+            "one of text, unique",
         ),
         (
             json!({ "verb": "add_item", "unique": "nothing" }),
             "no unique",
         ),
-        (json!({ "verb": "add_item" }), "text or unique"),
+        (json!({ "verb": "add_item" }), "one of text, unique"),
+    ] {
+        let e = err(&mut a, &g, req);
+        assert!(e.contains(why), "{e}");
+    }
+}
+
+/// `add_item` with a base and affixes: a rare as the editor crafts it
+fn add_rares(d: &'static TypedData) {
+    let mut a = agent(d, corpus(BUILD));
+    let g = grant();
+    let r = ok(
+        &mut a,
+        &g,
+        json!({
+            "verb": "add_item", "base": "leather belt", "slot": "Belt",
+            "mods": ["FireResist6", "IncreasedLife7"],
+        }),
+    );
+    assert!(
+        r["label"]
+            .as_str()
+            .unwrap()
+            .starts_with("add rare Leather Belt with +("),
+        "{r}"
+    );
+    assert_eq!(r["done"][0]["base"], "Leather Belt", "{r}");
+    let xml = xml_of(&mut a);
+    for l in [
+        "Prefix: {range:0.5}IncreasedLife7",
+        "Suffix: {range:0.5}FireResist6",
+    ] {
+        assert!(xml.contains(l), "{l}: {xml}");
+    }
+    for (req, why) in [
+        (json!({ "verb": "add_item", "base": "No Belt" }), "no base"),
+        (
+            json!({ "verb": "add_item", "base": "Leather Belt", "mods": ["Nothing1"] }),
+            "no affix",
+        ),
+        (
+            // One group's mods don't go together
+            json!({ "verb": "add_item", "base": "Leather Belt", "mods": ["FireResist6", "FireResist5"] }),
+            "can't be on a Leather Belt",
+        ),
+        (
+            json!({ "verb": "add_item", "base": "Leather Belt", "slot": "Helmet" }),
+            "doesn't go in Helmet",
+        ),
+        (
+            json!({ "verb": "add_item", "text": "x", "mods": ["FireResist6"] }),
+            "mods goes with base",
+        ),
+        (
+            json!({ "verb": "add_item", "base": "Ruby Flask" }),
+            "can't be a rare",
+        ),
     ] {
         let e = err(&mut a, &g, req);
         assert!(e.contains(why), "{e}");
@@ -1338,6 +1394,7 @@ fn verbs() {
     craft_anoints(d);
     craft_mods(d);
     add_uniques(d);
+    add_rares(d);
     agent_directories(d);
     author_text_only_where_marked(d);
     undo_and_redo_across_sources(d);
