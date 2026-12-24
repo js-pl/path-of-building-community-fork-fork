@@ -8552,3 +8552,197 @@ fn loadouts_are_compared() {
         out[..out.len().min(40)].join("\n")
     );
 }
+
+/// The open tree, item, skill and config set as the build's file has them,
+/// without their titles and ids
+fn open_parts(s: &mut session::Dispatcher) -> [String; 4] {
+    let xml = ask(s, json!({"cmd": "saveXml"}))["xml"].clone();
+    let xml = xml.as_str().unwrap();
+    let attr = |text: &str, name: &str| {
+        let at = text.find(&format!(" {name}=\""))? + name.len() + 3;
+        Some(text[at..at + text[at..].find('"')?].to_string())
+    };
+    [
+        ("Spec", "activeSpec"),
+        ("ItemSet", "activeItemSet"),
+        ("SkillSet", "activeSkillSet"),
+        ("ConfigSet", "activeConfigSet"),
+    ]
+    .map(|(tag, active)| {
+        let active = attr(xml, active).unwrap_or_else(|| panic!("no {active}"));
+        let start = format!("<{tag} ");
+        let blocks = xml.split(&start).skip(1).enumerate();
+        let mut open = blocks.filter_map(|(i, b)| {
+            let (head, body) = b.split_once('>')?;
+            let head = format!(" {head}");
+            let id = attr(&head, "id").unwrap_or_else(|| (i + 1).to_string());
+            let mut kept = head.clone();
+            for a in ["title", "id"] {
+                if let Some(v) = attr(&head, a) {
+                    kept = kept.replace(&format!(" {a}=\"{v}\""), "");
+                }
+            }
+            let end = match kept.ends_with('/') {
+                true => 0,
+                false => body.find(&format!("</{tag}>"))?,
+            };
+            // An item set lists the sockets of the tree open with it too, and
+            // a skill set the groups the items and nodes grant
+            let mut granted = false;
+            let lines = body[..end].lines().filter(|l| {
+                granted |= l.contains(" source=\"Item:") || l.contains(" source=\"Tree:");
+                let own = !granted && !l.contains("<SocketIdURL ");
+                granted &= !(l.contains("</Skill>") || l.ends_with("/>") && l.contains("<Skill "));
+                own
+            });
+            (id == active).then(|| format!("{kept}>{}", lines.collect::<Vec<_>>().join("\n")))
+        });
+        open.next().unwrap_or_else(|| panic!("no {tag} {active}"))
+    })
+}
+
+/// Two loadouts' parts are the same, or the lines where they first differ
+fn same_parts(now: &[String; 4], want: &[String; 4], what: &str) {
+    for (i, (a, b)) in now.iter().zip(want).enumerate() {
+        let mut lines = a.lines().zip(b.lines()).filter(|(x, y)| x != y);
+        assert!(a == b, "{what}, part {i}: {:?}", lines.next());
+    }
+}
+
+/// Bringing a part of another loadout over, ours: the open loadout has that
+/// part and nothing else changed, no other loadout did either, one undo
+/// takes it back, and upstream opens the build
+#[test]
+fn loadout_parts_are_brought_over() {
+    const PARTS: [&str; 4] = ["tree", "gear", "gems", "config"];
+    let data = data();
+    let mut d = Dispatcher::new(session(), data);
+    let mut out = Vec::new();
+    let bring = |from: &str, part: &str| json!({"cmd": "bringOver", "from": from, "part": part});
+    for id in ["gen-0001", "gen-0020"] {
+        let s = &mut session::Dispatcher::typed(data);
+        ask(s, json!({"cmd": "loadXml", "xml": corpus_build(id)}));
+        for name in ["Mapping", "Bossing"] {
+            let r = json!({"cmd": "control", "path": "build.duplicateLoadout", "click": true});
+            ask(s, r);
+            ask(
+                s,
+                json!({"cmd": "control", "path": "popup.edit", "text": name}),
+            );
+            ask(s, json!({"cmd": "popupButton", "name": "save"}));
+        }
+        // Bossing is different in every part
+        ask(s, json!({"cmd": "resetTree"}));
+        for slot in ["Boots", "Helmet", "Body Armour", "Weapon 1"] {
+            ask(s, json!({"cmd": "equipItem", "slot": slot, "id": 0}));
+        }
+        ask(s, json!({"cmd": "addSocketGroup", "label": "Added"}));
+        ask(
+            s,
+            json!({"cmd": "control", "path": "config.enemyIsBoss", "sel": 1}),
+        );
+        let bossing = open_parts(s);
+        choose_loadout(s, "Mapping");
+        let (mapping, views) = (open_parts(s), loadout_views(s));
+        for (i, part) in PARTS.iter().enumerate() {
+            assert_ne!(mapping[i], bossing[i], "{id}: {part}");
+        }
+        let plan = ask(s, json!({"cmd": "bringOverPlan", "from": "Bossing"}));
+        assert_eq!(plan["to"], "Mapping");
+        for (i, part) in PARTS.iter().enumerate() {
+            let p = &plan["parts"][i];
+            assert_eq!((&p["part"], &p["can"]), (&json!(part), &json!(true)), "{p}");
+            assert_eq!(p["notes"][0], "Replaces 'Mapping'.");
+            ask(s, bring("Bossing", part));
+            let mut now = mapping.clone();
+            now[i] = bossing[i].clone();
+            same_parts(&open_parts(s), &now, &format!("{id}: {part}"));
+            for (name, parts) in [("Default", &mapping), ("Bossing", &bossing)] {
+                choose_loadout(s, name);
+                same_parts(&open_parts(s), parts, &format!("{id}: {name} after {part}"));
+            }
+            choose_loadout(s, "Mapping");
+            ask(s, bring("Default", part));
+            same_parts(&open_parts(s), &mapping, &format!("{id}: {part} and back"));
+            // One step each, until another edit
+            ask(s, json!({"cmd": "undo"}));
+            same_parts(&open_parts(s), &now, &format!("{id}: {part} undone"));
+            ask(s, bring("Default", part));
+        }
+        ask(s, bring("Bossing", "gear"));
+        ask(s, bring("Bossing", "gems"));
+        ask(s, json!({"cmd": "undo"}));
+        ask(s, json!({"cmd": "undo"}));
+        same(&loadout_views(s), &views, "two undone", id);
+        for part in PARTS {
+            ask(s, bring("Bossing", part));
+        }
+        let now = loadout_views(s);
+        same_parts(&open_parts(s), &bossing, id);
+        choose_loadout(s, "Bossing");
+        same(&loadout_views(s), &now, "all brought over", id);
+        let names = ["Default", "Mapping", "Bossing"];
+        opens_in_upstream(&mut d, s, &names, id, &mut out);
+
+        // Two loadouts of the same sets, by their link ids: the other keeps
+        // them
+        choose_loadout(s, "Mapping");
+        for part in PARTS {
+            ask(s, bring("Default", part));
+        }
+        let xml = ask(s, json!({"cmd": "saveXml"}))["xml"].clone();
+        let xml = (xml.as_str().unwrap())
+            .replace("title=\"Mapping\"", "title=\"Boss {1,2}\"")
+            .replace("title=\"Bossing\"", "title=\"Map {3}\"");
+        let names = ["Default", "Boss {1}", "Boss {2}", "Map {3}"];
+        for part in PARTS {
+            ask(s, json!({"cmd": "loadXml", "xml": xml}));
+            assert_eq!(loadouts(s).0, names);
+            // As loaded, which fills in what the file had as nil
+            let [mapping, bossing] = ["Boss {2}", "Map {3}"].map(|n| {
+                choose_loadout(s, n);
+                open_parts(s)
+            });
+            choose_loadout(s, "Boss {1}");
+            let plan = ask(s, json!({"cmd": "bringOverPlan", "from": "Boss {2}"}));
+            assert!((plan["parts"].as_array().unwrap().iter()).all(|p| p["can"] == false));
+            let r = answer(s.request(&bring("Boss {2}", part).to_string()), "typed");
+            assert!(
+                r["error"].as_str().unwrap().contains("use the same one"),
+                "{r}"
+            );
+            let plan = ask(s, json!({"cmd": "bringOverPlan", "from": "Map {3}"}));
+            assert_eq!(
+                plan["parts"][0]["notes"][0],
+                "Boss {2} uses 'Boss {1,2}' too and will keep it, as 'Boss {2}'. 'Boss {1}' gets its own, 'Boss {1}'."
+            );
+            ask(s, bring("Map {3}", part));
+            let i = PARTS.iter().position(|p| *p == part).unwrap();
+            let mut one = mapping.clone();
+            one[i] = bossing[i].clone();
+            let mut listed = loadouts(s).0;
+            listed.sort();
+            let mut all = names.to_vec();
+            all.sort();
+            assert_eq!(listed, all, "{id}: {part}");
+            for (name, parts) in [
+                ("Boss {1}", &one),
+                ("Boss {2}", &mapping),
+                ("Map {3}", &bossing),
+                ("Default", &mapping),
+            ] {
+                choose_loadout(s, name);
+                same_parts(
+                    &open_parts(s),
+                    parts,
+                    &format!("{id}: {name} after linked {part}"),
+                );
+            }
+            let listed = loadouts(s).0;
+            let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
+            let label = format!("{id} linked {part}");
+            opens_in_upstream(&mut d, s, &listed, &label, &mut out);
+        }
+    }
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}

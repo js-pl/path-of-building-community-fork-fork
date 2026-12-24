@@ -314,7 +314,19 @@ async function compareLoadouts(page, width) {
   const drop = page.locator(".compare-build select").first();
   assert.equal(await drop.evaluate((e) => e.selectedOptions[0].textContent), "Loadout: Bossing copy");
   await page.locator(".subtabs").getByRole("tab", { name: "Skills" }).click();
-  await page.locator(".pair", { hasText: "Raise Spectre" }).first().waitFor();
+  const here = page.locator(".pair:not(.heads) > :first-child", { hasText: "Raise Spectre" });
+  await here.first().waitFor();
+  // Its gems brought over are the open loadout's, and one undo takes them back
+  await page.getByRole("button", { name: "Bring over..." }).click();
+  const dialog = page.getByRole("dialog", { name: "Bring over" });
+  await dialog.getByText("Replaces 'Bossing'.").first().waitFor();
+  await whole(page, "Bring over");
+  await dialog.getByRole("button", { name: "Bring over the gems" }).click();
+  await page.getByText("Gems brought over.").waitFor();
+  await here.first().waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await here.first().waitFor();
+  await page.getByText("Gems brought over.").waitFor({ state: "detached" });
   await page.getByRole("button", { name: "Remove" }).click();
   await page.getByText("No build to compare with yet").waitFor();
 }
