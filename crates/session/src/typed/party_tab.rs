@@ -8,7 +8,7 @@
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::party::{DESTINATIONS, aura_label, buff_label};
-use super::{NOT_PORTED, Result, TypedSession};
+use super::{NOT_PORTED, Result, TypedSession, UPSTREAM_ERROR};
 use engine::party::{BuffList, Party};
 use serde_json::{Value as J, json};
 use std::sync::Arc;
@@ -22,41 +22,6 @@ pub(super) const BUFS: [&str; 7] = [
     "Link Skills",
     "EnemyConditions",
     "EnemyMods",
-];
-
-/// The tab's controls (`PartyTab.controls`)
-const PARTY_CONTROLS: [&str; 31] = [
-    "notesDesc",
-    "importCodeHeader",
-    "importCodeIn",
-    "importCodeState",
-    "importCodeDestination",
-    "importCodeGo",
-    "appendNotReplace",
-    "clear",
-    "ShowAdvanceTools",
-    "removeEffects",
-    "rebuild",
-    "editAurasLabel",
-    "editAuras",
-    "simpleAuras",
-    "editWarcriesLabel",
-    "editWarcries",
-    "simpleWarcries",
-    "editLinksLabel",
-    "editLinks",
-    "simpleLinks",
-    "editPartyMemberStatsLabel",
-    "editPartyMemberStats",
-    "enemyCondLabel",
-    "enemyCond",
-    "simpleEnemyCond",
-    "enemyModsLabel",
-    "enemyMods",
-    "simpleEnemyMods",
-    "editCursesLabel",
-    "editCurses",
-    "simpleCurses",
 ];
 
 const POSITIVE: &str = "^x33FF77";
@@ -98,6 +63,8 @@ pub(super) struct PartyTab {
     pub valid: bool,
     pub xml: Option<String>,
     pub site: bool,
+    /// `importCodeFetching`: a download started
+    pub fetching: bool,
 }
 
 impl PartyTab {
@@ -116,11 +83,14 @@ impl PartyTab {
             return Ok(());
         }
         self.detail = format!("{NEGATIVE}Invalid input");
-        let url = engine::pat::gsub(&engine::pat::gsub(&self.code, "^[%s?]+", ""), "[%s?]+$", "");
+        let mut url =
+            engine::pat::gsub(&engine::pat::gsub(&self.code, "^[%s?]+", ""), "[%s?]+$", "");
         if engine::pat::is_match(&url, "youtube%.com/redirect%?")
             || engine::pat::is_match(&url, "google%.com/url%?")
         {
-            return Err(format!("{NOT_PORTED}: a redirect link as a party import"));
+            // `UrlDecode(urlText:gsub(".*[?&]q=([^&]+).*", "%1"))`
+            let nested = engine::pat::gsub(&url, ".*[?&]q=([^&]+).*", "%1");
+            url = url_decode(&nested);
         }
         for (label, pattern) in SITES {
             if engine::pat::is_match(&url, pattern) {
@@ -139,6 +109,11 @@ impl PartyTab {
         self.detail = format!("{POSITIVE}Code is valid");
         self.xml = Some(String::from_utf8_lossy(&xml).into_owned());
         Ok(())
+    }
+
+    /// Import of a link: its build is downloaded first
+    fn site_import(&self) -> bool {
+        self.site && self.xml.is_none()
     }
 
     /// Whether an import or a clear goes to destination `k`
@@ -192,6 +167,7 @@ impl TypedSession<'_> {
             valid: false,
             xml: None,
             site: false,
+            fetching: false,
         })
     }
 
@@ -217,15 +193,6 @@ impl TypedSession<'_> {
         Ok(())
     }
 
-    /// `controlTooltip` of a `party.<name>` control: none of the tab's
-    /// controls has a `tooltipFunc`, so an empty tooltip
-    pub fn party_tooltip(&self, name: &str) -> Result<J> {
-        if !PARTY_CONTROLS.contains(&name) {
-            return Err(format!("{NOT_PORTED}: control party.{name}"));
-        }
-        Ok(json!({ "lines": [] }))
-    }
-
     /// A `party.<name>` control changed as `api.control` changes it
     pub(super) fn party_control(&mut self, name: &str, req: &J) -> Result<J> {
         let mut tab = self.party_tab()?;
@@ -234,6 +201,10 @@ impl TypedSession<'_> {
         let text = req.get("text").and_then(J::as_str);
         let state = req.get("state").and_then(J::as_bool);
         let click = req.get("click").and_then(J::as_bool) == Some(true);
+        if tab.fetching && name == "importCodeGo" && click && !tab.site_import() {
+            // `finishImport` does nothing while a download is under way
+            return Ok(json!([]));
+        }
         let edit = match name {
             "editPartyMemberStats" => Some("PartyMemberStats"),
             "editAuras" => Some("Aura"),
@@ -244,7 +215,7 @@ impl TypedSession<'_> {
             "enemyMods" => Some("EnemyMods"),
             _ => None,
         };
-        let mut rebuild = false;
+        let mut rebuild = Ok(false);
         match (name, sel, text, state) {
             (_, None, Some(t), None) if edit.is_some() => {
                 *tab.buf(edit.unwrap()) = t.to_string();
@@ -260,19 +231,23 @@ impl TypedSession<'_> {
             ("appendNotReplace", None, None, Some(s)) => tab.append = s,
             ("ShowAdvanceTools", None, None, Some(s)) => tab.advanced = s,
             ("importCodeGo", None, None, None) if click => {
-                if tab.site && tab.xml.is_none() {
-                    return Err(format!("{NOT_PORTED}: downloading a party build"));
+                if tab.site_import() {
+                    // The download, which the session leaves to its client:
+                    // here it never answers
+                    tab.fetching = true;
+                } else {
+                    // What it changed before an error stays
+                    rebuild = self.finish_import(&mut tab, &mut party);
                 }
-                rebuild = self.finish_import(&mut tab, &mut party)?;
             }
             ("clear", None, None, None) if click => {
                 clear_input_text(&mut tab, &mut party);
                 party.enemy_mods.clear();
-                rebuild = true;
+                rebuild = Ok(true);
             }
             ("removeEffects", None, None, None) if click => {
                 wipe_actor(&mut party);
-                rebuild = true;
+                rebuild = Ok(true);
             }
             ("rebuild", None, None, None) if click => {
                 wipe_actor(&mut party);
@@ -288,13 +263,13 @@ impl TypedSession<'_> {
                 self.parse_party(&mut party, "EnemyConditions", &tab.bufs[5])?;
                 self.parse_party(&mut party, "EnemyMods", &tab.bufs[6])?;
                 tab.enemy_mods = party.enemy_mods_label.clone().unwrap_or_default();
-                rebuild = true;
+                rebuild = Ok(true);
             }
             _ => return Err(format!("{NOT_PORTED}: control party.{name}")),
         }
         self.party_tab = Some(tab);
         self.build.party = Arc::new(party);
-        if rebuild {
+        if rebuild? {
             self.rebuild()?;
         }
         Ok(json!([]))
@@ -325,13 +300,13 @@ impl TypedSession<'_> {
             }
         }
         let xml = tab.xml.clone().unwrap_or_default();
-        let doc = engine::xml::parse(&xml)
-            .map_err(|e| format!("{NOT_PORTED}: a party import that does not parse: {e}"))?;
+        let doc = engine::xml::parse(&xml).map_err(|e| format!("{UPSTREAM_ERROR}{e}"))?;
         let root = match doc.children.first() {
             Some(engine::xml::Node::Element(e)) if e.elem == "PathOfBuilding" => e,
-            _ => {
+            None => return Err(format!("{UPSTREAM_ERROR}attempt to index a nil value")),
+            Some(_) => {
                 return Err(format!(
-                    "{NOT_PORTED}: a party import without PathOfBuilding"
+                    "{UPSTREAM_ERROR}'PathOfBuilding' root element missing"
                 ));
             }
         };
@@ -408,6 +383,29 @@ impl TypedSession<'_> {
         }
         Ok(true)
     }
+}
+
+/// `UrlDecode(url)`
+fn url_decode(url: &str) -> String {
+    let bytes = url.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%')
+            .then(|| url.get(i + 1..i + 3))
+            .flatten()
+            .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(match (hex, bytes[i]) {
+            (Some(b), _) => {
+                i += 2;
+                b
+            }
+            (None, b'+') => b' ',
+            (None, b) => b,
+        });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// `clearInputText`: the destination's boxes and labels, and the buff

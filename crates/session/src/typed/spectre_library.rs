@@ -232,7 +232,12 @@ impl<'d> TypedSession<'d> {
         let game = &self.data.game;
         let m = game.setup.minions.get(id).ok_or("no such minion")?;
         let gem_level = to_number(&p.gem_level)
-            .ok_or_else(|| format!("{NOT_PORTED}: no gem level (upstream fails)"))?
+            .ok_or_else(|| {
+                format!(
+                    "{}bad argument #1 to 'm_max' (number expected, got string)",
+                    super::UPSTREAM_ERROR
+                )
+            })?
             .clamp(1.0, 40.0);
         let level = game
             .skills
@@ -345,6 +350,10 @@ impl<'d> TypedSession<'d> {
             ],
         });
         if let Some(controls) = popup["controls"].as_array_mut() {
+            for c in controls.iter_mut().filter_map(J::as_object_mut) {
+                // Nothing selected: no `sel`
+                c.retain(|k, v| k != "sel" || !v.is_null());
+            }
             for ((name, _, tooltip), state) in FILTERS.iter().zip(p.filters) {
                 controls.push(json!({
                     "class": "CheckBoxControl", "enabled": true, "label": "",
@@ -431,12 +440,11 @@ impl<'d> TypedSession<'d> {
         match name {
             "list.delete" if click => {
                 // `OnSelDelete(selIndex, selValue)`, enabled or not
-                let i = p
-                    .dest_sel
-                    .index
-                    .filter(|i| *i <= p.dest.len())
-                    .ok_or_else(|| format!("{NOT_PORTED}: Remove without a row"))?;
-                p.dest.remove(i - 1);
+                // `t_remove(list, nil)` takes the last one
+                let at = p.dest_sel.index.unwrap_or(p.dest.len());
+                if (1..=p.dest.len()).contains(&at) {
+                    p.dest.remove(at - 1);
+                }
                 p.dest_sel = Sel::default();
             }
             "source.add" if click => Self::spectre_add_sel(p),
@@ -498,7 +506,7 @@ impl<'d> TypedSession<'d> {
                     if !p.dest.contains(&v) {
                         let at = req["at"].as_f64().unwrap_or(p.dest.len() as f64 + 1.0);
                         if at < 1.0 || at.fract() != 0.0 || at as usize > p.dest.len() + 1 {
-                            return Err(format!("{NOT_PORTED}: a drop at row {at}"));
+                            return Err(format!("no row {at}"));
                         }
                         p.dest.insert(at as usize - 1, v);
                     }

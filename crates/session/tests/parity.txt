@@ -1,0 +1,866 @@
+// Requests the typed session and the oracle must answer alike
+// (`parity_scenarios_match`): a scenario per `#` line, each on fresh
+// sessions, a request per line. `loadXml` names a build of the corpus or one
+// of these; what is expected comes from the oracle alone.
+= build 1 "<PathOfBuilding><Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" mainSocketGroup=\"1\" viewMode=\"SKILLS\"/><Skills/><Tree activeSpec=\"1\"><Spec title=\"A\" treeVersion=\"3_25\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/></Tree><Items activeItemSet=\"1\"><Item id=\"1\">\n\t\tRarity: RARE\nFoo\nBogus Base\n+30 to maximum Life\n</Item><Item id=\"2\">\n\t\tRarity: RARE\nTest\nOnyx Amulet\n+30 to maximum Life\n</Item></Items></PathOfBuilding>"
+= build 2 "<PathOfBuilding><Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" mainSocketGroup=\"1\" viewMode=\"SKILLS\"/><Skills activeSkillSet=\"1\"><SkillSet id=\"1\"><Skill mainActiveSkill=\"1\" enabled=\"true\" slot=\"Body Armour\"><Gem nameSpec=\"Fireball\" skillId=\"Fireball\" level=\"20\" quality=\"0\" enabled=\"true\"/><Gem nameSpec=\"Added Fire Damage\" skillId=\"SupportAddedFireDamage\" quality=\"0\" enabled=\"true\" level=\"20\"/><Gem nameSpec=\"Bogus\" enabled=\"true\"/></Skill></SkillSet></Skills><Tree activeSpec=\"1\"><Spec title=\"A\" treeVersion=\"3_25\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/></Tree><Items activeItemSet=\"1\"/></PathOfBuilding>"
+= build 3 "<PathOfBuilding><Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" mainSocketGroup=\"1\" viewMode=\"SKILLS\"/><Skills activeSkillSet=\"3\"><SkillSet id=\"3\" title=\"A\"><Skill mainActiveSkill=\"1\" enabled=\"true\"><Gem nameSpec=\"Fireball\" skillId=\"Fireball\" enabled=\"true\" level=\"20\" quality=\"0\"/></Skill></SkillSet><SkillSet id=\"7\" title=\"B\"/></Skills><Tree activeSpec=\"1\"><Spec title=\"A\" treeVersion=\"3_25\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/><Spec title=\"B\" treeVersion=\"3_25\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/></Tree><Items activeItemSet=\"4\"><Item id=\"1\">\n\t\tRarity: RARE\nTest\nOnyx Amulet\n+30 to maximum Life\n</Item><ItemSet id=\"4\" title=\"A\"><Slot name=\"Amulet\" itemId=\"1\"/></ItemSet><ItemSet id=\"9\" title=\"B\"/></Items><Config activeConfigSet=\"2\"><ConfigSet id=\"2\" title=\"A\"/><ConfigSet id=\"5\" title=\"B\"/></Config></PathOfBuilding>"
+= build 4 "<PathOfBuilding><Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" mainSocketGroup=\"1\" viewMode=\"SKILLS\"/><Skills activeSkillSet=\"3\"><SkillSet id=\"3\" title=\"A\"><Skill mainActiveSkill=\"1\" enabled=\"true\"><Gem nameSpec=\"Fireball\" skillId=\"Fireball\" enabled=\"true\" level=\"20\" quality=\"0\"/></Skill></SkillSet><SkillSet id=\"7\" title=\"B\"/></Skills><Tree activeSpec=\"1\"><Spec title=\"A\" treeVersion=\"3_22\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/><Spec title=\"B\" treeVersion=\"3_22\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/></Tree><Items activeItemSet=\"4\"><Item id=\"1\">\n\t\tRarity: RARE\nTest\nOnyx Amulet\n+30 to maximum Life\n</Item><ItemSet id=\"4\" title=\"A\"><Slot name=\"Amulet\" itemId=\"1\"/></ItemSet><ItemSet id=\"9\" title=\"B\"/></Items><Config activeConfigSet=\"2\"><ConfigSet id=\"2\" title=\"A\"/><ConfigSet id=\"5\" title=\"B\"/></Config></PathOfBuilding>"
+= build 5 "<PathOfBuilding><Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" mainSocketGroup=\"1\" viewMode=\"SKILLS\"/><Skills activeSkillSet=\"3\"><SkillSet id=\"3\" title=\"A\"><Skill mainActiveSkill=\"1\" enabled=\"true\"><Gem nameSpec=\"Fireball\" skillId=\"Fireball\" enabled=\"true\" level=\"20\" quality=\"0\"/></Skill></SkillSet><SkillSet id=\"7\" title=\"B\"/></Skills><Tree activeSpec=\"1\"><Spec title=\"A\" treeVersion=\"3_25_alternate\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/><Spec title=\"B\" treeVersion=\"3_25_alternate\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/></Tree><Items activeItemSet=\"4\"><Item id=\"1\">\n\t\tRarity: RARE\nTest\nOnyx Amulet\n+30 to maximum Life\n</Item><ItemSet id=\"4\" title=\"A\"><Slot name=\"Amulet\" itemId=\"1\"/></ItemSet><ItemSet id=\"9\" title=\"B\"/></Items><Config activeConfigSet=\"2\"><ConfigSet id=\"2\" title=\"A\"/><ConfigSet id=\"5\" title=\"B\"/></Config></PathOfBuilding>"
+= build 6 "<PathOfBuilding><Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" mainSocketGroup=\"1\" viewMode=\"SKILLS\"/><Skills activeSkillSet=\"3\"><SkillSet id=\"3\" title=\"A\"><Skill mainActiveSkill=\"1\" enabled=\"true\"><Gem nameSpec=\"Fireball\" skillId=\"Fireball\" enabled=\"true\" level=\"20\" quality=\"0\"/></Skill></SkillSet><SkillSet id=\"7\" title=\"B\"/></Skills><Tree activeSpec=\"1\"><Spec title=\"A\" treeVersion=\"3_25_ruthless\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/><Spec title=\"B\" treeVersion=\"3_25_ruthless\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/></Tree><Items activeItemSet=\"4\"><Item id=\"1\">\n\t\tRarity: RARE\nTest\nOnyx Amulet\n+30 to maximum Life\n</Item><ItemSet id=\"4\" title=\"A\"><Slot name=\"Amulet\" itemId=\"1\"/></ItemSet><ItemSet id=\"9\" title=\"B\"/></Items><Config activeConfigSet=\"2\"><ConfigSet id=\"2\" title=\"A\"/><ConfigSet id=\"5\" title=\"B\"/></Config></PathOfBuilding>"
+= build 7 "<PathOfBuilding><Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" mainSocketGroup=\"1\" viewMode=\"SKILLS\"/><Skills activeSkillSet=\"3\"><SkillSet id=\"3\" title=\"A\"><Skill mainActiveSkill=\"1\" enabled=\"true\"><Gem nameSpec=\"Fireball\" skillId=\"Fireball\" enabled=\"true\" level=\"20\" quality=\"0\"/></Skill></SkillSet><SkillSet id=\"7\" title=\"B\"/></Skills><Tree activeSpec=\"1\"><Spec title=\"A\" treeVersion=\"3_10\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/><Spec title=\"B\" treeVersion=\"3_10\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/></Tree><Items activeItemSet=\"4\"><Item id=\"1\">\n\t\tRarity: RARE\nTest\nOnyx Amulet\n+30 to maximum Life\n</Item><ItemSet id=\"4\" title=\"A\"><Slot name=\"Amulet\" itemId=\"1\"/></ItemSet><ItemSet id=\"9\" title=\"B\"/></Items><Config activeConfigSet=\"2\"><ConfigSet id=\"2\" title=\"A\"/><ConfigSet id=\"5\" title=\"B\"/></Config></PathOfBuilding>"
+= build 8 "<PathOfBuilding><Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" mainSocketGroup=\"1\" viewMode=\"SKILLS\"/><Skills activeSkillSet=\"3\"><SkillSet id=\"3\" title=\"A\"><Skill mainActiveSkill=\"1\" enabled=\"true\"><Gem nameSpec=\"Fireball\" skillId=\"Fireball\" enabled=\"true\" level=\"20\" quality=\"0\"/></Skill></SkillSet><SkillSet id=\"7\" title=\"B\"/></Skills><Tree activeSpec=\"1\"><Spec title=\"A\" treeVersion=\"2_6\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/><Spec title=\"B\" treeVersion=\"2_6\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/></Tree><Items activeItemSet=\"4\"><Item id=\"1\">\n\t\tRarity: RARE\nTest\nOnyx Amulet\n+30 to maximum Life\n</Item><ItemSet id=\"4\" title=\"A\"><Slot name=\"Amulet\" itemId=\"1\"/></ItemSet><ItemSet id=\"9\" title=\"B\"/></Items><Config activeConfigSet=\"2\"><ConfigSet id=\"2\" title=\"A\"/><ConfigSet id=\"5\" title=\"B\"/></Config></PathOfBuilding>"
+= build 9 "<PathOfBuilding><Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" mainSocketGroup=\"1\" viewMode=\"SKILLS\"/><Skills activeSkillSet=\"3\"><SkillSet id=\"3\" title=\"A\"><Skill mainActiveSkill=\"1\" enabled=\"true\"><Gem nameSpec=\"Fireball\" skillId=\"Fireball\" enabled=\"true\" level=\"20\" quality=\"0\"/></Skill></SkillSet><SkillSet id=\"7\" title=\"B\"/></Skills><Tree activeSpec=\"1\"><Spec title=\"A\" treeVersion=\"3_28_ruthless_alternate\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/><Spec title=\"B\" treeVersion=\"3_28_ruthless_alternate\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/></Tree><Items activeItemSet=\"4\"><Item id=\"1\">\n\t\tRarity: RARE\nTest\nOnyx Amulet\n+30 to maximum Life\n</Item><ItemSet id=\"4\" title=\"A\"><Slot name=\"Amulet\" itemId=\"1\"/></ItemSet><ItemSet id=\"9\" title=\"B\"/></Items><Config activeConfigSet=\"2\"><ConfigSet id=\"2\" title=\"A\"/><ConfigSet id=\"5\" title=\"B\"/></Config></PathOfBuilding>"
+= build 10 "<PathOfBuilding><Build level=\"90\" targetVersion=\"3_0\" className=\"Witch\" ascendClassName=\"None\" mainSocketGroup=\"1\" viewMode=\"SKILLS\"/><Skills activeSkillSet=\"3\"><SkillSet id=\"3\" title=\"A\"><Skill mainActiveSkill=\"1\" enabled=\"true\"><Gem nameSpec=\"Fireball\" skillId=\"Fireball\" enabled=\"true\" level=\"20\" quality=\"0\"/></Skill></SkillSet><SkillSet id=\"7\" title=\"B\"/></Skills><Tree activeSpec=\"1\"><Spec title=\"A\" treeVersion=\"3_30\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/><Spec title=\"B\" treeVersion=\"3_30\" classId=\"3\" ascendClassId=\"0\" nodes=\"\"/></Tree><Items activeItemSet=\"4\"><Item id=\"1\">\n\t\tRarity: RARE\nTest\nOnyx Amulet\n+30 to maximum Life\n</Item><ItemSet id=\"4\" title=\"A\"><Slot name=\"Amulet\" itemId=\"1\"/></ItemSet><ItemSet id=\"9\" title=\"B\"/></Items><Config activeConfigSet=\"2\"><ConfigSet id=\"2\" title=\"A\"/><ConfigSet id=\"5\" title=\"B\"/></Config></PathOfBuilding>"
+
+# anoint slots past the item's own
+{"cmd": "setDisplayItem", "text": "Rarity: RARE\nTest\nOnyx Amulet\n--------\nCan have 3 additional Enchantment Modifiers\n+30 to maximum Life"}
+{"cmd": "displayItem"}
+{"cmd": "control", "path": "items.displayItemAnoint2", "click": true}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.notableDB", "sel": 3}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "displayItem"}
+{"cmd": "state"}
+{"cmd": "control", "path": "items.displayItemAnoint3", "click": true}
+{"cmd": "control", "path": "popup.notableDB", "sel": 1}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "displayItem"}
+{"cmd": "control", "path": "items.displayItemAnoint4", "click": true}
+{"cmd": "control", "path": "popup.notableDB", "sel": 1}
+{"cmd": "control", "path": "popup.notableDB.sort", "sel": 2}
+{"cmd": "state"}
+
+# enchantment slots past the item's own
+{"cmd": "setDisplayItem", "text": "Rarity: RARE\nTest\nSorcerer Boots\n--------\nCan have 1 additional Enchantment Modifiers\n+30 to maximum Life"}
+{"cmd": "displayItem"}
+{"cmd": "control", "path": "items.displayItemEnchant2", "click": true}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.enchantment", "sel": 2}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "displayItem"}
+{"cmd": "state"}
+{"cmd": "control", "path": "items.displayItemEnchant2", "click": true}
+{"cmd": "popupButton", "name": "remove"}
+{"cmd": "displayItem"}
+
+# anoint and enchant without an item
+{"cmd": "control", "path": "items.displayItemAnoint", "click": true}
+{"cmd": "state"}
+{"cmd": "control", "path": "items.displayItemEnchant", "click": true}
+{"cmd": "state"}
+{"cmd": "closePopup"}
+{"cmd": "state"}
+{"cmd": "control", "path": "items.displayItemAnoint2", "click": true}
+{"cmd": "state"}
+
+# items without a base dragged between the lists
+{"cmd": "loadXml", "xml": "build 1"}
+{"cmd": "items"}
+{"cmd": "controls", "paths": ["items.itemList"]}
+{"cmd": "control", "path": "items.itemList", "sel": 1, "dragTo": "items.sharedItemList"}
+{"cmd": "sharedLists"}
+{"cmd": "control", "path": "items.itemList", "sel": 2, "dragTo": "items.sharedItemList"}
+{"cmd": "sharedLists"}
+
+# an unknown gem without a level
+{"cmd": "loadXml", "xml": "build 2"}
+{"cmd": "skills"}
+{"cmd": "socketGroupTooltip", "index": 1}
+{"cmd": "copySocketGroup", "index": 1}
+{"cmd": "controlTooltip", "path": "skills.gemSlot3Quality"}
+{"cmd": "control", "path": "skills.gemSlot3Enable", "state": false}
+{"cmd": "control", "path": "skills.gemSlot3Level", "text": ""}
+{"cmd": "controlTooltip", "path": "skills.gemSlot3Enable"}
+{"cmd": "state"}
+
+# the slot after a group's last gem
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "control", "path": "skills.groupList.new", "click": true}
+{"cmd": "control", "path": "skills.gemSlot1Level", "text": "3"}
+{"cmd": "skills"}
+{"cmd": "control", "path": "skills.gemSlot1Name", "text": "Fireball"}
+{"cmd": "skills"}
+{"cmd": "control", "path": "skills.gemSlot2Quality", "text": "7"}
+{"cmd": "skills"}
+{"cmd": "control", "path": "skills.gemSlot3Count", "text": "2"}
+{"cmd": "skills"}
+{"cmd": "control", "path": "skills.gemSlot4Enable", "state": true}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2", "skills.gemSlot5Name", "skills.gemSlot5Level", "skills.gemSlot5Quality", "skills.gemSlot5Enable", "skills.gemSlot5Count", "skills.gemSlot5EnableGlobal1", "skills.gemSlot5EnableGlobal2"]}
+{"cmd": "saveXml"}
+{"cmd": "socketGroupTooltip", "index": 1}
+{"cmd": "copySocketGroup", "index": 1}
+
+# crafting over the class change popup
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "control", "path": "build.classDrop", "sel": 2}
+{"cmd": "state"}
+{"cmd": "craftItem"}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.type", "sel": 3}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "state"}
+{"cmd": "displayItem"}
+{"cmd": "popupButton", "name": "confirm"}
+{"cmd": "state"}
+
+# closing Craft Item over the class change popup
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "control", "path": "build.classDrop", "sel": 2}
+{"cmd": "craftItem"}
+{"cmd": "closePopup"}
+{"cmd": "state"}
+{"cmd": "closePopup"}
+{"cmd": "state"}
+
+# Edit Item Text without an item
+{"cmd": "control", "path": "items.editDisplayItem", "click": true}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.edit", "text": "Test\nOnyx Amulet"}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "state"}
+{"cmd": "displayItem"}
+
+# sockets of an item and of none
+{"cmd": "setDisplayItem", "text": "Rarity: RARE\nTest\nOnyx Amulet\n+30 to maximum Life"}
+{"cmd": "control", "path": "items.displayItemAddSocket", "click": true}
+{"cmd": "displayItem"}
+{"cmd": "control", "path": "items.removeDisplayItem", "click": true}
+{"cmd": "control", "path": "items.displayItemAddSocket", "click": true}
+{"cmd": "displayItem"}
+
+# the item editor's buttons without an item
+{"cmd": "control", "path": "items.displayItemEnchant", "click": true}
+{"cmd": "state"}
+{"cmd": "control", "path": "items.displayItemCorrupt", "click": true}
+{"cmd": "state"}
+{"cmd": "control", "path": "items.displayItemAddImplicit", "click": true}
+{"cmd": "state"}
+{"cmd": "control", "path": "items.displayItemAddCustom", "click": true}
+{"cmd": "state"}
+{"cmd": "control", "path": "items.displayItemAddCrucible", "click": true}
+{"cmd": "state"}
+{"cmd": "control", "path": "items.addDisplayItem", "click": true}
+{"cmd": "state"}
+{"cmd": "control", "path": "items.displayItemCustomModifierRemove1", "click": true}
+{"cmd": "state"}
+
+# a new group's first gem by name
+{"cmd": "control", "path": "skills.groupList.new", "click": true}
+{"cmd": "control", "path": "skills.gemSlot1Name", "text": "Fireball"}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+{"cmd": "control", "path": "skills.gemSlot2Name", "text": "Added Fire Damage"}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+
+# a new group's first gem by level
+{"cmd": "control", "path": "skills.groupList.new", "click": true}
+{"cmd": "control", "path": "skills.gemSlot1Level", "text": "3"}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+{"cmd": "socketGroupTooltip", "index": 1}
+{"cmd": "copySocketGroup", "index": 1}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Quality"}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Enable"}
+{"cmd": "controlTooltip", "path": "skills.groupList", "index": 1}
+{"cmd": "saveXml"}
+{"cmd": "control", "path": "skills.gemSlot1Name", "text": "Fireball"}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+{"cmd": "socketGroupTooltip", "index": 1}
+{"cmd": "copySocketGroup", "index": 1}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Quality"}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Enable"}
+{"cmd": "controlTooltip", "path": "skills.groupList", "index": 1}
+{"cmd": "saveXml"}
+
+# a new group's first gem by level2
+{"cmd": "control", "path": "skills.groupList.new", "click": true}
+{"cmd": "control", "path": "skills.gemSlot1Level", "text": "x"}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+{"cmd": "socketGroupTooltip", "index": 1}
+{"cmd": "copySocketGroup", "index": 1}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Quality"}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Enable"}
+{"cmd": "controlTooltip", "path": "skills.groupList", "index": 1}
+{"cmd": "saveXml"}
+
+# a new group's first gem by quality
+{"cmd": "control", "path": "skills.groupList.new", "click": true}
+{"cmd": "control", "path": "skills.gemSlot1Quality", "text": "7"}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+{"cmd": "socketGroupTooltip", "index": 1}
+{"cmd": "copySocketGroup", "index": 1}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Quality"}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Enable"}
+{"cmd": "controlTooltip", "path": "skills.groupList", "index": 1}
+{"cmd": "saveXml"}
+{"cmd": "control", "path": "skills.gemSlot1Level", "text": "4"}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+{"cmd": "control", "path": "skills.gemSlot1Delete", "click": true}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+
+# a new group's first gem by count
+{"cmd": "control", "path": "skills.groupList.new", "click": true}
+{"cmd": "control", "path": "skills.gemSlot1Count", "text": "2"}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+{"cmd": "socketGroupTooltip", "index": 1}
+{"cmd": "copySocketGroup", "index": 1}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Quality"}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Enable"}
+{"cmd": "controlTooltip", "path": "skills.groupList", "index": 1}
+{"cmd": "saveXml"}
+{"cmd": "control", "path": "skills.gemSlot1EnableGlobal2", "state": false}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+
+# a new group's first gem by enable
+{"cmd": "control", "path": "skills.groupList.new", "click": true}
+{"cmd": "control", "path": "skills.gemSlot1Enable", "state": true}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+{"cmd": "socketGroupTooltip", "index": 1}
+{"cmd": "copySocketGroup", "index": 1}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Quality"}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Enable"}
+{"cmd": "controlTooltip", "path": "skills.groupList", "index": 1}
+{"cmd": "saveXml"}
+{"cmd": "control", "path": "skills.gemSlot1Enable", "state": false}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+{"cmd": "control", "path": "skills.gemSlot1Level", "text": ""}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+{"cmd": "control", "path": "skills.gemSlot2EnableGlobal1", "state": true}
+{"cmd": "control", "path": "skills.gemSlot3Level", "text": "1"}
+{"cmd": "state"}
+
+# the group controls without a group
+{"cmd": "controls", "paths": ["skills.groupLabel", "skills.groupEnabled", "skills.groupCount", "skills.includeInFullDPS"]}
+{"cmd": "controls", "paths": ["skills.groupSlot"]}
+{"cmd": "controls", "paths": ["skills.sourceNote"]}
+{"cmd": "control", "path": "skills.gemSlot1Level", "text": "4"}
+{"cmd": "control", "path": "skills.gemSlot1Enable", "state": true}
+{"cmd": "control", "path": "skills.gemSlot1EnableGlobal1", "state": true}
+{"cmd": "control", "path": "skills.groupLabel", "text": "q"}
+{"cmd": "control", "path": "skills.groupSlot", "sel": 4}
+{"cmd": "control", "path": "skills.groupCount", "text": "4"}
+{"cmd": "control", "path": "skills.includeInFullDPS", "state": true}
+{"cmd": "controls", "paths": ["skills.groupLabel", "skills.groupEnabled", "skills.groupCount", "skills.includeInFullDPS"]}
+{"cmd": "controls", "paths": ["skills.gemSlot1Name"]}
+{"cmd": "controls", "paths": ["skills.gemSlot1ErrMsg"]}
+{"cmd": "control", "path": "skills.imbuedSupport", "text": "A"}
+{"cmd": "control", "path": "skills.groupList.delete", "click": true}
+{"cmd": "control", "path": "skills.groupList.new", "click": true}
+{"cmd": "controls", "paths": ["skills.groupLabel", "skills.groupEnabled", "skills.groupCount", "skills.includeInFullDPS"]}
+{"cmd": "skills"}
+{"cmd": "controls", "paths": ["skills.gemSlot1Delete", "skills.gemSlot1Name", "skills.gemSlot1Level", "skills.gemSlot1Quality", "skills.gemSlot1Enable", "skills.gemSlot1Count", "skills.gemSlot1ErrMsg", "skills.gemSlot1EnableGlobal1", "skills.gemSlot1EnableGlobal2", "skills.gemSlot2Delete", "skills.gemSlot2Name", "skills.gemSlot2Level", "skills.gemSlot2Quality", "skills.gemSlot2Enable", "skills.gemSlot2Count", "skills.gemSlot2ErrMsg", "skills.gemSlot2EnableGlobal1", "skills.gemSlot2EnableGlobal2", "skills.gemSlot3Delete", "skills.gemSlot3Name", "skills.gemSlot3Level", "skills.gemSlot3Quality", "skills.gemSlot3Enable", "skills.gemSlot3Count", "skills.gemSlot3ErrMsg", "skills.gemSlot3EnableGlobal1", "skills.gemSlot3EnableGlobal2", "skills.gemSlot4Delete", "skills.gemSlot4Name", "skills.gemSlot4Level", "skills.gemSlot4Quality", "skills.gemSlot4Enable", "skills.gemSlot4Count", "skills.gemSlot4ErrMsg", "skills.gemSlot4EnableGlobal1", "skills.gemSlot4EnableGlobal2"]}
+{"cmd": "state"}
+
+# the group controls after all are deleted
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "control", "path": "skills.groupList.deleteAll", "click": true}
+{"cmd": "popupButton", "name": "confirm"}
+{"cmd": "state"}
+{"cmd": "skills"}
+{"cmd": "control", "path": "skills.groupLabel", "text": "x"}
+{"cmd": "control", "path": "skills.groupEnabled", "state": false}
+{"cmd": "control", "path": "skills.includeInFullDPS", "state": true}
+{"cmd": "control", "path": "skills.groupCount", "text": "2"}
+{"cmd": "control", "path": "skills.groupSlot", "sel": 3}
+{"cmd": "control", "path": "skills.gemSlot1Name", "text": "Fireball"}
+{"cmd": "control", "path": "skills.gemSlot1Level", "text": "2"}
+{"cmd": "control", "path": "skills.gemSlot1Delete", "click": true}
+{"cmd": "control", "path": "skills.imbuedSupport", "text": "Added"}
+{"cmd": "control", "path": "skills.imbuedSupportClear", "click": true}
+{"cmd": "control", "path": "skills.optimiseSockets", "click": true}
+{"cmd": "control", "path": "skills.groupList.delete", "click": true}
+{"cmd": "controls", "paths": ["skills.groupLabel", "skills.groupEnabled", "skills.groupSlot", "skills.imbuedSupport", "skills.optimiseSockets"]}
+{"cmd": "controls", "paths": ["skills.gemSlot1Name"]}
+{"cmd": "controls", "paths": ["skills.gemSlot1Level"]}
+{"cmd": "controlTooltip", "path": "skills.groupSlot", "index": 1}
+{"cmd": "controlTooltip", "path": "skills.gemSlot1Enable"}
+{"cmd": "skills"}
+{"cmd": "state"}
+
+# a shown group deleted
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "control", "path": "skills.groupList", "sel": 1}
+{"cmd": "control", "path": "skills.groupList.new", "click": true}
+{"cmd": "control", "path": "skills.gemSlot1Name", "text": "Fireball"}
+{"cmd": "removeSocketGroup", "index": 4}
+{"cmd": "skills"}
+{"cmd": "control", "path": "skills.groupLabel", "text": "gone"}
+{"cmd": "control", "path": "skills.gemSlot1Level", "text": "2"}
+{"cmd": "control", "path": "skills.gemSlot1Delete", "click": true}
+{"cmd": "control", "path": "skills.groupList.delete", "click": true}
+{"cmd": "state"}
+
+# a shown group deleted by the skill set's
+{"cmd": "loadXml", "xml": "build 3"}
+{"cmd": "selectSkillSet", "id": 7}
+{"cmd": "selectSkillSet", "id": 3}
+{"cmd": "addSocketGroup", "label": "q"}
+{"cmd": "setGem", "group": 2, "gem": 1, "name": "Cleave"}
+{"cmd": "control", "path": "skills.groupList", "sel": 2}
+{"cmd": "removeSocketGroup", "index": 2}
+{"cmd": "skills"}
+{"cmd": "control", "path": "skills.groupList.delete", "click": true}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "confirm"}
+{"cmd": "skills"}
+{"cmd": "state"}
+
+# imbued supports by name
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "skills"}
+{"cmd": "control", "path": "skills.imbuedSupport", "text": "Added Fire Damage"}
+{"cmd": "skills"}
+{"cmd": "control", "path": "skills.imbuedSupport", "text": "["}
+{"cmd": "control", "path": "skills.imbuedSupport", "text": "added"}
+{"cmd": "control", "path": "skills.imbuedSupport", "text": ""}
+{"cmd": "control", "path": "skills.groupList.new", "click": true}
+{"cmd": "control", "path": "skills.imbuedSupport", "text": "Added Fire Damage"}
+{"cmd": "control", "path": "skills.groupSlot", "sel": 4}
+{"cmd": "control", "path": "skills.imbuedSupport", "text": "Added Fire Damage"}
+{"cmd": "skills"}
+{"cmd": "saveXml"}
+{"cmd": "controls", "paths": ["skills.imbuedSupport", "skills.imbuedSupportClear", "skills.imbuedSupportLabel"]}
+{"cmd": "control", "path": "skills.gemSlot1Name", "text": "["}
+{"cmd": "control", "path": "skills.gemSlot1Name", "text": "%"}
+{"cmd": "skills"}
+
+# party imports that are no builds, and links
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "control", "path": "party.importCodeIn", "text": "eJyzccvPt7PRB5EAFEADbA=="}
+{"cmd": "party"}
+{"cmd": "control", "path": "party.importCodeGo", "click": true}
+{"cmd": "party"}
+{"cmd": "state"}
+{"cmd": "control", "path": "party.importCodeIn", "text": "eJzLy1eoyM0BAAfzAk8="}
+{"cmd": "control", "path": "party.importCodeGo", "click": true}
+{"cmd": "party"}
+{"cmd": "state"}
+{"cmd": "control", "path": "party.importCodeIn", "text": "eJyzCUgsyfBPcyrNzEnJzEu3swlILCqptAMAZGwIdQ=="}
+{"cmd": "control", "path": "party.importCodeGo", "click": true}
+{"cmd": "party"}
+{"cmd": "control", "path": "party.importCodeIn", "text": "eJyzCUgsyfBPcyrNzEnJzEs3srMBM_XtbPTRZQBLpA8B"}
+{"cmd": "control", "path": "party.importCodeGo", "click": true}
+{"cmd": "party"}
+{"cmd": "state"}
+{"cmd": "control", "path": "party.importCodeIn", "text": "https://www.youtube.com/redirect?q=https%3A%2F%2Fpobb.in%2Fabc"}
+{"cmd": "party"}
+{"cmd": "control", "path": "party.importCodeIn", "text": "https://www.google.com/url?q=https%3A%2F%2Fpobb.in%2Fabc&sa=D"}
+{"cmd": "party"}
+{"cmd": "control", "path": "party.importCodeIn", "text": "https://pobb.in/abc"}
+{"cmd": "party"}
+{"cmd": "control", "path": "party.importCodeGo", "click": true}
+{"cmd": "party"}
+{"cmd": "state"}
+
+# party imports of empty builds
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "control", "path": "party.importCodeIn", "text": "eJwDAAAAAAE="}
+{"cmd": "party"}
+{"cmd": "control", "path": "party.importCodeGo", "click": true}
+{"cmd": "party"}
+{"cmd": "control", "path": "party.importCodeIn", "text": "eJyzCUgsyfBPcyrNzEnJzEu3q7DRRxMBANiWDHw="}
+{"cmd": "control", "path": "party.importCodeGo", "click": true}
+{"cmd": "party"}
+{"cmd": "state"}
+
+# copying an item set not numbered from 1
+{"cmd": "loadXml", "xml": "build 3"}
+{"cmd": "control", "path": "items.setManage", "click": true}
+{"cmd": "control", "path": "popup.setList", "sel": 1}
+{"cmd": "control", "path": "popup.setList.copy", "click": true}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "state"}
+{"cmd": "saveXml"}
+
+# a new item set beside ones not numbered from 1
+{"cmd": "loadXml", "xml": "build 3"}
+{"cmd": "control", "path": "items.setManage", "click": true}
+{"cmd": "control", "path": "popup.setList.new", "click": true}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "state"}
+{"cmd": "saveXml"}
+{"cmd": "control", "path": "popup.setList", "sel": 2}
+{"cmd": "control", "path": "popup.setList.delete", "click": true}
+{"cmd": "popupButton", "name": "confirm"}
+{"cmd": "saveXml"}
+{"cmd": "state"}
+
+# config sets not numbered from 1
+{"cmd": "loadXml", "xml": "build 3"}
+{"cmd": "control", "path": "configTab.setManage", "click": true}
+{"cmd": "control", "path": "popup.1.new", "click": true}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.1", "sel": 1}
+{"cmd": "control", "path": "popup.1.copy", "click": true}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "state"}
+{"cmd": "saveXml"}
+{"cmd": "config"}
+
+# tree links of each kind of version
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/3.25.0/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/3.99.0/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/2.6.0/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/3.0.0/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/3.6.2/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/3.10.0/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/ruthless/3.25.0/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/ruthless/3.20.0/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/alternate/3.25.0/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/ruthless-alternate/3.28.0/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/foo/3.25.0/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/3.27.0/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.name", "text": "T"}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/99999999999999999999.1.0/AAAABgMAAAAAAA=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "closePopup"}
+{"cmd": "closePopup"}
+
+# exported links of each kind of version
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "loadXml", "xml": "build 4"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.3", "click": true}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "done"}
+{"cmd": "closePopup"}
+{"cmd": "loadXml", "xml": "build 5"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.3", "click": true}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "done"}
+{"cmd": "closePopup"}
+{"cmd": "loadXml", "xml": "build 6"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.3", "click": true}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "done"}
+{"cmd": "closePopup"}
+{"cmd": "loadXml", "xml": "build 7"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.3", "click": true}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "done"}
+{"cmd": "closePopup"}
+{"cmd": "loadXml", "xml": "build 8"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.3", "click": true}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "done"}
+{"cmd": "closePopup"}
+{"cmd": "loadXml", "xml": "build 9"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.3", "click": true}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "done"}
+{"cmd": "closePopup"}
+
+# tree edits past the list
+{"cmd": "loadXml", "xml": "build 3"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.1", "sel": 2}
+{"cmd": "control", "path": "popup.1.delete", "click": true}
+{"cmd": "popupButton", "name": "confirm"}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.1", "sel": 1}
+{"cmd": "control", "path": "popup.1.delete", "click": true}
+{"cmd": "state"}
+{"cmd": "treeSpecs"}
+{"cmd": "selectTreeSpec", "index": 0}
+{"cmd": "selectTreeSpec", "index": 9}
+{"cmd": "state"}
+
+# Militant Faith with a devotion variant left to Any
+{"cmd": "loadXml", "xml": "build 3"}
+{"cmd": "control", "path": "tree.findTimelessJewel", "click": true}
+{"cmd": "control", "path": "popup.jewelSelect", "sel": 4}
+{"cmd": "control", "path": "popup.devotionSelect1", "sel": 1}
+{"cmd": "control", "path": "popup.devotionSelect2", "sel": 1}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.socketSelect", "sel": 3}
+{"cmd": "control", "path": "popup.nodeSelect", "sel": 4}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "searchButton"}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.searchResults", "sel": 1, "click": true, "doubleClick": true}
+{"cmd": "state"}
+{"cmd": "saveXml"}
+{"cmd": "control", "path": "popup.searchResults", "sel": 1, "click": true, "doubleClick": true}
+{"cmd": "saveXml"}
+{"cmd": "control", "path": "popup.devotionSelect1", "sel": 3}
+{"cmd": "controlTooltip", "path": "popup.searchResults", "index": 2}
+{"cmd": "control", "path": "popup.searchResults", "sel": 2, "click": true, "doubleClick": true}
+{"cmd": "saveXml"}
+
+# tooltips of the gods, bandits and boss skills
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "controlTooltip", "path": "config.pantheonMajorGod"}
+{"cmd": "controlTooltip", "path": "config.pantheonMajorGod", "index": 1}
+{"cmd": "controlTooltip", "path": "config.pantheonMajorGod", "index": 2}
+{"cmd": "controlTooltip", "path": "config.pantheonMajorGod", "index": 3}
+{"cmd": "controlTooltip", "path": "config.pantheonMajorGod", "index": 4}
+{"cmd": "controlTooltip", "path": "config.pantheonMajorGod", "index": 5}
+{"cmd": "controlTooltip", "path": "config.pantheonMajorGod", "index": 6}
+{"cmd": "controlTooltip", "path": "config.pantheonMinorGod"}
+{"cmd": "controlTooltip", "path": "config.pantheonMinorGod", "index": 1}
+{"cmd": "controlTooltip", "path": "config.pantheonMinorGod", "index": 2}
+{"cmd": "controlTooltip", "path": "config.pantheonMinorGod", "index": 3}
+{"cmd": "controlTooltip", "path": "config.pantheonMinorGod", "index": 4}
+{"cmd": "controlTooltip", "path": "config.pantheonMinorGod", "index": 5}
+{"cmd": "controlTooltip", "path": "config.pantheonMinorGod", "index": 6}
+{"cmd": "controlTooltip", "path": "config.pantheonMinorGod", "index": 7}
+{"cmd": "controlTooltip", "path": "config.pantheonMinorGod", "index": 8}
+{"cmd": "controlTooltip", "path": "config.pantheonMinorGod", "index": 9}
+{"cmd": "controlTooltip", "path": "config.pantheonMinorGod", "index": 10}
+{"cmd": "controlTooltip", "path": "config.bandit"}
+{"cmd": "controlTooltip", "path": "config.bandit", "index": 1}
+{"cmd": "controlTooltip", "path": "config.bandit", "index": 2}
+{"cmd": "controlTooltip", "path": "config.bandit", "index": 3}
+{"cmd": "controlTooltip", "path": "config.bandit", "index": 4}
+{"cmd": "controlTooltip", "path": "config.bandit", "index": 5}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills"}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 1}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 2}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 3}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 4}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 5}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 6}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 7}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 8}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 9}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 10}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 11}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 12}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 13}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 14}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 15}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 16}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 17}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 18}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 19}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 20}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 21}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 22}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 23}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 24}
+{"cmd": "controlTooltip", "path": "config.presetBossSkills", "index": 25}
+
+# tooltips of map prefixes
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1"}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 1}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 2}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 3}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 4}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 5}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 6}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 7}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 8}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 9}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 10}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 11}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 12}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 13}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 14}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 15}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 16}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 17}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 18}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 19}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 20}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 21}
+{"cmd": "controlTooltip", "path": "config.MapPrefix1", "index": 22}
+
+# tooltips of map suffixes
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1"}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 1}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 2}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 3}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 4}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 5}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 6}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 7}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 8}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 9}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 10}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 11}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 12}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 13}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 14}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 15}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 16}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 17}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 18}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 19}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 20}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 21}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 22}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 23}
+{"cmd": "controlTooltip", "path": "config.MapSuffix1", "index": 24}
+
+# tooltips of the config lists
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "controlTooltip", "path": "config.enemyIsBoss"}
+{"cmd": "controlTooltip", "path": "config.enemyIsBoss", "index": 1}
+{"cmd": "controlTooltip", "path": "config.enemyIsBoss", "index": 2}
+{"cmd": "controlTooltip", "path": "config.enemyIsBoss", "index": 3}
+{"cmd": "controlTooltip", "path": "config.enemyIsBoss", "index": 4}
+{"cmd": "controlTooltip", "path": "config.enemyIsBoss", "index": 5}
+{"cmd": "controlTooltip", "path": "config.multiplierMapModTier"}
+{"cmd": "controlTooltip", "path": "config.multiplierMapModTier", "index": 1}
+{"cmd": "controlTooltip", "path": "config.multiplierMapModTier", "index": 2}
+{"cmd": "controlTooltip", "path": "config.multiplierMapModTier", "index": 3}
+{"cmd": "controlTooltip", "path": "config.multiplierMapModTier", "index": 4}
+{"cmd": "controlTooltip", "path": "config.ailmentMode"}
+{"cmd": "controlTooltip", "path": "config.ailmentMode", "index": 1}
+{"cmd": "controlTooltip", "path": "config.ailmentMode", "index": 2}
+{"cmd": "controlTooltip", "path": "config.ailmentMode", "index": 3}
+{"cmd": "controlTooltip", "path": "config.ailmentMode", "index": 4}
+{"cmd": "controlTooltip", "path": "config.igniteMode"}
+{"cmd": "controlTooltip", "path": "config.igniteMode", "index": 1}
+{"cmd": "controlTooltip", "path": "config.igniteMode", "index": 2}
+{"cmd": "controlTooltip", "path": "config.igniteMode", "index": 3}
+
+# an item deleted from the list
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "items"}
+{"cmd": "controls", "paths": ["items.itemList", "items.sharedItemList"]}
+{"cmd": "controls", "paths": ["items.itemList", "items.sharedItemList"]}
+{"cmd": "control", "path": "items.itemList", "sel": 1}
+{"cmd": "control", "path": "items.itemList.delete", "click": true}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "confirm"}
+{"cmd": "controls", "paths": ["items.itemList", "items.sharedItemList"]}
+{"cmd": "items"}
+{"cmd": "control", "path": "items.itemList", "sel": 1}
+{"cmd": "control", "path": "items.itemList.delete", "click": true}
+{"cmd": "popupButton", "name": "confirm"}
+{"cmd": "controls", "paths": ["items.itemList", "items.sharedItemList"]}
+{"cmd": "items"}
+
+# an item deleted beside the list
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "controls", "paths": ["items.itemList", "items.sharedItemList"]}
+{"cmd": "deleteItem", "id": 1}
+{"cmd": "controls", "paths": ["items.itemList", "items.sharedItemList"]}
+{"cmd": "control", "path": "items.itemList", "sel": 1}
+{"cmd": "controls", "paths": ["items.itemList", "items.sharedItemList"]}
+{"cmd": "controls", "paths": ["items.itemList", "items.sharedItemList"]}
+{"cmd": "control", "path": "items.itemList.deleteAll", "click": true}
+{"cmd": "popupButton", "name": "confirm"}
+{"cmd": "controls", "paths": ["items.itemList", "items.sharedItemList"]}
+{"cmd": "control", "path": "items.itemList", "sel": 1}
+{"cmd": "control", "path": "items.itemList.delete", "click": true}
+{"cmd": "state"}
+
+# a skill set left before a save
+{"cmd": "loadXml", "xml": "build 3"}
+{"cmd": "control", "path": "skills.setManage", "click": true}
+{"cmd": "control", "path": "popup.1.new", "click": true}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "control", "path": "popup.1", "sel": 1}
+{"cmd": "control", "path": "popup.1.copy", "click": true}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "saveXml"}
+
+# the spectre library's gem level
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "control", "path": "build.mainSkillMinionLibrary", "click": true}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.minionGemLevel", "text": ""}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.source", "sel": 3}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.minionGemLevel", "text": "0"}
+{"cmd": "control", "path": "popup.source", "sel": 4}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.minionGemLevel", "text": "99"}
+{"cmd": "control", "path": "popup.source", "sel": 5}
+{"cmd": "state"}
+
+# loadouts of sets not numbered from 1
+{"cmd": "loadXml", "xml": "build 10"}
+{"cmd": "controls", "paths": ["build.buildLoadouts"]}
+{"cmd": "control", "path": "build.buildLoadouts", "sel": 3}
+{"cmd": "state"}
+{"cmd": "controls", "paths": ["build.buildLoadouts"]}
+{"cmd": "items"}
+{"cmd": "skills"}
+{"cmd": "config"}
+{"cmd": "treeSpecs"}
+{"cmd": "control", "path": "build.buildLoadouts", "sel": 2}
+{"cmd": "state"}
+{"cmd": "saveXml"}
+
+# managing loadouts not numbered from 1
+{"cmd": "loadXml", "xml": "build 10"}
+{"cmd": "control", "path": "build.buildLoadouts", "sel": 5}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.1", "sel": 2}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.1.copy", "click": true}
+{"cmd": "state"}
+{"cmd": "control", "path": "popup.edit", "text": "New one"}
+{"cmd": "popupButton", "name": "save"}
+{"cmd": "state"}
+{"cmd": "controls", "paths": ["build.buildLoadouts"]}
+{"cmd": "control", "path": "popup.1", "sel": 1}
+{"cmd": "control", "path": "popup.1.delete", "click": true}
+{"cmd": "state"}
+{"cmd": "popupButton", "name": "confirm"}
+{"cmd": "state"}
+{"cmd": "controls", "paths": ["build.buildLoadouts"]}
+{"cmd": "items"}
+{"cmd": "skills"}
+{"cmd": "treeSpecs"}
+{"cmd": "saveXml"}
+
+# a tree link with a mastery its tree lacks
+{"cmd": "loadXml", "xml": "gen-0001"}
+{"cmd": "control", "path": "items.specButton", "click": true}
+{"cmd": "control", "path": "popup.2", "click": true}
+{"cmd": "control", "path": "popup.edit", "text": "https://www.pathofexile.com/passive-skill-tree/3.15.0/AAAABgIAAAABAAEAAQ=="}
+{"cmd": "popupButton", "name": "import"}
+{"cmd": "treeSpecs"}
+{"cmd": "state"}

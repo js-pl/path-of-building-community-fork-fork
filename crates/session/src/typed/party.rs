@@ -335,7 +335,7 @@ impl TypedSession<'_> {
         d["sel"] = json!(sel + 1);
         put(8, h + 44, d);
         let mut go = take("importCodeGo");
-        go["enabled"] = json!(tab.valid);
+        go["enabled"] = json!(tab.valid && !tab.fetching);
         put(176, h + 44, go);
         let mut a = take("appendNotReplace");
         a["state"] = json!(tab.append);

@@ -7,7 +7,7 @@
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
 use super::display_stats::{Ctx, Stat};
-use super::{NOT_PORTED, Result, TypedSession, num};
+use super::{NOT_PORTED, Result, TypedSession, UPSTREAM_ERROR, num};
 use engine::actor::OutVal;
 use engine::calcs::Output;
 use engine::mods::Sym;
@@ -336,18 +336,24 @@ impl TypedSession<'_> {
             tip.add_separator(10.0);
         }
         let gem_at = |(g, k): (usize, usize)| groups.get(g).and_then(|g| g.gem_list.get(k));
-        let unported = || format!("{NOT_PORTED}: a socket group tooltip of a gem without a level");
+        // The gem's shown level is compared with its own, then written with
+        // `%d`: a gem without data may have none, or the default's name
+        let no_level = |named: bool| {
+            if named {
+                format!("{UPSTREAM_ERROR}bad argument #4 to 'format' (number expected, got string)")
+            } else {
+                format!("{UPSTREAM_ERROR}attempt to compare two nil values")
+            }
+        };
+        let unset = || no_level(false);
         let magic = cc("MAGIC");
         // "%s%s ^7%d%s/%d%s" of an effect
         let effect_line = |e: &engine::sidebar::EffectInfo| -> Result<String> {
-            let col = skill_color(e.color).ok_or_else(unported)?;
-            let level = e.level.ok_or_else(unported)?;
+            let col = skill_color(e.color).ok_or_else(unset)?;
+            let level = e.level.ok_or_else(unset)?;
             let src = e.src.and_then(gem_at);
             let (sl, sq) = match src {
-                Some(g) => (
-                    g.level.ok_or_else(unported)?,
-                    g.quality.ok_or_else(unported)?,
-                ),
+                Some(g) => (g.level.ok_or_else(unset)?, g.quality.ok_or_else(unset)?),
                 None => (level, e.quality),
             };
             let plus = |v: f64, s: f64| {
@@ -430,10 +436,12 @@ impl TypedSession<'_> {
                 .map(|e| e.name.clone())
                 .or(gem.gem.as_ref().map(|g| g.name.clone()))
                 .unwrap_or_else(|| gem.name_spec.clone());
-            let level = gem.level.ok_or_else(unported)?;
-            let quality = gem.quality.ok_or_else(unported)?;
+            let level = gem
+                .level
+                .ok_or_else(|| no_level(gem.level_name.is_some()))?;
+            let quality = gem.quality.ok_or_else(unset)?;
             let (dl, dq) = match disp {
-                Some(d) => (d.level.ok_or_else(unported)?, d.quality),
+                Some(d) => (d.level.ok_or_else(unset)?, d.quality),
                 None => (level, quality),
             };
             let plus = |v: f64, s: f64| {
