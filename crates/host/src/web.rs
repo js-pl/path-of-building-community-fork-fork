@@ -22,6 +22,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
+/// Where the page asks for a build code on another site, whose raw link is
+/// the query
+const DOWNLOAD_PATH: &str = "/download";
+
 /// The address the web app is served on by default
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8730";
 /// The WebSocket's path
@@ -270,6 +274,14 @@ impl Web {
                 403,
                 "Path of Building: open the link `pob host` printed (it holds this launch's key)",
             );
+            r.headers.push(("Cache-Control", "no-store".into()));
+            return r;
+        }
+        if req.path == DOWNLOAD_PATH && req.method == "GET" {
+            let mut r = match crate::download::build_code(&req.query, &crate::download::fetch) {
+                Ok(code) => Response::text(200, &code),
+                Err((status, e)) => Response::text(status, &e),
+            };
             r.headers.push(("Cache-Control", "no-store".into()));
             return r;
         }
