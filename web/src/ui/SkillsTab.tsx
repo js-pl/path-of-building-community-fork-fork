@@ -8,6 +8,7 @@ import { engine } from "../app";
 import type { Gem, Skills, TooltipLine } from "../engine/types";
 import { ColorText, stripColors } from "./ColorText";
 import { TooltipView } from "./Tooltip";
+import { listKeys, rowTab } from "./keys";
 
 type GemInfo = { name: string; support: boolean; color?: number; tags?: string };
 
@@ -64,22 +65,21 @@ export function SkillsTab({ act, rev }: TabProps) {
             New group
           </button>
         </div>
-        <ul>
+        <ul onKeyDown={listKeys}>
           {skills.groups.map((g, i) => (
-            <li key={i} class={(i + 1 === sel ? "selected " : "") + (g.enabled ? "" : "disabled")} onClick={() => setSel(i + 1)}>
+            <li key={i} class={(i + 1 === sel ? "selected " : "") + (g.enabled ? "" : "disabled")}>
               <input
                 type="radio"
                 name="main"
                 title="Main skill"
                 checked={skills.mainSocketGroup === i + 1}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  act("setMainSocketGroup", { index: i + 1 });
-                }}
+                onChange={() => act("setMainSocketGroup", { index: i + 1 })}
               />
-              <ColorText text={g.displayLabel || g.label || "<No active skills>"} />
-              {g.slot ? <span class="slot"> ({g.slot})</span> : null}
-              {g.includeInFullDPS ? <span class="fulldps" title="Included in Full DPS"> FD</span> : null}
+              <button class="row" aria-pressed={i + 1 === sel} tabIndex={rowTab(i, sel - 1)} onClick={() => setSel(i + 1)}>
+                <ColorText text={g.displayLabel || g.label || "<No active skills>"} />
+                {g.slot ? <span class="slot"> ({g.slot})</span> : null}
+                {g.includeInFullDPS ? <span class="fulldps" title="Included in Full DPS"> FD</span> : null}
+              </button>
             </li>
           ))}
         </ul>
@@ -96,7 +96,7 @@ export function SkillsTab({ act, rev }: TabProps) {
       </div>
       {group ? (
         <div class="group-editor">
-          <div class="row">
+          <div class="fields">
             <label>
               Label{" "}
               <input type="text" value={group.label ?? ""} onChange={(e) => act("setSocketGroup", { index: sel, label: (e.target as HTMLInputElement).value })} />
@@ -174,16 +174,16 @@ export function SkillsTab({ act, rev }: TabProps) {
                     />
                     {g.error ? <div class="error">{stripColors(g.error)}</div> : null}
                   </td>
-                  <td>
+                  <td data-label="Level">
                     <input type="number" min={1} max={40} value={g.level} onChange={(e) => setGem(i + 1, { level: Number((e.target as HTMLInputElement).value) })} />
                   </td>
-                  <td>
+                  <td data-label="Quality">
                     <input type="number" min={0} max={23} value={g.quality} onChange={(e) => setGem(i + 1, { quality: Number((e.target as HTMLInputElement).value) })} />
                   </td>
-                  <td>
+                  <td data-label="Enabled">
                     <input type="checkbox" checked={g.enabled} onChange={(e) => setGem(i + 1, { enabled: (e.target as HTMLInputElement).checked })} />
                   </td>
-                  <td>
+                  <td data-label="Count">
                     <input type="number" min={1} value={g.count ?? 1} onChange={(e) => setGem(i + 1, { count: Number((e.target as HTMLInputElement).value) })} />
                   </td>
                   <td>

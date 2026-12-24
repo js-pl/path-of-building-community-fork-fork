@@ -27,7 +27,7 @@ export function ConfigTab({ rev, act, setControl }: TabProps) {
             ))}
           </select>
         ) : null}
-        <input type="search" placeholder="Search options" value={search} onInput={(e) => setSearch((e.target as HTMLInputElement).value)} />
+        <input type="search" data-search aria-label="Search options" placeholder="Search options" value={search} onInput={(e) => setSearch((e.target as HTMLInputElement).value)} />
       </div>
       <div class="config-grid">
         {config.sections.map((sec) => {

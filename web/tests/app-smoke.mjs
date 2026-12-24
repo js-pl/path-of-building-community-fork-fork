@@ -1,0 +1,136 @@
+// End to end on the browser-only app: Playwright drives the built bundle,
+// its engine in the wasm workers, on a corpus build. Checks what a person
+// would notice at once: every tab opens at desktop and phone width with
+// nothing running out of the page or its box, and the keyboard reaches them.
+//
+//   npm run build:wasm && npm run build:data && npm run build
+//   node tests/app-smoke.mjs
+//
+// Needs Playwright with Chromium; not part of `npm test`.
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { dirname, extname, join, normalize } from "node:path";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const web = join(dirname(fileURLToPath(import.meta.url)), "..");
+const dist = join(web, "dist");
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+const server = createServer(async (req, res) => {
+  const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname));
+  try {
+    const body = await readFile(join(dist, path.endsWith("/") ? path + "index.html" : path));
+    res.writeHead(200, { "content-type": types[extname(path) || ".html"] ?? "application/octet-stream" }).end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const url = `http://127.0.0.1:${server.address().port}/`;
+
+const xml = await readFile(join(web, "../corpus/generated/gen-0004.xml"), "utf8");
+const tabs = ["Import/Export", "Tree", "Skills", "Items", "Calcs", "Config", "Notes", "Party"];
+const ready = { Skills: ".group-editor", Items: ".slots", Calcs: ".calc-section", Config: ".config-section", Notes: ".notes-tab", Party: ".party-tab", Tree: ".tree-stage" };
+
+// A page on the corpus build, imported as a user does
+async function open(browser, options) {
+  const page = await browser.newPage(options);
+  page.on("pageerror", (e) => {
+    throw e;
+  });
+  await page.goto(url);
+  await page.locator(".sidebar").waitFor({ timeout: 120_000 });
+  await page.getByRole("tab", { name: "Import/Export" }).click();
+  await page.locator(".import-tab textarea").first().fill(xml);
+  await page.getByText("XML is valid").waitFor();
+  await page.getByLabel("Import mode").selectOption("new");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.locator('[role="tab"][aria-selected="true"]', { hasText: "Tree" }).waitFor({ timeout: 60_000 });
+  return page;
+}
+
+async function layout(page, width) {
+  for (const t of tabs) {
+    await page.getByRole("tab", { name: t }).click();
+    await page.locator(ready[t] ?? ".import-tab").first().waitFor({ timeout: 60_000 });
+    const out = await page.evaluate(() => {
+      const wider = (sel) => [...document.querySelectorAll(sel)].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className);
+      return [...wider("html, .content"), ...wider(".calc-section, .config-section")];
+    });
+    assert.deepEqual(out, [], `${t} at ${width}px: wider than its box`);
+  }
+}
+
+// The keyboard alone: tabs, lists, breakdowns, dialogs, search
+async function keyboard(page) {
+  const active = () => page.evaluate(() => document.activeElement.textContent);
+  const tab = (t) => page.locator('[role="tab"][aria-selected="true"]', { hasText: t }).waitFor();
+  await page.keyboard.press("Alt+3");
+  await tab("Items");
+  await page.getByRole("tab", { name: "Items" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await tab("Calcs");
+  assert.equal(await active(), "Calcs");
+
+  const cell = page.locator("td.has-breakdown").first();
+  await cell.waitFor();
+  await cell.focus();
+  await page.keyboard.press("Enter");
+  await page.locator(".breakdown").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".breakdown").waitFor({ state: "detached" });
+
+  await page.keyboard.press("Alt+2");
+  const rows = page.locator(".group-list .row");
+  await rows.first().focus();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await active(), await rows.nth(1).innerText());
+  await page.keyboard.press("Enter");
+  await page.locator(".group-list li.selected", { hasText: await active() }).waitFor();
+
+  // Crafting opens one of the engine's popups; Escape closes it
+  await page.keyboard.press("Alt+3");
+  const craft = page.getByRole("button", { name: "Craft item..." });
+  await craft.focus();
+  await page.keyboard.press("Enter");
+  const popup = page.getByRole("dialog");
+  await popup.waitFor();
+  await page.keyboard.press("Escape");
+  await popup.waitFor({ state: "detached" });
+  assert.equal(await active(), "Craft item...");
+
+  await page.keyboard.press("Control+i");
+  await tab("Import/Export");
+  await page.keyboard.press("Alt+5");
+  await page.getByLabel("Search options").waitFor();
+  await page.keyboard.press("Control+f");
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Search options");
+}
+
+const browser = await chromium.launch();
+try {
+  await Promise.all([
+    (async () => {
+      const page = await open(browser, { viewport: { width: 1440, height: 900 } });
+      await layout(page, 1440);
+      await keyboard(page);
+    })(),
+    (async () => {
+      const page = await open(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+      await layout(page, 390);
+      // The sidebar is one line until it is opened
+      const level = page.getByLabel("Level", { exact: true }).first();
+      assert.equal(await level.isVisible(), false);
+      await page.getByRole("button", { name: /Life/ }).click();
+      await level.waitFor();
+    })(),
+  ]);
+  console.log("ok: every tab fits at desktop and phone width, and the keyboard works them");
+} finally {
+  await browser.close();
+  server.close();
+}
