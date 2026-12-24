@@ -99,7 +99,7 @@ export function TreeTab({ act: edit, rev, against, beside, other, name }: TabPro
   const [hover, setHover] = useState<{ node: TreeNode; x: number; y: number; r: number } | null>(null);
   // The node hovered last stays the tab's selection for the agents
   useEffect(() => {
-    if (hover && !other) reportContext({ selection: { node: hover.node.id } });
+    if (hover && !other && !only?.has(hover.node.id)) reportContext({ selection: { node: hover.node.id } });
   }, [hover?.node.id]);
   const [tip, setTip] = useState<{ id: number; lines: TooltipLine[] } | null>(null);
   const [path, setPath] = useState<Set<number>>(new Set());
