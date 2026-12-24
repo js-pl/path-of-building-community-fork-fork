@@ -5,6 +5,7 @@
 //!
 //! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
 
+use super::item_crafts::{Craft, Make};
 use super::{NOT_PORTED, Result, TypedSession};
 use engine::calc_override::Override;
 use engine::calculator::MiscCalculator;
@@ -212,6 +213,47 @@ impl<'d> TypedSession<'d> {
             .popups
             .insert(0, super::item_popups::ItemPopup::Enchant(Box::new(p)));
         Ok(())
+    }
+
+    /// Every enchantment of the popup, of every skill and source
+    pub(super) fn enchant_crafts(&self, p: &EnchantPopup) -> Result<Vec<Craft>> {
+        let e = self.popup_enchantments(p)?;
+        let mut out = Vec::new();
+        let mut push = |skill: Option<&String>, list: &[(String, Vec<String>)]| {
+            for (source, _) in ENCHANTMENT_SOURCES {
+                for line in Enchantments::lines(list, source).into_iter().flatten() {
+                    out.push(Craft {
+                        source: "enchant",
+                        id: line.clone(),
+                        lines: line.split('/').map(String::from).collect(),
+                        affix: None,
+                        group: None,
+                        level: None,
+                        skill: skill.cloned(),
+                        used: skill.is_none_or(|s| p.skills_used.contains(s)),
+                        make: Make::Enchant(line.clone()),
+                    });
+                }
+            }
+        };
+        if p.have_skills {
+            for (skill, list) in &e.skills {
+                push(Some(skill), list);
+            }
+        } else {
+            push(None, &e.sources);
+        }
+        Ok(out)
+    }
+
+    /// The display item with an enchantment, as the popup's Enchant makes it
+    pub(super) fn item_enchanted(&self, line: &str) -> Result<Item> {
+        let display = self.display_item.as_ref().ok_or("no item in the editor")?;
+        let mut item = Item::new(&self.data.item_context(), &display.build_raw(), None, false)?;
+        item.id = display.id;
+        enchant(&mut item, 1, Some(line), false)?;
+        self.build_and_parse_raw(&mut item)?;
+        Ok(item)
     }
 
     /// `enchantItem(idx, remove)`

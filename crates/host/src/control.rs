@@ -15,7 +15,9 @@
 //! `agent` reuses an agent directory; without it the connection gets a new
 //! one, `<harness>-<time>`. `"ui_build": true` with no `builds` grants the
 //! user's build the UI shows when the connection is made (none when no UI
-//! shows one); the grant stays that build when the UI shows another. The socket is the user's (only they can open
+//! shows one); the grant stays that build when the UI shows another.
+//! `"unsandboxed": true` marks the connection for the user's list, nothing
+//! more. The socket is the user's (only they can open
 //! it), so a hello may name any of the user's builds; no request after it
 //! changes the grant.
 
@@ -143,6 +145,7 @@ pub fn connection_in(
         writeln!(stream.get_mut(), "{}", admin(req, reg))?;
         return Ok(());
     }
+    let unsandboxed = matches!(&hello, Ok(h) if h["hello"]["unsandboxed"] == true);
     let ui_build = |h: &J| h["hello"]["ui_build"] == true;
     let grant = match hello.and_then(|h| grant_of(&h, now).map(|g| (g, ui_build(&h)))) {
         Ok((mut g, ui)) => {
@@ -170,6 +173,11 @@ pub fn connection_in(
         } })
     )?;
     let listed = registry.map(|(reg, close)| (reg, reg.add("socket", &grant, None, close)));
+    if let Some((reg, id)) = listed
+        && unsandboxed
+    {
+        reg.set_unsandboxed(id);
+    }
     let r = serve_lines(&mut stream, &grant, calls, listed);
     if let Some((reg, id)) = listed {
         reg.remove(id);

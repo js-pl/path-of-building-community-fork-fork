@@ -1,7 +1,7 @@
 // End to end on the browser-only app: Playwright drives the built bundle,
 // its engine in the wasm workers, on a corpus build. Checks what a person
 // would notice at once: every tab opens at desktop and phone width with
-// nothing running out of the page or its box.
+// nothing running out of the page or its box, and the keyboard reaches them.
 //
 //   npm run build:wasm && npm run build:data && npm run build
 //   node tests/app-smoke.mjs
@@ -65,12 +65,97 @@ async function layout(page, width) {
   }
 }
 
+// The keyboard alone: tabs, lists, breakdowns, dialogs, search
+async function keyboard(page) {
+  const active = () => page.evaluate(() => document.activeElement.textContent);
+  const tab = (t) => page.locator('[role="tab"][aria-selected="true"]', { hasText: t }).waitFor();
+  await page.keyboard.press("Alt+3");
+  await tab("Items");
+  await page.getByRole("tab", { name: "Items" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await tab("Calcs");
+  assert.equal(await active(), "Calcs");
+
+  const cell = page.locator("td.has-breakdown").first();
+  await cell.waitFor();
+  await cell.focus();
+  await page.keyboard.press("Enter");
+  await page.locator(".breakdown").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".breakdown").waitFor({ state: "detached" });
+
+  await page.keyboard.press("Alt+2");
+  const rows = page.locator(".group-list .row");
+  await rows.first().focus();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await active(), await rows.nth(1).innerText());
+  await page.keyboard.press("Enter");
+  await page.locator(".group-list li.selected", { hasText: await active() }).waitFor();
+
+  // Crafting opens one of the engine's popups; Escape closes it
+  await page.keyboard.press("Alt+3");
+  const craft = page.getByRole("button", { name: "Craft item..." });
+  await craft.focus();
+  await page.keyboard.press("Enter");
+  const popup = page.getByRole("dialog");
+  await popup.waitFor();
+  await page.keyboard.press("Escape");
+  await popup.waitFor({ state: "detached" });
+  assert.equal(await active(), "Craft item...");
+
+  await page.keyboard.press("Control+i");
+  await tab("Import/Export");
+  await page.keyboard.press("Alt+5");
+  await page.getByLabel("Search options").waitFor();
+  await page.keyboard.press("Control+f");
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Search options");
+}
+
+// The tree: Enter in the search shows one match after another with its
+// tooltip, and a node shown is allocated from the keyboard, or with the sheet a tap opens
+async function tree(page, touch) {
+  await page.getByRole("tab", { name: "Tree" }).click();
+  const search = page.getByLabel("Search nodes");
+  await search.fill('keystone "of"');
+  const count = page.locator(".search-count");
+  await page.waitForFunction(() => /^[1-9]\d* found$/.test(document.querySelector(".search-count").textContent.trim()));
+  await search.press("Enter");
+  assert.match(await count.innerText(), /^1 of \d+$/);
+  const tip = page.locator(touch ? ".node-sheet" : ".floating");
+  await tip.locator(".tooltip").waitFor();
+  assert.ok(!(await tip.innerText()).includes("Tip:"));
+  const box = await tip.boundingBox();
+  const size = page.viewportSize();
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= size.width && box.y + box.height <= size.height, JSON.stringify(box));
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `tree-${touch ? "phone" : "desk"}.png`) });
+  const points = page.locator(".points");
+  const before = await points.textContent();
+  const canvas = page.locator(".tree-canvas");
+  if (touch) {
+    // Closed, a tap on the node shows it again and allocates nothing
+    const b = await canvas.boundingBox();
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 4];
+    await tip.getByRole("button", { name: "Close" }).tap();
+    await tip.waitFor({ state: "detached" });
+    await page.touchscreen.tap(x, y);
+    await tip.waitFor();
+    assert.equal(await points.textContent(), before);
+    await tip.getByRole("button", { name: "Allocate" }).tap();
+  } else {
+    await canvas.focus();
+    await page.keyboard.press("Enter");
+  }
+  await page.waitForFunction((t) => document.querySelector(".points").textContent !== t, before, { timeout: 30_000 });
+}
+
 const browser = await chromium.launch();
 try {
   await Promise.all([
     (async () => {
       const page = await open(browser, { viewport: { width: 1440, height: 900 } });
       await layout(page, 1440);
+      await keyboard(page);
+      await tree(page, false);
     })(),
     (async () => {
       const page = await open(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -80,9 +165,11 @@ try {
       assert.equal(await level.isVisible(), false);
       await page.getByRole("button", { name: /Life/ }).click();
       await level.waitFor();
+      await page.getByRole("button", { name: /Life/ }).click();
+      await tree(page, true);
     })(),
   ]);
-  console.log("ok: every tab fits at desktop and phone width");
+  console.log("ok: every tab fits at desktop and phone width, and the keyboard works them");
 } finally {
   await browser.close();
   server.close();

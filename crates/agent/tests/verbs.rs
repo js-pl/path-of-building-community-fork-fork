@@ -397,6 +397,303 @@ fn anointed_by_the_editor(d: &'static TypedData, notables: &[&str]) -> String {
         .to_string()
 }
 
+/// The build's XML after the item editor's own controls craft an item:
+/// `steps` are commands, or a drop-down of the popup with the text of the
+/// entry to pick
+fn crafted_by_the_editor(d: &'static TypedData, id: u64, steps: &[J]) -> String {
+    let mut s = session::Dispatcher::typed(d);
+    let mut run = |req: J| -> J {
+        let r: J = serde_json::from_str(&s.request(&req.to_string()).unwrap()).unwrap();
+        assert!(r.get("error").is_none(), "{req}: {r}");
+        r["ok"].clone()
+    };
+    run(json!({ "cmd": "loadXml", "xml": corpus(BUILD), "name": "RF" }));
+    run(json!({ "cmd": "setDisplayItem", "id": id }));
+    for step in steps {
+        let Some(text) = step["pick"].as_str() else {
+            run(step.clone());
+            continue;
+        };
+        let state = run(json!({ "cmd": "state" }));
+        let control = state["popups"][0]["controls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["path"] == step["path"])
+            .unwrap_or_else(|| panic!("{step}: {state}"))
+            .clone();
+        let row = control["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|x| x.to_string().contains(text))
+            .unwrap_or_else(|| panic!("{step}: {control}"));
+        run(json!({ "cmd": "control", "path": step["path"], "sel": row + 1 }));
+    }
+    run(json!({ "cmd": "saveDisplayItem" }));
+    run(json!({ "cmd": "saveXml" }))["xml"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// A mod's line with `#` for its numbers and ranges, as a group is labelled
+fn numberless(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        let range = (c == '(')
+            .then(|| rest.find(')'))
+            .flatten()
+            .filter(|&e| rest[1..e].chars().all(|c| "0123456789.-".contains(c)));
+        let n = match range {
+            Some(e) => e + 1,
+            None => rest
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .count(),
+        };
+        if n > 0 {
+            out.push('#');
+            rest = &rest[n..];
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
+/// `craft` with a source: each equals the editor's popup or control
+fn craft_mods(d: &'static TypedData) {
+    let g = grant();
+    let click = |c: &str| json!({ "cmd": "control", "path": format!("items.{c}"), "click": true });
+    let pick = |c: &str, text: &str| json!({ "path": format!("popup.{c}"), "pick": text });
+    let save = json!({ "cmd": "popupButton", "name": "save" });
+    // The one craft of a source whose text holds `query`
+    let find = |a: &mut Agent<MemStore>, slot: &str, source: &str, query: &str| -> J {
+        let r = ok(
+            a,
+            &g,
+            json!({ "verb": "search", "kind": "crafts", "slot": slot, "source": source, "query": query, "limit": 200 }),
+        );
+        assert!(r["total"].as_u64().unwrap() > 0, "{source} {query}: {r}");
+        r["found"][0].clone()
+    };
+    for (slot, id, source, query, open, list) in [
+        (
+            "Belt",
+            10,
+            "bench",
+            "to Dexterity",
+            "displayItemAddCustom",
+            "modSelect",
+        ),
+        (
+            "Belt",
+            10,
+            "corrupted",
+            "Rarity of Items",
+            "displayItemCorrupt",
+            "implicit1",
+        ),
+        (
+            "Gloves",
+            5,
+            "enchant",
+            "Trigger",
+            "displayItemEnchant",
+            "enchantment",
+        ),
+        (
+            "Body Armour",
+            4,
+            "exarch",
+            "",
+            "displayItemAddImplicit",
+            "modSelect",
+        ),
+    ] {
+        let mut a = agent(d, corpus(BUILD));
+        let c = find(&mut a, slot, source, query);
+        let r = ok(
+            &mut a,
+            &g,
+            json!({ "verb": "craft", "slot": slot, "source": source, "mod": c["mod"] }),
+        );
+        assert!(r["label"].as_str().unwrap().starts_with("craft "), "{r}");
+        assert_eq!(r["done"][0]["lines"], c["lines"], "{r}");
+        let line = c["lines"][0].as_str().unwrap();
+        let mut steps = Vec::new();
+        if source == "exarch" {
+            // The implicit needs the influence, and is listed in its group
+            steps.push(json!({ "cmd": "control", "path": "items.displayItemInfluence", "sel": 8 }));
+        }
+        steps.push(click(open));
+        if source == "exarch" {
+            steps.push(pick("modGroupSelect", &numberless(line)));
+        }
+        steps.push(pick(list, line));
+        steps.push(save.clone());
+        assert_eq!(
+            xml_of(&mut a),
+            crafted_by_the_editor(d, id, &steps),
+            "{source}"
+        );
+    }
+    // A second bench mod replaces the first; null takes it off
+    let mut a = agent(d, corpus(BUILD));
+    let dex = find(&mut a, "Belt", "bench", "to Dexterity");
+    let fire = find(&mut a, "Belt", "bench", "to Fire Resistance");
+    let bench = |m: &J| json!({ "verb": "craft", "slot": "Belt", "source": "bench", "mod": m });
+    ok(&mut a, &g, bench(&fire["mod"]));
+    let once = xml_of(&mut a);
+    ok(&mut a, &g, bench(&dex["mod"]));
+    let r = ok(&mut a, &g, bench(&fire["mod"]));
+    assert_eq!(r["done"][0]["replaced"], true, "{r}");
+    assert_eq!(xml_of(&mut a), once);
+    let r = ok(&mut a, &g, bench(&J::Null));
+    assert_eq!(r["done"][0]["removed"], true, "{r}");
+    assert_eq!(xml_of(&mut a), crafted_by_the_editor(d, 10, &[]));
+    // A prefix goes in the first free slot, or in the one named
+    let life = find(&mut a, "Belt", "prefix", "Energy Shield");
+    let r = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "craft", "slot": "Belt", "source": "prefix", "mod": life["mod"] }),
+    );
+    let id = life["mod"].as_str().unwrap();
+    let xml = xml_of(&mut a);
+    let slots: Vec<&str> = xml
+        .lines()
+        .skip_while(|l| !l.contains("Leather Belt"))
+        .filter(|l| l.starts_with("Prefix: "))
+        .take(3)
+        .collect();
+    assert_eq!(
+        slots,
+        [
+            "Prefix: {range:0.5}IncreasedLife7",
+            &format!("Prefix: {{range:0.5}}{id}"),
+            "Prefix: None"
+        ],
+        "{r}"
+    );
+    // What it refuses
+    for (req, why) in [
+        (
+            json!({ "verb": "craft", "slot": "Belt", "source": "bench", "mod": "nothing" }),
+            "no bench mod",
+        ),
+        (
+            json!({ "verb": "craft", "slot": "Belt", "source": "trade", "mod": "1" }),
+            "the sources: bench",
+        ),
+        (
+            json!({ "verb": "craft", "slot": "Belt", "source": "bench", "mod": "1", "index": 2 }),
+            "index picks",
+        ),
+        (
+            json!({ "verb": "craft", "slot": "Belt", "source": "exarch", "mod": "x" }),
+            "offers no exarch",
+        ),
+        (
+            json!({ "verb": "craft", "slot": "Belt", "source": "bench" }),
+            "source and mod",
+        ),
+        (
+            json!({ "verb": "craft", "slot": "Belt", "source": "essence", "mod": null }),
+            "can be removed",
+        ),
+    ] {
+        let e = err(&mut a, &g, req);
+        assert!(e.contains(why), "{e}");
+    }
+    let c = find(&mut a, "Belt", "corrupted", "");
+    ok(
+        &mut a,
+        &g,
+        json!({ "verb": "craft", "slot": "Belt", "source": "corrupted", "mod": c["mod"] }),
+    );
+    let e = err(&mut a, &g, bench(&dex["mod"]));
+    assert!(e.contains("is corrupted"), "{e}");
+}
+
+/// `add_item` with a unique's name: the unique list's item, as adding its
+/// text does
+fn add_uniques(d: &'static TypedData) {
+    let g = grant();
+    let db = d.unique_db().unwrap();
+    let with = |text: &str, slot: &str| {
+        let mut a = agent(d, corpus(BUILD));
+        ok(
+            &mut a,
+            &g,
+            json!({ "verb": "add_item", "text": text, "slot": slot }),
+        );
+        xml_of(&mut a)
+    };
+    let mut a = agent(d, corpus(BUILD));
+    let r = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "add_item", "unique": "ryslatha's coil", "slot": "Belt" }),
+    );
+    assert!(
+        r["label"]
+            .as_str()
+            .unwrap()
+            .starts_with("add Ryslatha's Coil, Studded Belt in Belt"),
+        "{r}"
+    );
+    assert_eq!(
+        r["done"][0]["unique"], "Ryslatha's Coil, Studded Belt",
+        "{r}"
+    );
+    let coil = &db["Ryslatha's Coil, Studded Belt"];
+    assert_eq!(xml_of(&mut a), with(&coil.raw, "Belt"));
+    // A variant, by name and by number
+    let hyper = &db["Hyperboreus, Leather Belt"];
+    let list = hyper.variant_list.as_ref().unwrap();
+    let mut made = Vec::new();
+    for v in [json!(list[0]), json!(1)] {
+        let mut a = agent(d, corpus(BUILD));
+        ok(
+            &mut a,
+            &g,
+            json!({ "verb": "add_item", "unique": hyper.name, "variant": v, "slot": "Belt" }),
+        );
+        made.push(xml_of(&mut a));
+    }
+    let mut first = (**hyper).clone();
+    first.variant = Some(1.0);
+    assert_eq!(made[0], with(&first.build_raw(), "Belt"));
+    assert_eq!(made[0], made[1]);
+    let mut a = agent(d, corpus(BUILD));
+    for (req, why) in [
+        (
+            json!({ "verb": "add_item", "unique": hyper.name, "slot": "Helmet" }),
+            "doesn't go in Helmet",
+        ),
+        (
+            json!({ "verb": "add_item", "unique": hyper.name, "variant": 999 }),
+            "has the variants: 1 ",
+        ),
+        (
+            json!({ "verb": "add_item", "unique": coil.name, "text": "x" }),
+            "text or unique",
+        ),
+        (
+            json!({ "verb": "add_item", "unique": "nothing" }),
+            "no unique",
+        ),
+        (json!({ "verb": "add_item" }), "text or unique"),
+    ] {
+        let e = err(&mut a, &g, req);
+        assert!(e.contains(why), "{e}");
+    }
+}
+
 fn craft_anoints(d: &'static TypedData) {
     let mut a = agent(d, corpus(BUILD));
     let g = grant();
@@ -933,6 +1230,8 @@ fn verbs() {
     apply_is_one_step_or_none(d);
     items_and_config(d);
     craft_anoints(d);
+    craft_mods(d);
+    add_uniques(d);
     agent_directories(d);
     author_text_only_where_marked(d);
     undo_and_redo_across_sources(d);

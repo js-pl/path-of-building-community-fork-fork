@@ -87,7 +87,12 @@ impl<'d, S: Store> Agent<'d, S> {
                 Ok(json!({ "build": name, "version": o.version, "format": "xml", k: v }))
             }
             "search" => {
-                check_fields(req, &["build", "kind", "query", "limit"])?;
+                check_fields(
+                    req,
+                    &[
+                        "build", "kind", "query", "limit", "slot", "item", "source", "index",
+                    ],
+                )?;
                 self.search(id, req)
             }
             "history" => {
@@ -406,7 +411,7 @@ impl<'d, S: Store> Agent<'d, S> {
 
     fn search(&mut self, id: &BuildId, req: &J) -> R<J> {
         let kind = opt_str(req, "kind")?
-            .ok_or("kind is one of nodes, gems, uniques, bases, anoints, config")?;
+            .ok_or("kind is one of nodes, gems, uniques, bases, anoints, crafts, config")?;
         let query = opt_str(req, "query")?.unwrap_or("").to_lowercase();
         let limit = opt_u64(req, "limit")?.unwrap_or(20).clamp(1, 200) as usize;
         let matches = |s: &str| s.to_lowercase().contains(&query);
@@ -482,6 +487,18 @@ impl<'d, S: Store> Agent<'d, S> {
                     }
                 }
             }
+            "crafts" => {
+                let source = opt_str(req, "source")?;
+                let index = opt_u64(req, "index")?.map(|i| i as usize);
+                let o = self.open(id)?;
+                let t = crate::craft::target(&mut o.session, req)?;
+                for c in crate::craft_mods::list(&mut o.session, t.id, source, index)? {
+                    let text = crate::craft_mods::lines(&c);
+                    if matches(&text) || matches(&c.id) {
+                        push(&text, crate::craft_mods::describe(&c));
+                    }
+                }
+            }
             "gems" => {
                 let o = self.open(id)?;
                 let list = cmd(&mut o.session, json!({ "cmd": "gemList" }))?;
@@ -534,7 +551,7 @@ impl<'d, S: Store> Agent<'d, S> {
             }
             k => {
                 return Err(format!(
-                    "no search kind {k:?}: nodes, gems, uniques, bases, anoints, config"
+                    "no search kind {k:?}: nodes, gems, uniques, bases, anoints, crafts, config"
                 ));
             }
         }

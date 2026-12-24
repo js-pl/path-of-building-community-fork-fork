@@ -2,6 +2,7 @@
 //! (MCP's `tools/list`). The verbs check their fields themselves; these
 //! schemas say the same.
 
+use crate::craft_mods::SOURCES;
 use serde_json::{Value as J, json};
 
 /// The reading verbs: they change no build
@@ -91,6 +92,7 @@ fn search_fields() -> J {
         "candidates": { "type": "integer", "minimum": 1, "maximum": 500, "description": "how many moves of a ranked or long generator are evaluated exactly; default 40" },
         "group": index("supports: the socket group; default the main one"),
         "gem": index("supports: one gem of the group to replace"),
+        "slot": { "type": "string", "description": "anoints, uniques, items_remove: only this slot; default every slot shown" },
     })
 }
 
@@ -193,9 +195,14 @@ fn change(verb: &str) -> Option<(J, &'static [&'static str])> {
         "add_item" => (
             json!({
                 "text": s("the item's text, as copied in game or from the trade site"),
+                "unique": s("instead of `text`, a unique by its name (`search` with kind `uniques`), from the engine's template with its rolls in the middle"),
+                "variant": {
+                    "type": ["integer", "string"],
+                    "description": "the unique's variant, by number or name as its template lists them; default the template's own",
+                },
                 "slot": s("the slot to equip it in"),
             }),
-            &["text"],
+            &[],
         ),
         "equip" => (
             json!({
@@ -215,9 +222,11 @@ fn change(verb: &str) -> Option<(J, &'static [&'static str])> {
                     "type": ["string", "integer", "null"],
                     "description": "the notable to anoint (its name, \"#id\" or \"Name #id\"; `search` with kind `anoints` finds them), or null to remove the anoint",
                 },
-                "index": index("which anoint, for an item that takes several; without it the anoint is added beside those it has"),
+                "source": { "type": "string", "enum": SOURCES.iter().map(|(s, _)| *s).collect::<Vec<_>>(), "description": SOURCES.iter().map(|(s, d)| format!("{s}: {d}")).collect::<Vec<_>>().join("; ") },
+                "mod": { "type": ["string", "null"], "description": "with `source` instead of `anoint`: the mod by its id or lines, as `search` with kind `crafts` gives it; null removes the bench's mod or the enchantment" },
+                "index": index("which anoint, for an item that takes several; without it the anoint is added beside those it has. For the prefixes and suffixes of an item the editor crafted, the affix slot to replace"),
             }),
-            &["anoint"],
+            &[],
         ),
         "set_config" => (
             json!({
@@ -279,7 +288,11 @@ pub fn input_schema(verb: &str) -> Option<J> {
         "search" => (
             json!({
                 "build": build(),
-                "kind": { "type": "string", "enum": ["nodes", "gems", "uniques", "bases", "anoints", "config"] },
+                "kind": { "type": "string", "enum": ["nodes", "gems", "uniques", "bases", "anoints", "crafts", "config"] },
+                "slot": { "type": "string", "description": "crafts: the slot of the item to craft" },
+                "item": index("crafts: the item by its id, instead of a slot"),
+                "source": { "type": "string", "description": "crafts: only this source, as `craft` takes them" },
+                "index": index("crafts: the prefix and suffix slot to replace, of an item the editor crafted; default the first free ones"),
                 "query": { "type": "string", "description": "a name or text to look for" },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
             }),
@@ -422,7 +435,7 @@ pub fn input_schema(verb: &str) -> Option<J> {
                 .iter()
                 .chain(job_fields().as_object().unwrap())
             {
-                if k != "group" && k != "gem" {
+                if !["group", "gem", "slot"].contains(&k.as_str()) {
                     props[k] = v.clone();
                 }
             }

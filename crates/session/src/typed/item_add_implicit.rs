@@ -6,6 +6,7 @@
 //!
 //! In sync with upstream `a69391d6daaaea1aaf8054668a094aad88dd7eaa`.
 
+use super::item_crafts::{Craft, Make};
 use super::item_enchant::mod_sort_list;
 use super::item_popups::ItemPopup;
 use super::{NOT_PORTED, Result, TypedSession};
@@ -368,6 +369,62 @@ impl<'d> TypedSession<'d> {
         for l in &m.m.lines {
             item.implicit_mod_lines.push(line(l));
         }
+    }
+
+    /// The eldritch implicits of a source (`exarch`, `eater`) the display
+    /// item can take, with the influence it would need for them
+    pub(super) fn eldritch_crafts(
+        &mut self,
+        influence: usize,
+        source: &'static str,
+    ) -> Result<Vec<Craft>> {
+        let display = self.display_item.as_ref().ok_or("no item in the editor")?;
+        let needs = (!display.influences[influence]).then_some(influence);
+        let item = self.with_influence(needs)?;
+        let own = self.display_item.replace(item);
+        let mut p = AddImplicitPopup {
+            sources: Vec::new(),
+            source_sel: 1,
+            sort_sel: 1,
+            mod_list: Vec::new(),
+            groups: Vec::new(),
+            group_sel: 1,
+            select_list: None,
+            mod_sel: 1,
+            custom: String::new(),
+            vestigial: false,
+        };
+        let built = self.build_implicit_mods(&mut p, &source.to_uppercase());
+        self.display_item = own;
+        built?;
+        Ok(p.mod_list
+            .iter()
+            .flatten()
+            .map(|l| Craft::of(source, &l.m, Make::Implicit(l.m.clone(), source, needs)))
+            .collect())
+    }
+
+    /// An item with an eldritch implicit, as the popup's Add makes it
+    pub(super) fn item_with_implicit(
+        &self,
+        item: &Item,
+        m: &Arc<Affix>,
+        source: &'static str,
+    ) -> Result<Item> {
+        let mut item = item.clone();
+        let l = ListMod {
+            label: String::new(),
+            m: m.clone(),
+            typ: source,
+            id: m.id.clone(),
+            unique_title: None,
+            default_sort_order: 0,
+            sort_value: None,
+            sort_values: HashMap::new(),
+        };
+        Self::apply_candidate_mod(&mut item, &l);
+        self.build_and_parse_raw(&mut item)?;
+        Ok(item)
     }
 
     /// The display item with the mod as `getSortValue` and `addModifier`

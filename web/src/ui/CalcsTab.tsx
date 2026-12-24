@@ -7,6 +7,7 @@ import { engine } from "../app";
 import type { Breakdown, Calcs, Control } from "../engine/types";
 import { ColorText } from "./ColorText";
 import { ControlView } from "./Control";
+import { pressable } from "./keys";
 
 type Section = Calcs["sections"][number];
 
@@ -106,7 +107,7 @@ export function CalcsTab({ rev, setControl }: TabProps) {
           const isCollapsed = collapsed[k] ?? !!sub.collapsed;
           return (
             <div key={ui} class="calc-sub">
-              <h4 class={isCollapsed ? "collapsed" : ""} onClick={() => setCollapsed({ ...collapsed, [k]: !isCollapsed })}>
+              <h4 class={isCollapsed ? "collapsed" : ""} aria-expanded={!isCollapsed} {...pressable(() => setCollapsed({ ...collapsed, [k]: !isCollapsed }))}>
                 <span class="chevron" />
                 <ColorText text={sub.label} />
                 {sub.extra ? (
@@ -137,7 +138,7 @@ export function CalcsTab({ rev, setControl }: TabProps) {
                             <td
                               key={ci}
                               class={(c.breakdown ? "has-breakdown" : "") + (cell?.key === key ? " selected" : "")}
-                              onClick={c.breakdown ? () => open(key, row.label ?? "", c.breakdown!) : undefined}
+                              {...(c.breakdown ? pressable(() => void open(key, row.label ?? "", c.breakdown!)) : {})}
                             >
                               <ColorText text={c.text} />
                             </td>

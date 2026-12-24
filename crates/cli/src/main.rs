@@ -35,11 +35,12 @@
 //!                             of the builds named; prints the answer as text (JSON with
 //!                             --json); without a verb, lists them
 //!   pob mcp [--socket <path>] [--builds <dir>] [--build <name>]... [--agent <dir>]
-//!           [--no-start]
+//!           [--no-start] [--unsandboxed]
 //!                             the agent API as an MCP server on stdio, for a harness on
 //!                             this machine: relays to the host's control socket with a
 //!                             grant of the builds named, and starts a host (`--builds`)
-//!                             when none runs, unless --no-start
+//!                             when none runs, unless --no-start; --unsandboxed marks
+//!                             the connection in the Agents tab
 //!   pob agents <verb>         tokens for MCP over HTTP and the host's connections:
 //!                               token [--build <name>]... [--name <n>] [--agent <dir>]
 //!                                                      mints a token, shown once
@@ -285,7 +286,7 @@ fn usage() -> ! {
          [--tls-cert <pem> --tls-key <pem>] [--tokens <file>] [--web <addr>] [--app <dir>] \
          [--build <name>] [--no-open]\n       \
          pob ctl [--socket <path>] [--build <name>]... [--agent <dir>] [--json] <verb> [key=value]...\n       \
-         pob mcp [--socket <path>] [--builds <dir>] [--build <name>]... [--agent <dir>] [--no-start]\n       \
+         pob mcp [--socket <path>] [--builds <dir>] [--build <name>]... [--agent <dir>] [--no-start] [--unsandboxed]\n       \
          pob agents token [--build <name>]... [--name <n>] [--agent <dir>] [--url <url>] | tokens | \
          revoke <id> | connections | disconnect <id> | dirs | clean [<agent directory>] | install [--build <name>]...   [--tokens <file>] [--socket <path>] [--json]\n       \
          pob agent claude|codex [--build <name>]... [--agent <dir>] [--allow <host>]... [--rebuild] \
@@ -930,7 +931,7 @@ fn mcp(args: &[String]) {
     let (flags, rest) = flags(
         args,
         &["--socket", "--builds", "--build", "--agent"],
-        &["--no-start"],
+        &["--no-start", "--unsandboxed"],
     );
     if !rest.is_empty() {
         usage();
@@ -944,12 +945,16 @@ fn mcp(args: &[String]) {
     let agent_dir = flag(&flags, "--agent").map(String::from);
     let host_builds = flag(&flags, "--builds").map(String::from);
     let start = flag(&flags, "--no-start").is_none();
+    let unsandboxed = flag(&flags, "--unsandboxed").is_some();
     let connect = move |harness: &str| -> Result<host::mcp::Relay, String> {
         let mut hello = serde_json::json!({ "hello": { "harness": harness, "builds": builds } });
         // Without --build, the build the UI shows when the connection is
         // made, fixed for the connection
         if builds.is_empty() {
             hello["hello"]["ui_build"] = serde_json::json!(true);
+        }
+        if unsandboxed {
+            hello["hello"]["unsandboxed"] = serde_json::json!(true);
         }
         if let Some(a) = &agent_dir {
             hello["hello"]["agent"] = serde_json::json!(a);
@@ -1326,6 +1331,8 @@ fn agent_cmd(args: &[String]) {
         if clean && flag(&flags, "--agent").is_none() {
             mcp_flags.extend(["--agent".to_string(), dir.clone()]);
         }
+        // Marked in the UI's Agents tab
+        mcp_flags.push("--unsandboxed".to_string());
         let line = install::command_line(&exe, &mcp_flags);
         let cmd = harness.local_command(&line, extra);
         eprintln!(

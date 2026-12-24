@@ -87,12 +87,12 @@ try {
   await page.getByRole("button", { name: /^Undo/ }).click();
   await changesShown(4);
 
-  page.once("dialog", (d) => d.accept());
   const restoreButtons = page.getByRole("button", { name: "Restore" });
   await restoreButtons.first().waitFor();
   // The newest commit, the redone step, which the undo (still waiting to
   // be committed) took back: a new change, so nothing is left to redo
   await restoreButtons.first().click();
+  await page.getByRole("dialog", { name: "Restore" }).getByRole("button", { name: "Restore" }).click();
   await changesShown(5);
   const last = ctl("changes_since", "version=4").changes[0];
   assert.ok(last.label.startsWith("restore "), JSON.stringify(last));
@@ -103,6 +103,16 @@ try {
   await page.getByRole("tab", { name: "Agents" }).click();
   await page.getByRole("button", { name: "Keep" }).click();
   await page.getByText("Kept as try.").waitFor({ timeout: 30_000 });
+
+  // ... and a harness started with `pob agent --no-container`, marked
+  const mcp = spawn(pob, ["mcp", "--socket", socket, "--build", "RF", "--agent", "free", "--unsandboxed"], { stdio: ["pipe", "ignore", "inherit"] });
+  const rpc = (id, method, params) => mcp.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+  rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "1" } });
+  rpc(2, "tools/call", { name: "builds", arguments: {} });
+  await page.locator(".agents-tab .mark-unsandboxed").waitFor({ timeout: 30_000 });
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "agents.png") });
+  mcp.stdin.end();
+  console.log("the agents tab: a build kept, an unsandboxed connection marked");
 
   // Several builds: the picker shows another build in this page, and a
   // second page shows one of its own; an edit names its build
