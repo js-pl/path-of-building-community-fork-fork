@@ -192,6 +192,7 @@ impl<'d> TypedSession<'d> {
             Some(d.json())
         };
         match name {
+            _ if name.contains("Calcs") => self.compare_calcs_control(name),
             "compareBuildSelect" => {
                 let tab = self.compare.as_ref()?;
                 let list = tab.entries.iter().map(|e| e.name.clone()).collect();
@@ -239,6 +240,18 @@ impl<'d> TypedSession<'d> {
                 tab.entries.remove(tab.active);
                 tab.active = tab.active.min(tab.entries.len().saturating_sub(1));
             }
+            ("copyConfigBtn", None) if click => self.copy_compare_config()?,
+            ("copySpecBtn" | "copySpecUseBtn", None) if click => {
+                self.copy_compare_spec(name == "copySpecUseBtn")?;
+            }
+            (_, _) if name.starts_with("cfg_p_") => {
+                self.compare_entry()?;
+                self.compare_option_control(&name["cfg_p_".len()..], req)?;
+            }
+            (_, _) if name.starts_with("cfg_c_") => {
+                let e = self.compare_entry_mut()?;
+                e.compare_option_control(&name["cfg_c_".len()..], req)?;
+            }
             ("compareSpecSelect", Some(sel)) => {
                 let e = self.compare_entry_mut()?;
                 if let Some(i) = pick(sel, e.specs.1.len(), e.specs.0) {
@@ -263,6 +276,15 @@ impl<'d> TypedSession<'d> {
                 }
             }
             _ => {
+                if let Some(rest) = name.strip_prefix("primCalcs") {
+                    self.compare_entry()?;
+                    let own = own_control(&format!("cmpCalcs{rest}"))
+                        .ok_or_else(|| format!("{NOT_PORTED}: control {path}"))?;
+                    let mut req = req.clone();
+                    req["path"] = json!(own);
+                    self.refresh_calcs_select()?;
+                    return self.control(&req);
+                }
                 let own =
                     own_control(name).ok_or_else(|| format!("{NOT_PORTED}: control {path}"))?;
                 let mut req = req.clone();
@@ -275,6 +297,22 @@ impl<'d> TypedSession<'d> {
             }
         }
         done
+    }
+
+    /// `CopyCompareSpecToPrimary(use)`: the other build's tree, without its
+    /// jewels, as a new one of the open build
+    fn copy_compare_spec(&mut self, activate: bool) -> Result<()> {
+        let entry = self.compare_entry()?;
+        let mut spec = self.restored_spec(&entry.build.spec, Default::default())?;
+        let title = spec.title.as_deref().unwrap_or("Default");
+        let title = format!("{title} (Compared)");
+        spec.title = Some(title.clone());
+        self.push_spec(std::sync::Arc::new(spec), &title);
+        if activate {
+            self.select_tree_spec(self.specs.1.len() as f64)?;
+            return Ok(());
+        }
+        self.rebuild()
     }
 
     /// `compareSummary`: the stats of both builds

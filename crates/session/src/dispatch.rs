@@ -45,6 +45,10 @@ pub const READ_ONLY: &[&str] = &[
     "compareSummary",
     "compareSkills",
     "compareItems",
+    "compareConfig",
+    "compareCalcs",
+    "compareCalcsTooltip",
+    "compareBuffs",
     "compareItemTooltip",
     "compareEquipTooltip",
 ];
@@ -435,6 +439,30 @@ impl<'d> Dispatcher<'d> {
             }
             "compareSkills" => view(&mut self.typed_error, self.typed.as_ref()?.compare_skills()),
             "compareItems" => view(&mut self.typed_error, self.typed.as_mut()?.compare_items()),
+            "compareCalcs" => {
+                let only = req["onlyDifferences"] == true;
+                view(
+                    &mut self.typed_error,
+                    self.typed.as_mut()?.compare_calcs(only),
+                )
+            }
+            "compareCalcsTooltip" => {
+                let cell: Vec<usize> = (req["cell"].as_array().into_iter().flatten())
+                    .filter_map(|n| n.as_f64().map(|n| n as usize))
+                    .collect();
+                let r = self.typed.as_mut()?.compare_calcs_tooltip(&cell);
+                view(&mut self.typed_error, r)
+            }
+            "compareBuffs" => {
+                let key = req["key"].as_str().unwrap_or("");
+                let r = (self.typed.as_mut()?).compare_buffs(key, req["compare"] == true);
+                view(&mut self.typed_error, r)
+            }
+            "compareConfig" => {
+                let search = req["search"].as_str().unwrap_or("");
+                let r = (self.typed.as_ref()?).compare_config(req["showAll"] == true, search);
+                view(&mut self.typed_error, r)
+            }
             "compareItemTooltip" => {
                 let (slot, compare) = (req["slot"].as_str()?, req["compare"] == true);
                 let r = self.typed.as_mut()?.compare_item_tooltip(slot, compare);
