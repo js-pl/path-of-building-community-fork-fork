@@ -1333,8 +1333,13 @@ changes as `apply` takes them.
   stat}` (no lower than now) and `{"points": n}` (at most n more passive
   points). Rows that break one come after those that don't, with what
   they break; the build's own breaks are `base_breaks`. Keystones to keep
-  and repairs came with step 9 ([below](#built-jobs-front-and-dominating));
-  not yet: flags to keep (an immunity).
+  and repairs came with step 9 ([below](#built-jobs-front-and-dominating)).
+- **Immunities as constraints**: `"immunities"` (every one the build has
+  now is kept) and `{"immune": name}` (an ailment, `Stun`, `Curse`,
+  `Silence`, `Blind`, `Impale`, `CorruptedBlood`, `Maim`, `Hinder`,
+  `Knockback`): immune is a chance of 100% to avoid it, or upstream's flag.
+  They rest on the configuration, as every number does: a flask's immunity
+  counts while the flask is on.
 - **Generators** (`generate::GENERATORS`), each making single moves that
   step 9's searches can combine: `tree` (each node within `depth` points
   with its path), `tree_remove` (each allocated node with what depends on
@@ -1547,7 +1552,7 @@ changes as `apply` takes them.
   and the last few that finished. Cancel stops one (`cancel_job`), and the
   agent waiting for it gets the best found, status `cancelled`. Who began
   a job is told to the UI only, not to other connections (`job`).
-- Not yet: flags as constraints (an ailment immunity), repairs by crafts.
+- Not yet: repairs by crafts.
 
 ### Answers sized for an LLM
 
