@@ -9,7 +9,7 @@ use host::FsStore;
 use host::ui::{Host, Msg};
 use serde_json::{Value as J, json};
 use session::typed::TypedData;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
