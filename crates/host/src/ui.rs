@@ -488,8 +488,14 @@ impl<'d> Host<'d> {
             "history" => {
                 let n = req["n"].as_u64().unwrap_or(50).min(500) as usize;
                 // One more tells whether there are more
-                let page = match req["before"].as_str() {
+                let before = req["before"].as_str();
+                let page = match before {
                     _ if req["named"] == true => Page::Named,
+                    _ if req["loadout"].is_string() => Page::Loadout(
+                        req["loadout"].as_str().unwrap_or_default().into(),
+                        before.map(String::from),
+                        n + 1,
+                    ),
                     Some(v) => Page::Before(v.into(), n + 1),
                     None => Page::Last(n + 1),
                 };
@@ -554,7 +560,10 @@ impl<'d> Host<'d> {
             }
             "restore" => {
                 let v = req["version"].as_str().ok_or("restore names a version")?;
-                let a = self.agent.restore_by_user(&build, v);
+                let a = match req["loadout"].as_str() {
+                    Some(l) => self.agent.restore_loadout_by_user(&build, v, l),
+                    None => self.agent.restore_by_user(&build, v),
+                };
                 if let Some(e) = a.get("error") {
                     return Err(e.as_str().unwrap_or_default().to_string());
                 }

@@ -742,3 +742,270 @@ fn a_damaged_history_is_set_aside_on_a_click() {
     let a = r.agent(json!({ "verb": "set_level", "level": 62 }));
     assert!(a["ok"]["commit"].is_string(), "{a}");
 }
+
+const MAPPING: &str = "Mapping";
+/// With what a search pattern reads as its own
+const BOSS: &str = "Boss (T17) [v2]+ & co.";
+
+/// The corpus build with two loadouts of the same content, each with a
+/// tree, gear and gems of its own; the config is both's
+fn two_loadouts(xml: &str) -> String {
+    let mut out = String::new();
+    let mut part = String::new();
+    for line in xml.split_inclusive('\n') {
+        let starts = ["<Spec ", "<ItemSet ", "<SkillSet "]
+            .iter()
+            .any(|t| line.starts_with(&format!("\t\t{t}")));
+        if !starts && part.is_empty() {
+            out += line;
+            continue;
+        }
+        part += line;
+        if !["</Spec>", "</ItemSet>", "</SkillSet>"].contains(&line.trim()) {
+            continue;
+        }
+        let part = std::mem::take(&mut part).replacen(" title=\"Default\"", "", 1);
+        let boss = BOSS.replace('&', "&amp;");
+        for (id, title) in [("1", MAPPING), ("2", &boss)] {
+            let end = part.find([' ', '>']).unwrap();
+            let named = format!("{} title=\"{title}\"{}", &part[..end], &part[end..]);
+            out += &named.replacen(" id=\"1\"", &format!(" id=\"{id}\""), 1);
+        }
+    }
+    out
+}
+
+/// The loadouts each version names, oldest first
+fn named_loadouts(r: &mut Run, args: J) -> Vec<(String, Vec<String>)> {
+    let h = r.host("history", args)["ok"].clone();
+    let mut v: Vec<_> = h["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            let t = v["trailers"].as_array().unwrap();
+            let of = t.iter().filter(|t| t[0] == "Loadout");
+            (
+                v["version"].as_str().unwrap().to_string(),
+                of.map(|t| t[1].as_str().unwrap().to_string()).collect(),
+            )
+        })
+        .collect();
+    v.reverse();
+    v
+}
+
+#[test]
+fn each_loadout_has_a_history() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("loadouts");
+    std::fs::write(dir.file(), two_loadouts(&dir.xml())).unwrap();
+    let mut r = Run::new(&dir, Some(git));
+    let ui = |r: &mut Run, req: J| {
+        r.h.handle(Msg::Ui {
+            client: 1,
+            text: json!({ "id": 2, "req": req }).to_string(),
+        });
+    };
+    let agent = |r: &mut Run, req: J| {
+        let a = r.agent(req);
+        assert!(a.get("ok").is_some(), "{a}");
+    };
+    agent(&mut r, json!({ "verb": "allocate", "nodes": [36634] }));
+    // Boss chosen: no loadout changes
+    ui(
+        &mut r,
+        json!({ "cmd": "control", "path": "build.buildLoadouts", "sel": 3 }),
+    );
+    agent(&mut r, json!({ "verb": "set_level", "level": 70 }));
+    let helmet = "Rarity: RARE\nDoom Crown\nHubris Circlet\n+80 to maximum Life\n";
+    agent(
+        &mut r,
+        json!({ "verb": "add_item", "text": helmet, "slot": "Helmet" }),
+    );
+    agent(
+        &mut r,
+        json!({ "verb": "set_gem", "group": 1, "gem": 1, "level": 3 }),
+    );
+    agent(
+        &mut r,
+        json!({ "verb": "set_config", "option": "conditionEnemyIgnited", "value": true }),
+    );
+    let all = named_loadouts(&mut r, json!({}));
+    let names: Vec<Vec<&str>> = all
+        .iter()
+        .map(|(_, l)| l.iter().map(String::as_str).collect())
+        .collect();
+    let (m, b): (Vec<&str>, Vec<&str>) = (vec![MAPPING], vec![BOSS]);
+    let none = Vec::<&str>::new();
+    assert_eq!(
+        names,
+        [
+            none.clone(),
+            m.clone(),
+            none.clone(),
+            none,
+            b.clone(),
+            b.clone(),
+            vec![MAPPING, BOSS]
+        ]
+    );
+    // Only one's, page by page
+    let of = |r: &mut Run, args: J| -> Vec<String> {
+        named_loadouts(r, args)
+            .into_iter()
+            .map(|(v, _)| v)
+            .collect()
+    };
+    let ids = |i: &[usize]| -> Vec<String> { i.iter().map(|i| all[*i].0.clone()).collect() };
+    assert_eq!(of(&mut r, json!({ "loadout": MAPPING })), ids(&[1, 6]));
+    assert_eq!(of(&mut r, json!({ "loadout": BOSS })), ids(&[4, 5, 6]));
+    let page = json!({ "loadout": BOSS, "n": 1, "before": all[6].0 });
+    assert_eq!(of(&mut r, page), ids(&[5]));
+    assert_eq!(of(&mut r, json!({ "loadout": "Boss" })), ids(&[]));
+    // Agents get the names as untrusted text
+    let h = r.agent(json!({ "verb": "history" }))["ok"].clone();
+    assert!(!h["versions"].to_string().contains("Boss"), "{h}");
+    assert_eq!(h["untrusted"]["loadouts"][&all[4].0[..10]], json!([BOSS]));
+
+    // Boss as it was found; Mapping, the level and what both use stay
+    let changed = dir.xml();
+    let back = json!({ "version": all[0].0, "loadout": BOSS });
+    let a = r.host("restore", back.clone());
+    assert_eq!(a["ok"]["kept"], json!(["config"]), "{a}");
+    let part = |xml: &str, tag: &str, i: usize| -> String {
+        let (start, end) = (format!("\t\t<{tag} "), format!("\t\t</{tag}>"));
+        let p = xml.split(&start).nth(i + 1).unwrap();
+        p.split(&end).next().unwrap().to_string()
+    };
+    let (first, now) = (dir.versions()[0].1.clone(), dir.xml());
+    let nodes = |xml: &str, i: usize| {
+        let p = part(xml, "Spec", i);
+        p.split(" nodes=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let helmet_of = |xml: &str, i: usize| {
+        let p = part(xml, "ItemSet", i);
+        p.lines()
+            .find(|l| l.contains("name=\"Helmet\""))
+            .unwrap()
+            .to_string()
+    };
+    assert!(nodes(&now, 0).contains("36634"));
+    assert_eq!(nodes(&now, 1), nodes(&first, 1));
+    assert_ne!(helmet_of(&changed, 1), helmet_of(&first, 1));
+    assert_eq!(helmet_of(&now, 1), helmet_of(&first, 1));
+    // Not all of it: the engine fills in gems items grant once they show
+    let gems = |xml: &str, i: usize| -> Vec<String> {
+        let p = part(xml, "SkillSet", i);
+        let levels = p.split(" level=\"").skip(1);
+        levels
+            .map(|l| l.split('"').next().unwrap().into())
+            .collect()
+    };
+    assert_eq!(gems(&now, 1), gems(&now, 0));
+    assert_ne!(gems(&changed, 1), gems(&changed, 0));
+    assert_eq!(part(&now, "ConfigSet", 0), part(&changed, "ConfigSet", 0));
+    assert_eq!(r.level(), 70);
+    let last = named_loadouts(&mut r, json!({ "n": 1 }));
+    assert_eq!(last[0].1, [BOSS]);
+    // It is that already
+    let a = r.host("restore", back);
+    assert_eq!(a["ok"]["unchanged"], true, "{a}");
+    // One step, which undo takes back
+    ui(&mut r, json!({ "cmd": "undo" }));
+    let undone = dir.xml();
+    assert_eq!(helmet_of(&undone, 1), helmet_of(&changed, 1));
+    assert_eq!(gems(&undone, 1), gems(&changed, 1));
+    assert_eq!(part(&undone, "Spec", 0), part(&changed, "Spec", 0));
+}
+
+/// A loadout deleted since comes back, with items that are gone
+#[test]
+fn a_deleted_loadout_is_restored() {
+    let Some(git) = git() else { return };
+    let dir = Dir::new("loadout-gone");
+    let one = dir.xml();
+    std::fs::write(dir.file(), two_loadouts(&one)).unwrap();
+    let mut r = Run::new(&dir, Some(git));
+    r.agent(json!({ "verb": "set_level", "level": 70 }));
+    let both = dir.xml();
+    let v = named_loadouts(&mut r, json!({}))[1].0.clone();
+    // Only Mapping is left, and none of the items
+    let mut left = String::new();
+    let mut skip = None;
+    for line in both.split_inclusive('\n') {
+        let t = line.trim_start();
+        if line.starts_with("\t\t<") && !line.starts_with("\t\t\t") && skip.is_none() {
+            let gone = t.contains("title=\"Boss") || t.starts_with("<Item ");
+            if gone {
+                let tag = t[1..].split([' ', '>']).next().unwrap();
+                skip = Some(format!("\t\t</{tag}>"));
+            }
+        }
+        match &skip {
+            Some(end) if line.trim_end() == end => skip = None,
+            Some(_) => {}
+            None => left += line,
+        }
+    }
+    std::fs::write(dir.file(), &left).unwrap();
+    r.look();
+    assert!(!r.told().is_empty());
+    let a = r.host("restore", json!({ "version": v, "loadout": BOSS }));
+    assert_eq!(a["ok"]["kept"], json!([]), "{a}");
+    let now = dir.xml();
+    let count = |xml: &str, t: &str| xml.matches(t).count();
+    for t in ["\t\t<Spec ", "\t\t<ItemSet ", "\t\t<SkillSet "] {
+        assert_eq!(count(&now, t), 2, "{t}");
+    }
+    assert!(count(&now, "\t\t<Item ") > 5);
+    // The same loadout as before it was deleted
+    ui_select(&mut r, 3);
+    let gone = r.agent(json!({ "verb": "summary" }))["ok"]["stats"].clone();
+    std::fs::write(dir.file(), &both).unwrap();
+    r.look();
+    ui_select(&mut r, 3);
+    let was = r.agent(json!({ "verb": "summary" }))["ok"]["stats"].clone();
+    assert_eq!(gone, was);
+}
+
+fn ui_select(r: &mut Run, sel: u32) {
+    let req = json!({ "cmd": "control", "path": "build.buildLoadouts", "sel": sel });
+    r.h.handle(Msg::Ui {
+        client: 1,
+        text: json!({ "id": 2, "req": req }).to_string(),
+    });
+}
+
+#[test]
+fn choosing_a_loadout_changes_none() {
+    let Some(git) = git() else { return };
+    let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/generated");
+    let mut bad = 0;
+    for i in 1..=56 {
+        let file = corpus.join(format!("gen-{i:04}.xml"));
+        let Ok(xml) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        let dir = Dir::new("choosing");
+        std::fs::write(dir.file(), two_loadouts(&xml)).unwrap();
+        let mut r = Run::new(&dir, Some(git.clone()));
+        r.agent(json!({ "verb": "set_level", "level": 70 }));
+        for sel in [3, 2, 3] {
+            ui_select(&mut r, sel);
+        }
+        r.h.agent.store_mut().close();
+        let named = named_loadouts(&mut r, json!({}));
+        if named.len() < 3 || named.iter().any(|(_, l)| !l.is_empty()) {
+            bad += 1;
+            println!("gen {i}: {named:?}");
+        }
+    }
+    assert_eq!(bad, 0);
+}

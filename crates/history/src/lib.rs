@@ -791,6 +791,43 @@ impl BuildRepo {
         self.entries(&args, &self.names()?)
     }
 
+    /// The last `n` versions with a trailer, from `version` on as
+    /// [`BuildRepo::log_before`] takes it
+    pub fn log_with(
+        &self,
+        (key, value): (&str, &str),
+        version: Option<&Version>,
+        n: usize,
+    ) -> Result<Vec<Entry>> {
+        if n == 0 || self.head()?.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut line = String::from("--grep=^");
+        for c in format!("{key}: {}", one_line(value)).chars() {
+            if r".[]{}()*+?^$|\".contains(c) {
+                line.push('\\');
+            }
+            line.push(c);
+        }
+        line.push('$');
+        let count = format!("--max-count={}", n.min(i32::MAX as usize));
+        let from = version.map(|v| format!("{}^", v.as_str()));
+        // Not `--skip`, which counts what the search finds
+        if let Some(from) = &from
+            && self.resolve(from).is_err()
+        {
+            return Ok(Vec::new());
+        }
+        let args = [
+            "--first-parent",
+            "--extended-regexp",
+            &line,
+            &count,
+            from.as_deref().unwrap_or(MAIN),
+        ];
+        self.entries(&args, &self.names()?)
+    }
+
     /// The versions with a name, newest first
     pub fn named(&self) -> Result<Vec<Entry>> {
         if self.head()?.is_none() {

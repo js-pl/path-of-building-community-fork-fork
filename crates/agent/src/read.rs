@@ -1,6 +1,7 @@
 //! The reading verbs: compact views of a build, with names, and the
 //! author's text only under `untrusted`.
 
+use crate::LOADOUT;
 use crate::text::{self, LINE_CAP, NAME_CAP, NOTES_CAP, clean, plain, untrusted};
 use crate::version::{is_commit, split};
 use crate::{Agent, BuildId, Grant, R, Store, check_fields, cmd, opt_bool, opt_str, opt_u64};
@@ -109,7 +110,7 @@ impl<'d, S: Store> Agent<'d, S> {
                         o.insert("time".into(), json!(e.time));
                         o.insert("label".into(), json!(clean(&e.label, LINE_CAP, false)));
                         o.insert("source".into(), json!(clean(&e.source, NAME_CAP, false)));
-                        for (k, v) in &e.trailers {
+                        for (k, v) in e.trailers.iter().filter(|(k, _)| k != LOADOUT) {
                             o.insert(clean(k, NAME_CAP, false), json!(clean(v, NAME_CAP, false)));
                         }
                         J::Object(o)
@@ -127,9 +128,22 @@ impl<'d, S: Store> Agent<'d, S> {
                         Some((short(&e.version), json!(name)))
                     })
                     .collect();
-                if !names.is_empty() {
-                    let mut f = Map::new();
-                    f.insert("names".into(), J::Object(names));
+                // A loadout's too
+                let loadouts: Map<String, J> = log
+                    .iter()
+                    .filter_map(|e| {
+                        let of = e.trailers.iter().filter(|(k, _)| k == LOADOUT);
+                        let l: Vec<String> = of.map(|(_, v)| clean(v, NAME_CAP, false)).collect();
+                        (!l.is_empty()).then(|| (short(&e.version), json!(l)))
+                    })
+                    .collect();
+                let mut f = Map::new();
+                for (k, v) in [("names", names), ("loadouts", loadouts)] {
+                    if !v.is_empty() {
+                        f.insert(k.into(), J::Object(v));
+                    }
+                }
+                if !f.is_empty() {
                     let (k, v) = untrusted(f);
                     out.insert(k, v);
                 }

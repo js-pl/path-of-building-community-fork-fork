@@ -56,6 +56,7 @@ impl<'d, S: Store> Agent<'d, S> {
                 Ok(xml) => {
                     // Written anew with nothing changed
                     if xml != o.xml {
+                        o.loadouts = crate::loadout::contents(&mut o.session, &xml);
                         let label = "changed outside PoB".to_string();
                         o.undo.push(Undo {
                             xml: std::mem::replace(&mut o.xml, xml),

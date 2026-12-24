@@ -79,6 +79,8 @@ pub struct Edit<'a> {
     /// The stats before and after it, for [`crate::totals`]
     pub before: &'a [Option<f64>],
     pub after: &'a [Option<f64>],
+    /// The loadouts it changed
+    pub loadouts: &'a [String],
 }
 
 /// A build's file, changed by another program since the store last read

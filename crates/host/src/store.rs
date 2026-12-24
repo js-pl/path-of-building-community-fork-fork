@@ -391,6 +391,8 @@ pub enum Page {
     Before(String, usize),
     /// Those with a name
     Named,
+    /// This many that changed a loadout, before a version if one is given
+    Loadout(String, Option<String>, usize),
 }
 
 /// Commits as [`Store::made`] gives them
@@ -484,6 +486,9 @@ impl Store for FsStore {
             label: edit.label.into(),
             before: edit.before.into(),
             after: edit.after.into(),
+            trailers: (edit.loadouts.iter())
+                .map(|l| (agent::LOADOUT.into(), l.clone()))
+                .collect(),
         };
         self.recorder(id)?.user_edit(xml, edit);
         Ok(())
@@ -626,6 +631,11 @@ impl FsStore {
             Page::Last(n) => repo.log(*n),
             Page::Before(v, n) => repo.resolve(v).and_then(|v| repo.log_before(Some(&v), *n)),
             Page::Named => repo.named(),
+            Page::Loadout(l, before, n) => before
+                .as_ref()
+                .map(|v| repo.resolve(v))
+                .transpose()
+                .and_then(|v| repo.log_with((agent::LOADOUT, l), v.as_ref(), *n)),
         };
         Ok(log
             .map_err(|e| e.to_string())?

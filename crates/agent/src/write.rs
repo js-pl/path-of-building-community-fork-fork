@@ -3,6 +3,7 @@
 //! then answers, with what changed. A change that fails leaves the build
 //! as it was.
 
+use crate::loadout;
 use crate::read::{DIFF_STATS, node_label, short};
 use crate::text::{LINE_CAP, NAME_CAP, clean, plain};
 use crate::{
@@ -12,6 +13,9 @@ use crate::{
 use serde_json::{Value as J, json};
 use session::Dispatcher;
 use std::collections::HashSet;
+
+/// The trailer naming a loadout a version changed
+pub const LOADOUT: &str = "Loadout";
 
 /// The verbs `apply` takes, with their fields
 const CHANGES: &[(&str, &[&str])] = &[
@@ -208,6 +212,9 @@ impl<'d, S: Store> Agent<'d, S> {
         if kind == Kind::Redo {
             trailers.push(("Redone-By".into(), who.source()));
         }
+        let loadouts = loadout::contents(&mut o.session, &xml);
+        let touched = loadout::changed(&o.loadouts, &loadouts);
+        trailers.extend(touched.iter().map(|l| (LOADOUT.into(), l.clone())));
         let step = Step {
             label: full.clone(),
             agent: match who {
@@ -227,6 +234,7 @@ impl<'d, S: Store> Agent<'d, S> {
                     label: &full,
                     before: &before,
                     after: &after,
+                    loadouts: &touched,
                 };
                 self.store.user_edit(id, &xml, &edit).map(|()| None)
             }
@@ -249,6 +257,7 @@ impl<'d, S: Store> Agent<'d, S> {
         }
         o.version.change(&xml);
         self.committed(id, o, false);
+        o.loadouts = loadouts;
         let prev = std::mem::replace(&mut o.xml, xml);
         o.undo.push(Undo {
             xml: prev,
@@ -403,6 +412,40 @@ impl<'d, S: Store> Agent<'d, S> {
             }
             let label = format!("restore {}", short(version));
             agent.finish(who, id, name, o, before, label, vec![], Kind::Restore)
+        })
+    }
+
+    /// Restores one loadout of a version, as a step of the user's; the
+    /// others, the level, notes and such stay as they are. The answer's
+    /// `kept` names the parts left alone, as other loadouts use them too.
+    pub(crate) fn restore_loadout(&mut self, id: &BuildId, version: &str, name: &str) -> R<J> {
+        let old = self.store.read_version(id, version)?;
+        self.with_open(id, |agent, o| {
+            let mut then = Dispatcher::typed(agent.data);
+            load(&mut then, &old, &id.name).map_err(|e| format!("version {version}: {e}"))?;
+            // As this engine writes it, like the build
+            let old = save(&mut then)?;
+            let before = stats(&mut o.session)?;
+            let (xml, kept) =
+                loadout::take_back((&mut o.session, &o.xml), (&mut then, &old), name)?;
+            if let Err(e) = load(&mut o.session, &xml, &id.name) {
+                reload(o)?;
+                return Err(e);
+            }
+            // Its name is free text, which labels don't hold: a trailer has it
+            let label = format!("restore a loadout of {}", short(version));
+            let mut r = agent.finish(
+                Who::User,
+                id,
+                id.name.clone(),
+                o,
+                before,
+                label,
+                vec![],
+                Kind::Restore,
+            )?;
+            r["kept"] = json!(kept);
+            Ok(r)
         })
     }
 

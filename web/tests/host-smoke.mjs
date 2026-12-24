@@ -314,6 +314,41 @@ try {
   assert.ok(ctl("set_level", "level=34").commit);
   console.log("a change outside PoB, and a failing history set aside");
 
+  // Two loadouts: the versions of one, and that one restored alone
+  const pick = page.locator(".loadout-picker select");
+  const settled = () => page.waitForFunction(() => !document.querySelector(".busy-bar.shown"));
+  await page.getByRole("button", { name: "Manage..." }).and(page.locator(".loadout-picker button")).click();
+  const manage = page.getByRole("dialog", { name: "Manage Loadouts" });
+  await manage.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("dialog", { name: "New Loadout" }).getByRole("textbox").fill("Bossing");
+  await page.getByRole("dialog", { name: "New Loadout" }).getByRole("button", { name: "Save" }).click();
+  await manage.getByRole("option").filter({ hasText: "Bossing" }).waitFor();
+  await page.keyboard.press("Escape");
+  await manage.waitFor({ state: "detached" });
+  await pick.selectOption({ label: "Bossing" });
+  await settled();
+  const wear = (text) => ctl("add_item", `text=${text}`, "slot=Helmet").commit;
+  assert.ok(wear("Rarity: RARE\nDoom Crown\nHubris Circlet\n+80 to maximum Life\n"));
+  assert.ok(wear("Rarity: RARE\nDoom Veil\nHubris Circlet\n+90 to maximum Life\n"));
+  await page.getByRole("tab", { name: "History" }).click();
+  const filter = page.getByLabel("Changes to");
+  await filter.selectOption("Bossing");
+  const rowsAre = (n) => page.waitForFunction((n) => document.querySelectorAll(".history-tab .versions tr").length === n, n, { timeout: 30_000 });
+  // Made, and changed twice
+  await rowsAre(3);
+  assert.ok((await versions.allInnerTexts()).every((t) => t.includes("Bossing")));
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "history-loadout.png") });
+  await versions.nth(1).getByRole("button", { name: "Restore" }).click();
+  await page.getByRole("dialog", { name: "Restore" }).getByRole("button", { name: "Only “Bossing”" }).click();
+  await rowsAre(4);
+  const now = readFileSync(rfBuild, "utf8");
+  const set = now.split("<ItemSet ").find((p) => p.split(">")[0].includes('title="Bossing"'));
+  const helmet = set.match(/itemId="(\d+)"[^>]*name="Helmet"/)[1];
+  const worn = now.split("<Item ").find((p) => p.startsWith(`id="${helmet}"`));
+  assert.ok(worn.includes("Doom Crown"), worn.slice(0, 200));
+  await filter.selectOption("");
+  console.log("the history of one loadout, and that one restored");
+
   // Options: the history's git settings, saved to the settings file
   await page.getByRole("button", { name: "Options" }).click();
   const dialog = page.getByRole("dialog", { name: "Options" });

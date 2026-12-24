@@ -93,6 +93,14 @@ impl<'d, S: Store> Agent<'d, S> {
         }
     }
 
+    /// Restores one loadout of a version, for the UI, as a new version
+    pub fn restore_loadout_by_user(&mut self, id: &BuildId, version: &str, name: &str) -> J {
+        match self.restore_loadout(id, version, name) {
+            Ok(v) => json!({ "ok": v }),
+            Err(e) => json!({ "error": e }),
+        }
+    }
+
     /// Imports a build code (`code`) or XML (`xml`) over a build, for the
     /// UI. The build as it was is committed first, then the import, at
     /// once (`Source: user`); it is one step, which `undo` takes back

@@ -39,6 +39,7 @@ pub const READ_ONLY: &[&str] = &[
     "breakdown",
     "party",
     "notes",
+    "loadouts",
     "saveXml",
     "saveCode",
     "compare",
@@ -786,6 +787,7 @@ impl<'d> Dispatcher<'d> {
             }
             // Notes, party and tooltips
             "notes" => Some(ok(self.typed.as_ref()?.notes())),
+            "loadouts" => Some(ok(self.typed.as_ref()?.loadouts())),
             "party" => {
                 let r = self.typed.as_ref()?.party();
                 self.view(r)

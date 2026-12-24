@@ -52,6 +52,18 @@ and why: [history-review.md](history-review.md).
   subject counts them ("Tree: 12 changes"), the body lists the steps and
   the trailers have what they changed together (`Recorder::with_totals`).
   While commits fail, all areas share one group, so memory stays bounded.
+- **Loadouts.** A loadout is a tree and sets inside the one XML, not a
+  branch. In a build with several, a version has a `Loadout: <name>`
+  trailer for each one it changed (`agent::loadout`): its tree, its sets
+  or an item in them; a set several use counts for each. The level, notes
+  and choosing another loadout count for none. `BuildRepo::log_with` lists
+  the versions with a trailer. One loadout of a version can be restored
+  alone, as one new version: its tree and its own sets are put back under
+  the names they have now, items that are gone or changed since are added
+  as items of their own (what other loadouts wear stays), and a tree or
+  set other loadouts use too is left alone and named in the answer. A
+  loadout that is gone is added again. Agents read the loadouts of each
+  version as untrusted text, as their names are the author's.
 - **How a commit is made.** From git's objects (`hash-object`, `mktree`,
   `commit-tree`), then `update-ref` moves `main` if it is still where it
   was read (`BuildRepo::record`). Git's index and the branch the user has

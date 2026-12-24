@@ -27,6 +27,8 @@ pub struct Edit {
     /// The build's stats before and after it, as [`Totals`] takes them
     pub before: Vec<Option<f64>>,
     pub after: Vec<Option<f64>>,
+    /// Trailers the commit gets once each, whichever edits have them
+    pub trailers: Vec<(String, String)>,
 }
 
 impl Edit {
@@ -88,6 +90,7 @@ enum What {
         /// The stats before the first and after the last
         before: Vec<Option<f64>>,
         after: Vec<Option<f64>>,
+        trailers: Vec<(String, String)>,
     },
     /// A version of its own, due at once
     Found(Message),
@@ -101,8 +104,13 @@ impl Pending {
                 labels,
                 before,
                 after,
+                trailers,
                 ..
-            } => (labels, totals.map_or(vec![], |t| t(before, after))),
+            } => {
+                let mut all = totals.map_or(vec![], |t| t(before, after));
+                all.extend(trailers.iter().cloned());
+                (labels, all)
+            }
         };
         if let [(_, one)] = labels.as_slice() {
             let mut message = Message::user(one.clone());
@@ -202,6 +210,7 @@ impl Recorder {
             label,
             before: was,
             after: is,
+            trailers: more,
         } = edit;
         if let Some(Pending {
             build: b,
@@ -210,6 +219,7 @@ impl Recorder {
                     labels,
                     last,
                     after,
+                    trailers,
                     ..
                 },
         }) = self.pending.last_mut()
@@ -232,6 +242,11 @@ impl Recorder {
             }
             *last = Instant::now();
             *after = is;
+            for t in more {
+                if !trailers.contains(&t) {
+                    trailers.push(t);
+                }
+            }
             return;
         }
         let now = Instant::now();
@@ -243,6 +258,7 @@ impl Recorder {
                 last: now,
                 before: was,
                 after: is,
+                trailers: more,
             },
         });
     }

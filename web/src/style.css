@@ -1714,6 +1714,10 @@ label.inline {
   white-space: nowrap;
   text-align: right;
 }
+.history-tab .versions .loadout {
+  margin-right: 6px;
+  border: 1px solid var(--muted);
+}
 .history-tab .versions .given-name {
   display: block;
   color: var(--accent);

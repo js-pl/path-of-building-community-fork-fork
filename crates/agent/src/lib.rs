@@ -29,6 +29,7 @@ mod generate;
 mod goal;
 pub mod grant;
 pub mod jobs;
+mod loadout;
 mod outside;
 mod rares;
 mod read;
@@ -45,7 +46,7 @@ mod write;
 pub use grant::{AGENT_PREFIX, Grant, agent_dir_name};
 pub use store::{BuildId, Edit, Entry, MemStore, Outside, Owner, Step, Store};
 pub use version::content_hash;
-pub use write::totals;
+pub use write::{LOADOUT, totals};
 
 use serde_json::{Value as J, json};
 use session::Dispatcher;
@@ -180,6 +181,9 @@ struct Open<'d> {
     /// The XML last saved
     xml: String,
     version: Versions,
+    /// The loadouts with what stands for their content
+    /// ([`loadout::contents`])
+    loadouts: Vec<(String, u64)>,
     /// The steps that can be undone, oldest first
     undo: Vec<Undo>,
     /// The steps undone that can be applied again, the last undone last;
@@ -452,7 +456,9 @@ impl<'d, S: Store> Agent<'d, S> {
                     v
                 }
             };
+            let loadouts = loadout::contents(&mut session, &xml);
             let mut o = Open {
+                loadouts,
                 session,
                 xml,
                 version,
