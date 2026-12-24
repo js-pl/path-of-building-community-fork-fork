@@ -189,6 +189,30 @@ async function states(page) {
   await page.waitForFunction(() => !document.querySelector(".busy-bar.shown"));
   await page.waitForTimeout(1000);
   assert.equal(await level.inputValue(), "72");
+
+  // ... and none of them shows an older one again, however the answers to
+  // the edits before fall between them; slower messages to the engine leave
+  // room for that
+  const older = await level.evaluate(async (input) => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (...args) {
+      setTimeout(() => post.apply(this, args), 40);
+    };
+    const older = [];
+    for (let i = 0; i < 40; i++) {
+      const to = String(40 + i);
+      input.value = to;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      for (const end = performance.now() + 5 + i * 8; performance.now() < end; ) {
+        await new Promise(requestAnimationFrame);
+        if (input.value !== to) older.push(`${input.value} after ${to}`);
+      }
+    }
+    Worker.prototype.postMessage = post;
+    return [...new Set(older)];
+  });
+  assert.deepEqual(older, []);
 }
 
 // Tooltips under the mouse and the keyboard, whole on screen
