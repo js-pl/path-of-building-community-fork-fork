@@ -744,6 +744,11 @@ step and commit, taken by `apply` and `eval`.
   history the dialog warns as upstream does. "Import as comparison"
   (`compareImport`) puts the build beside this one for the Compare tab:
   no change of the build, so no step, and not saved with it.
+  A character's JSON (the engine API's `importCharacter`, with upstream's
+  options) is imported into the build the same way, without asking, with
+  the label `import character <name>`, or with `new` into a new build. The
+  name is from outside, so the label has only one the game could have
+  given: up to 23 letters, digits and underscores.
 - **Change events.** `{"event": "change", "build", "version", "name",
   "label", "source", "commit"}`, `version` counting the changes since the
   host opened the build and `name` being the version as agents see it, `source` being `user`, `agent <connection>` or
@@ -1687,7 +1692,8 @@ What's left:
 Not built until decided otherwise: trade search with upstream's query
 (`TradeQueryGenerator`'s `FinishQuery`) and a port of its rate limiter,
 real listings evaluated exactly, prices from the currency exchange and
-poe.ninja, build links, character import. That would live in its own
+poe.ninja, build links, downloading characters (importing one from its
+JSON is built). That would live in its own
 crate, the only one with network access, and would follow the rules in
 [design.md](design.md#prior-art-pobcool): never a `POESESSID`, an honest
 `User-Agent`, upstream's rate limits, no automated buying. Before it

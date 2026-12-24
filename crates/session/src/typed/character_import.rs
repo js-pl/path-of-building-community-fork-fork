@@ -23,8 +23,9 @@ use serde_json::{Value as J, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
-/// The largest JSON taken: a character with a full inventory has far less
-pub const MAX_JSON: usize = 8 << 20;
+/// The largest JSON taken: a character with a full inventory has far less,
+/// and one of this size fits in a request to the host
+pub const MAX_JSON: usize = 4 << 20;
 const MAX_ITEMS: usize = 256;
 const MAX_NODES: usize = 4096;
 

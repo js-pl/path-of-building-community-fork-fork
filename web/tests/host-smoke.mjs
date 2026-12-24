@@ -256,9 +256,35 @@ try {
   await page.waitForFunction(() => document.querySelector(".build-picker select")?.value === "Imported build (2)", null, { timeout: 30_000 });
   assert.deepEqual(asked, Array(2).fill("?https://pobb.in/pob/abc"));
   await page.unroute(/\/download\?/);
+  // A character's JSON, from a file: into this build as one version, then
+  // into a new one
+  const character = {
+    name: "MadeUp_Exile",
+    class: "Witch",
+    level: 12,
+    equipment: [
+      { id: "a", inventoryId: "Ring", frameType: 2, name: "Made Up Loop", typeLine: "Ruby Ring", ilvl: 5, explicitMods: ["+20 to maximum Life"] },
+      { id: "b", inventoryId: "Helm", frameType: 0, name: "", typeLine: "No Such Hat", ilvl: 5 },
+    ],
+    passives: { hashes: [] },
+  };
+  await importTab.click();
+  const characters = page.locator(".character-import");
+  for (const into of ["this", "new"]) {
+    await characters.locator('input[type="file"]').setInputFiles({ name: "character.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(character)) });
+    await characters.getByText("MadeUp_Exile, level 12, Witch").waitFor();
+    await characters.getByLabel("Character goes into").selectOption(into);
+    await characters.getByRole("button", { name: "Import character" }).click();
+    await characters.getByText("Left out, as PoB does not know them: No Such Hat.").waitFor({ timeout: 30_000 });
+    const name = into === "this" ? "Imported build (2)" : "MadeUp_Exile";
+    await page.waitForFunction((n) => document.querySelector(".build-picker select")?.value === n, name, { timeout: 30_000 });
+    assert.match(execFileSync("git", ["-C", join(builds, name), "log", "-1", "--format=%s"], { encoding: "utf8" }), /^import character MadeUp_Exile/);
+    assert.match(readFileSync(join(builds, name, "build.xml"), "utf8"), /Made Up Loop/);
+  }
+  await page.getByRole("tab", { name: "Tree" }).click();
   await picker.selectOption("RF");
   await page.waitForFunction(() => document.querySelector(".build-picker select")?.value === "RF", null, { timeout: 30_000 });
-  console.log("import: into this build, kept in the history, and to a new one");
+  console.log("import: a character, into this build, kept in the history, and to a new one");
 
   // ui_context: the tab and the socket group the page shows
   await page.getByRole("tab", { name: "Skills" }).click();

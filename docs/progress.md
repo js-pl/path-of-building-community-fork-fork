@@ -1300,7 +1300,31 @@ trigger, or a source skill the templates lack).
 
 The sync to upstream's 3.30 (the `sync` skill:
 upstream `dev` is ahead with the 3.30 trees and flask mods), and the open
-work of phase 5 in `docs/design.md` (character import, trade).
+work of phase 5 in `docs/design.md` (the login for character import, trade).
+
+## Character import
+
+`importCharacter` (`crates/session/src/typed/character_import.rs`, the items
+in `character_items.rs`) imports a character's JSON, in the form of GGG's
+documented API, as upstream's Import tab does: the tree with masteries,
+tattoos and cluster jewels, the items, gems, weapon swap and Animated
+Guardian, with upstream's options, into the open build or a new one. Nothing
+downloads characters yet. `crates/session/tests/character.rs` compares the
+saved builds and outputs with upstream's, on characters the oracle makes up
+from the corpus (`oracle/character.lua`) and on one written by hand.
+
+Upstream's behaviour that looks unintended is kept: the Animate Guardian gem
+is not given the guardian's item set, the socket groups are not put back in
+their old order, and a guardian's abyss jewels go into the player's slots.
+Ours differs where upstream depends on chance or stops with a Lua error:
+
+- All equipped items are deleted; upstream can leave a quiver or an abyss
+  jewel in the list, by the order of `pairs`.
+- The guardian's item set is listed once, not twice.
+- An item without an id is a new one, not any other item without one.
+- The options that use the level are set at once, not when one changes.
+- A class, tattoo or socket that does not exist is an error, and the build
+  stays as it was. Unknown items and gems are left out and named.
 
 ## Shipping the typed engine to the browser
 
