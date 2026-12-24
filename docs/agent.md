@@ -736,9 +736,11 @@ step and commit, taken by `apply` and `eval`.
   they come in version order and after the answer to the request that
   made them (the answer carries the build's `version`, so a client skips
   its own). They are the entries of `changes_since`. The UI re-renders on
-  a change it didn't make. Host requests (`{"id", "host", "args"}`):
+  a change it didn't make. `{"event": "history", "build", "error"}` says
+  that a build's history began to fail, with git's message, or works again
+  (`null`); `hello` and `open` have it as `historyError`. Host requests (`{"id", "host", "args"}`):
   `builds`, `open`, `steps`, `history`, `restore`, `import`, `agents`, `keep`,
-  `clean`, `connections`, `disconnect`, `revoke`.
+  `clean`, `connections`, `disconnect`, `revoke`, `newHistory`.
 - **The History tab** (on the host only): every change since the host
   opened the build, newest first, with who made it (`you`, the agent's
   connection), an undo button naming the step it takes back and a redo
@@ -749,7 +751,9 @@ step and commit, taken by `apply` and `eval`.
   `restore` commits the version on top at once (`Source: restore`),
   after the user's waiting edits, so it can be undone too; a version
   equal to the build changes nothing and says so. Whether the user's
-  latest edits still wait to be committed is shown.
+  latest edits still wait to be committed is shown. When the history
+  fails it says why and offers "Start a new history" (`newHistory`,
+  [history.md](history.md)).
 - **The Agents tab** (on the host only). The connections of the host's
   registry (kind, connection, MCP client, grant, token, calls), looked at
   again every 5 s, each with Disconnect and, for an HTTP one, Revoke

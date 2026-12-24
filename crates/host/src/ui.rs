@@ -13,6 +13,7 @@
 //! → {"id": 2, "host": "builds", "args": {}}   the host's own requests
 //! ← {"id": 2, "ok": {...}}
 //! ← {"event": "change", "build": "RF", "version": 4, "label": "...", "source": "agent claude", "commit": "1a2b3c4"}
+//! ← {"event": "history", "build": "RF", "error": "git ...: ..."}   the history fails (`null`: works again)
 //! ```
 //!
 //! On connecting, a client is sent `{"event": "hello", ...}` with the
@@ -158,11 +159,7 @@ impl<'d> Host<'d> {
             self.agent.poll();
             // What other programs wrote to the open builds
             self.agent.look_outside();
-            for (id, r) in self.agent.store_mut().tick() {
-                if let Err(e) = r {
-                    eprintln!("pob host: {}: the history: {e}", ui_name(&id));
-                }
-            }
+            self.agent.store_mut().tick();
             self.broadcast();
         }
         self.agent.store_mut().close();
@@ -207,6 +204,7 @@ impl<'d> Host<'d> {
                             "build": ui_name(&id),
                             "version": version,
                             "history": self.agent.store().has_history(),
+                            "historyError": self.agent.store().failing(&id),
                         });
                         if let Some(c) = self.clients.get_mut(&client) {
                             c.build = Some(id);
@@ -323,6 +321,12 @@ impl<'d> Host<'d> {
 
     /// Sends the changes made to every client, in order
     fn broadcast(&mut self) {
+        for (id, error) in self.agent.store_mut().take_health() {
+            let v = json!({ "event": "history", "build": ui_name(&id), "error": error });
+            for k in self.clients.keys() {
+                self.send(*k, &v);
+            }
+        }
         for e in self.agent.take_events() {
             let v = event_json(&e, &ui_name(&e.build)).to_string();
             for c in self.clients.values() {
@@ -468,9 +472,11 @@ impl<'d> Host<'d> {
             }
             "history" => {
                 let n = req["n"].as_u64().unwrap_or(50).min(500) as usize;
-                let store = self.agent.store();
+                let store = self.agent.store_mut();
+                // Why it can't be read is in `error`
                 let versions: Vec<J> = store
-                    .log(&build, n)?
+                    .log_noted(&build, n)
+                    .unwrap_or_default()
                     .into_iter()
                     .map(|e| {
                         json!({
@@ -486,8 +492,13 @@ impl<'d> Host<'d> {
                     "build": ui_name(&build),
                     "enabled": store.has_history(),
                     "pending": store.is_pending(&build),
+                    "error": store.failing(&build),
                     "versions": versions,
                 })
+            }
+            "newHistory" => {
+                let old = self.agent.store_mut().start_new_history(&build)?;
+                json!({ "old": old })
             }
             "restore" => {
                 let v = req["version"].as_str().ok_or("restore names a version")?;
@@ -659,7 +670,12 @@ impl<'d> Host<'d> {
         }
         self.send(
             client,
-            &json!({ "event": "open", "build": ui_name(&id), "version": version }),
+            &json!({
+                "event": "open",
+                "build": ui_name(&id),
+                "version": version,
+                "historyError": self.agent.store().failing(&id),
+            }),
         );
         Ok(())
     }

@@ -1686,6 +1686,16 @@ label.inline {
   border-collapse: collapse;
   width: 100%;
 }
+.history-fails {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 12px 12px;
+  margin-bottom: 12px;
+}
+.history-fails pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .history-tab .versions td {
   padding: 4px 8px;
   border-bottom: 1px solid var(--border);

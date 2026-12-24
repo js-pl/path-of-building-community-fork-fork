@@ -217,6 +217,7 @@ impl<'d, S: Store> Agent<'d, S> {
             restore: kind == Kind::Restore,
             redo: kind == Kind::Redo,
             user: kind == Kind::Import,
+            by_user: matches!(who, Who::User),
             trailers,
         };
         let saved = match who {
@@ -466,6 +467,7 @@ impl<'d, S: Store> Agent<'d, S> {
             restore: false,
             redo: false,
             user: false,
+            by_user: false,
             trailers: Vec::new(),
         };
         let commit = self.store.create(to, xml, &step)?;
