@@ -17,6 +17,11 @@
 //! mirrored mode a relay container on the podman machine's own network,
 //! whose loopback is Windows'.
 //!
+//! The containers run in Podman, or in Docker where Podman isn't there
+//! ([`Engine`]). Docker's route is the Unix socket on Linux and Docker
+//! Desktop's `host.docker.internal` elsewhere. What Docker does differently
+//! and the sandbox depends on is checked first ([`check_docker`]).
+//!
 //! This file holds what is decided without running anything (the
 //! arguments, the configs, the platform's route), so it is tested; `run`
 //! does the rest.
@@ -68,6 +73,269 @@ pub fn endpoint_url() -> String {
 pub const MEMORY: &str = "4g";
 pub const CPUS: &str = "2";
 pub const PIDS: &str = "512";
+
+/// What runs the containers
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    Podman,
+    Docker,
+}
+
+/// The oldest Docker Engine (its major version) that runs the sandbox: 28.0
+/// brought internal networks on which the host has no address
+pub const DOCKER_MIN: u32 = 28;
+/// `node`'s uid in Docker's agent image. A Docker daemon run by root has no
+/// user namespace by default, so a uid in the container is that uid on the
+/// host, and the image's 1000 is most often the user's own; this one is
+/// nobody's. Rootless Podman maps 1000 to a subordinate uid.
+pub const DOCKER_UID: &str = "65533";
+
+impl Engine {
+    /// `--engine`; `None` in it for `auto`
+    pub fn parse(s: &str) -> Result<Option<Engine>, String> {
+        match s {
+            "auto" => Ok(None),
+            "podman" => Ok(Some(Engine::Podman)),
+            "docker" => Ok(Some(Engine::Docker)),
+            _ => Err(format!("{s}: the engines are auto, podman and docker")),
+        }
+    }
+
+    /// The name shown
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::Podman => "Podman",
+            Engine::Docker => "Docker",
+        }
+    }
+
+    pub fn program(self) -> &'static str {
+        match self {
+            Engine::Podman => "podman",
+            Engine::Docker => "docker",
+        }
+    }
+
+    /// The variable that names another binary
+    pub fn env(self) -> &'static str {
+        match self {
+            Engine::Podman => "POB_PODMAN",
+            Engine::Docker => "POB_DOCKER",
+        }
+    }
+
+    /// Whether `--version`'s answer is this engine's: `docker` may be
+    /// Podman's own stand-in (the podman-docker package)
+    pub fn is_version(self, out: &str) -> bool {
+        self == Engine::Podman || !out.to_ascii_lowercase().contains("podman")
+    }
+
+    /// The name of the host as a container sees it, where the containers
+    /// are in a virtual machine
+    fn host_alias(self) -> &'static str {
+        match self {
+            Engine::Podman => "host.containers.internal",
+            Engine::Docker => "host.docker.internal",
+        }
+    }
+
+    /// Succeeds when the image is there
+    pub fn image_exists(self, image: &str) -> Vec<String> {
+        match self {
+            Engine::Podman => vec!["image", "exists", image],
+            Engine::Docker => vec!["image", "inspect", "-f", "{{.Id}}", image],
+        }
+        .into_iter()
+        .map(String::from)
+        .collect()
+    }
+
+    /// Builds one of the images from the context in `dir`
+    pub fn build_args(self, target: &str, image: &str, dir: &str, rebuild: bool) -> Vec<String> {
+        let mut v = vec!["build", "--target", target, "-t", image];
+        let file = format!("{dir}/Containerfile");
+        let uid = format!("NODE_UID={DOCKER_UID}");
+        if self == Engine::Docker {
+            // Docker looks for a Dockerfile
+            v.extend(["-f", &file, "--build-arg", &uid]);
+        }
+        if rebuild {
+            v.push(match self {
+                Engine::Podman => "--pull=always",
+                Engine::Docker => "--pull",
+            });
+            v.push("--no-cache");
+        }
+        v.push(dir);
+        v.into_iter().map(String::from).collect()
+    }
+
+    /// The run's network: no route out and no names from outside. Docker
+    /// gives the host an address on an internal network, on which the agent
+    /// would reach every service of the host that listens on all
+    /// addresses; `isolated` leaves that address out. Its resolver can't be
+    /// turned off, but passes nothing on from an internal network.
+    pub fn network_args(self, name: &str) -> Vec<String> {
+        let mut v = vec!["network", "create", "--internal"];
+        v.extend(match self {
+            Engine::Podman => &["--disable-dns"][..],
+            Engine::Docker => &[
+                "--ipv6=false",
+                "-o",
+                "com.docker.network.bridge.gateway_mode_ipv4=isolated",
+            ],
+        });
+        v.push(name);
+        v.into_iter().map(String::from).collect()
+    }
+
+    /// The engine's default network, the proxy's way out
+    pub fn outside(self) -> &'static str {
+        match self {
+            Engine::Podman => "podman",
+            Engine::Docker => "bridge",
+        }
+    }
+
+    /// Removes a container at once
+    pub fn remove_args(self, container: &str) -> Vec<String> {
+        match self {
+            Engine::Podman => vec!["rm", "-f", "-t", "0", container],
+            // Docker's `-f` kills at once
+            Engine::Docker => vec!["rm", "-f", container],
+        }
+        .into_iter()
+        .map(String::from)
+        .collect()
+    }
+}
+
+/// The engine to use: the one wanted, else Podman, else Docker. `runs` says
+/// why an engine can't be used; `named` is whether `POB_PODMAN` names a
+/// Podman, which is then not passed over for Docker.
+pub fn choose(
+    want: Option<Engine>,
+    named: bool,
+    runs: impl Fn(Engine) -> Result<(), String>,
+) -> Result<Engine, String> {
+    if let Some(e) = want.or(named.then_some(Engine::Podman)) {
+        return runs(e).map(|()| e);
+    }
+    [Engine::Podman, Engine::Docker]
+        .into_iter()
+        .find(|e| runs(*e).is_ok())
+        .ok_or_else(|| "no Podman or Docker".into())
+}
+
+/// A Docker that can run the sandbox
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Docker {
+    /// Docker Desktop: the daemon is in a virtual machine
+    pub desktop: bool,
+    /// What the user should know: what this Docker doesn't give
+    pub notes: Vec<String>,
+}
+
+/// Checks a Docker daemon from `docker info` as JSON and the address the
+/// client calls it on; `linux` is whether `pob` runs on Linux. What the
+/// sandbox can't do without is an error; what is weaker than with rootless
+/// Podman is a note.
+pub fn check_docker(info: &str, address: &str, linux: bool) -> Result<Docker, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(info).map_err(|e| format!("docker info: {e}"))?;
+    let text = |k: &str| v[k].as_str().unwrap_or_default();
+    // The route's socket and the token are this machine's
+    if !address.starts_with("unix://") && !address.starts_with("npipe://") {
+        return Err(format!(
+            "the Docker daemon is at {address}; it has to be this machine's (a socket)"
+        ));
+    }
+    if text("OSType") != "linux" {
+        return Err(format!(
+            "Docker runs {:?} containers; the images are Linux's",
+            text("OSType")
+        ));
+    }
+    let version = text("ServerVersion");
+    let major = version
+        .trim_start_matches('v')
+        .split('.')
+        .next()
+        .and_then(|m| m.parse::<u32>().ok());
+    if major.is_none_or(|m| m < DOCKER_MIN) {
+        return Err(format!(
+            "Docker Engine {version:?} can't keep the agent from the host's own services; \
+             {DOCKER_MIN}.0 or later can"
+        ));
+    }
+    let desktop = text("OperatingSystem") == "Docker Desktop";
+    let mut notes = Vec::new();
+    let options: Vec<&str> = v["SecurityOptions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| o.as_str())
+        .collect();
+    let mapped = |name: &str| {
+        options
+            .iter()
+            .any(|o| o.split(',').any(|f| f == format!("name={name}")))
+    };
+    if linux && !desktop && !mapped("rootless") && !mapped("userns") {
+        notes.push(
+            "this Docker's daemon runs as root without a user namespace: the limits on the \
+             agent are the same, but a flaw that lets it out of the container does more harm \
+             than with rootless Podman or rootless Docker"
+                .into(),
+        );
+    }
+    let missing: Vec<&str> = [
+        ("MemoryLimit", "memory"),
+        ("CpuCfsQuota", "CPU"),
+        ("PidsLimit", "process"),
+    ]
+    .into_iter()
+    .filter(|(k, _)| v[k] != true)
+    .map(|(_, name)| name)
+    .collect();
+    if !missing.is_empty() {
+        notes.push(format!(
+            "this Docker doesn't enforce the container's {} limit",
+            missing.join(" and ")
+        ));
+    }
+    Ok(Docker { desktop, notes })
+}
+
+/// The way to the host from Docker's containers: the mounted socket where
+/// the daemon is on this Linux, else the virtual machine's name for the host
+pub fn docker_route(d: &Docker, linux: bool) -> Route {
+    if linux && !d.desktop {
+        Route::Unix
+    } else {
+        Route::HostAlias
+    }
+}
+
+/// The variables that send the harness to the proxy, as the image sets
+/// them. Docker's client puts the proxies of `~/.docker/config.json` in
+/// every container, over the image's, with any password in them; it leaves
+/// out those given on the command line.
+fn proxy_env() -> Vec<String> {
+    let proxy = format!("http://pob-proxy:{PROXY_PORT}");
+    let none = "pob-proxy,localhost,127.0.0.1";
+    [
+        ("HTTPS_PROXY", proxy.as_str()),
+        ("HTTP_PROXY", &proxy),
+        ("NO_PROXY", none),
+        ("FTP_PROXY", ""),
+        ("ALL_PROXY", ""),
+    ]
+    .into_iter()
+    .flat_map(|(k, v)| [format!("{k}={v}"), format!("{}={v}", k.to_lowercase())])
+    .flat_map(|e| ["--env".to_string(), e])
+    .collect()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Harness {
@@ -162,7 +430,8 @@ pub enum Route {
     /// Linux: a Unix socket `pob agent` forwards from, in a directory
     /// mounted into the proxy at `/run/pob`
     Unix,
-    /// macOS: the address gvproxy maps to the Mac's loopback
+    /// macOS, and Docker Desktop: the name the virtual machine maps to
+    /// this machine's loopback
     HostAlias,
     /// Windows in WSL's NAT mode: a port `pob agent` forwards from, on the
     /// Windows side of the WSL adapter (the machine's default gateway)
@@ -181,10 +450,10 @@ pub const ROUTE_SOCKET: &str = "/run/pob/mcp.sock";
 impl Route {
     /// The proxy's `--route` upstream; `port` is the forwarded port for
     /// [`Route::Gateway`], the endpoint's for [`Route::HostAlias`]
-    pub fn upstream(&self, port: u16) -> String {
+    pub fn upstream(&self, engine: Engine, port: u16) -> String {
         match self {
             Route::Unix | Route::Relay => format!("unix:{ROUTE_SOCKET}"),
-            Route::HostAlias => format!("host.containers.internal:{port}"),
+            Route::HostAlias => format!("{}:{port}", engine.host_alias()),
             Route::Gateway(ip) => match ip {
                 IpAddr::V6(_) => format!("[{ip}]:{port}"),
                 IpAddr::V4(_) => format!("{ip}:{port}"),
@@ -258,19 +527,23 @@ impl Names {
 }
 
 /// The defensive defaults both containers share
-fn hardening() -> Vec<String> {
-    [
+fn hardening(engine: Engine) -> Vec<String> {
+    let mut v = vec![
         "--read-only",
         "--cap-drop",
         "all",
         "--security-opt",
         "no-new-privileges",
-    ]
-    .map(String::from)
-    .to_vec()
+    ];
+    if engine == Engine::Docker {
+        // Docker's own seccomp profile even where the daemon's default is
+        // another or none, and no image of this name from a registry
+        v.extend(["--security-opt", "seccomp=builtin", "--pull", "never"]);
+    }
+    v.into_iter().map(String::from).collect()
 }
 
-/// `podman run` for the relay of [`Route::Relay`], detached, on the
+/// `podman run` for the relay of [`Route::Relay`] (Podman's alone), detached, on the
 /// network of the machine Podman runs on: `pob-proxy` with one route, from
 /// the socket in its volume to the host's endpoint
 pub fn relay_args(n: &Names, image: &str, endpoint: SocketAddr) -> Vec<String> {
@@ -294,7 +567,7 @@ pub fn relay_args(n: &Names, image: &str, endpoint: SocketAddr) -> Vec<String> {
     ]
     .map(String::from)
     .to_vec();
-    v.extend(hardening());
+    v.extend(hardening(Engine::Podman));
     v.extend([
         image.into(),
         "--route".into(),
@@ -303,9 +576,11 @@ pub fn relay_args(n: &Names, image: &str, endpoint: SocketAddr) -> Vec<String> {
     v
 }
 
-/// `podman run` for the proxy, detached, on the internal network only
+/// `run` for the proxy, detached, on the internal network only
 /// (the network with a route out is connected after)
+#[allow(clippy::too_many_arguments)]
 pub fn proxy_args(
+    engine: Engine,
     n: &Names,
     image: &str,
     h: Harness,
@@ -325,7 +600,7 @@ pub fn proxy_args(
     ]
     .map(String::from)
     .to_vec();
-    v.extend(hardening());
+    v.extend(hardening(engine));
     v.extend(
         ["--memory", "256m", "--pids-limit", "256"]
             .map(String::from)
@@ -359,7 +634,10 @@ pub fn proxy_args(
         "--allow".into(),
         format!("/etc/pob-proxy/{}.txt", h.name()),
         "--route".into(),
-        format!("0.0.0.0:{ROUTE_PORT}={}", route.upstream(upstream_port)),
+        format!(
+            "0.0.0.0:{ROUTE_PORT}={}",
+            route.upstream(engine, upstream_port)
+        ),
     ]);
     for a in allow {
         v.extend(["--allow-host".into(), a.clone()]);
@@ -367,8 +645,9 @@ pub fn proxy_args(
     v
 }
 
-/// `podman run` for the harness, attached to the terminal
+/// `run` for the harness, attached to the terminal
 pub fn agent_args(
+    engine: Engine,
     n: &Names,
     image: &str,
     proxy_ip: &str,
@@ -394,7 +673,10 @@ pub fn agent_args(
         ]
         .map(String::from),
     );
-    v.extend(hardening());
+    v.extend(hardening(engine));
+    if engine == Engine::Docker {
+        v.extend(proxy_env());
+    }
     v.extend(
         [
             "--tmpfs",
@@ -503,19 +785,30 @@ mod tests {
         assert_eq!(default_gateway("172.25.16.0/20 dev eth0\n"), None);
         assert_eq!(default_gateway("default dev eth0\n"), None);
         let g = Route::Gateway("172.25.16.1".parse().unwrap());
-        assert_eq!(g.upstream(40001), "172.25.16.1:40001");
+        assert_eq!(g.upstream(Engine::Podman, 40001), "172.25.16.1:40001");
         assert_eq!(
-            Route::HostAlias.upstream(8731),
+            Route::HostAlias.upstream(Engine::Podman, 8731),
             "host.containers.internal:8731"
         );
-        assert_eq!(Route::Unix.upstream(0), "unix:/run/pob/mcp.sock");
-        assert_eq!(Route::Relay.upstream(0), "unix:/run/pob/mcp.sock");
+        assert_eq!(
+            Route::HostAlias.upstream(Engine::Docker, 8731),
+            "host.docker.internal:8731"
+        );
+        assert_eq!(
+            Route::Unix.upstream(Engine::Podman, 0),
+            "unix:/run/pob/mcp.sock"
+        );
+        assert_eq!(
+            Route::Relay.upstream(Engine::Podman, 0),
+            "unix:/run/pob/mcp.sock"
+        );
     }
 
     #[test]
     fn run_arguments() {
         let n = Names::new(Harness::Claude, "42");
         let p = proxy_args(
+            Engine::Podman,
             &n,
             "pob-proxy:t",
             Harness::Claude,
@@ -533,7 +826,16 @@ mod tests {
              --route 0.0.0.0:8731=unix:/run/pob/mcp.sock --allow-host example.com"
         ));
         // Only the Unix route mounts anything into the proxy
-        let p = proxy_args(&n, "i", Harness::Codex, &Route::HostAlias, 8731, None, &[]);
+        let p = proxy_args(
+            Engine::Podman,
+            &n,
+            "i",
+            Harness::Codex,
+            &Route::HostAlias,
+            8731,
+            None,
+            &[],
+        );
         assert!(!p.contains(&"-v".to_string()));
 
         // The relay: hardened like the proxy, on the machine's network, its
@@ -546,12 +848,29 @@ mod tests {
             r.ends_with("pob-proxy:t --route unix:/run/pob/mcp.sock=127.0.0.1:8731"),
             "{r}"
         );
-        let p = proxy_args(&n, "i", Harness::Claude, &Route::Relay, 0, None, &[]).join(" ");
+        let p = proxy_args(
+            Engine::Podman,
+            &n,
+            "i",
+            Harness::Claude,
+            &Route::Relay,
+            0,
+            None,
+            &[],
+        )
+        .join(" ");
         assert!(p.contains("-v pob-relay-42:/run/pob "));
         assert!(p.contains("--route 0.0.0.0:8731=unix:/run/pob/mcp.sock"));
         assert!(p.contains("--network pob-agent-42 "));
 
-        let a = agent_args(&n, "pob-agent:t", "10.89.0.2", true, &["claude".into()]);
+        let a = agent_args(
+            Engine::Podman,
+            &n,
+            "pob-agent:t",
+            "10.89.0.2",
+            true,
+            &["claude".into()],
+        );
         let s = a.join(" ");
         for want in [
             "--network pob-agent-42",
@@ -581,11 +900,194 @@ mod tests {
     }
 
     #[test]
+    fn choosing_an_engine() {
+        use Engine::{Docker, Podman};
+        let there = |engines: &'static [Engine]| {
+            move |e: Engine| {
+                engines
+                    .contains(&e)
+                    .then_some(())
+                    .ok_or(format!("no {}", e.name()))
+            }
+        };
+        // Podman whenever it is there
+        assert_eq!(choose(None, false, there(&[Podman, Docker])), Ok(Podman));
+        assert_eq!(choose(None, false, there(&[Podman])), Ok(Podman));
+        assert_eq!(choose(None, false, there(&[Docker])), Ok(Docker));
+        assert!(choose(None, false, there(&[])).is_err());
+        // One asked for is never swapped for the other
+        assert_eq!(
+            choose(Some(Docker), false, there(&[Podman, Docker])),
+            Ok(Docker)
+        );
+        assert!(choose(Some(Docker), false, there(&[Podman])).is_err());
+        assert!(choose(Some(Podman), false, there(&[Docker])).is_err());
+        assert!(choose(None, true, there(&[Docker])).is_err());
+        assert_eq!(
+            choose(Some(Docker), true, there(&[Podman, Docker])),
+            Ok(Docker)
+        );
+
+        assert_eq!(Engine::parse("auto"), Ok(None));
+        assert_eq!(Engine::parse("docker"), Ok(Some(Docker)));
+        assert_eq!(Engine::parse("podman"), Ok(Some(Podman)));
+        assert!(Engine::parse("lxc").is_err());
+        assert!(Docker.is_version("Docker version 29.1.0, build 1"));
+        assert!(!Docker.is_version("podman version 5.4.0"));
+        assert!(Podman.is_version("podman version 5.4.0"));
+    }
+
+    /// `docker info` as Docker Engine answers it, with fields changed
+    fn info(change: serde_json::Value) -> String {
+        let mut v = serde_json::json!({
+            "ServerVersion": "29.1.0", "OSType": "linux", "OperatingSystem": "Ubuntu 24.04 LTS",
+            "SecurityOptions": ["name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns"],
+            "MemoryLimit": true, "PidsLimit": true, "CpuCfsQuota": true,
+        });
+        for (k, x) in change.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v.to_string()
+    }
+
+    #[test]
+    fn dockers() {
+        use serde_json::json;
+        const SOCK: &str = "unix:///var/run/docker.sock";
+        let check = |change| check_docker(&info(change), SOCK, true);
+
+        // A daemon run by root works, and the user is told
+        let d = check(json!({})).unwrap();
+        assert!(!d.desktop);
+        assert_eq!(d.notes.len(), 1);
+        assert!(d.notes[0].contains("runs as root"));
+        assert_eq!(docker_route(&d, true), Route::Unix);
+        for o in ["name=rootless", "name=userns"] {
+            let d = check(json!({ "SecurityOptions": ["name=seccomp,profile=builtin", o] }));
+            assert_eq!(d.unwrap().notes, Vec::<String>::new(), "{o}");
+        }
+        // Limits the kernel doesn't give are told too
+        let d = check(json!({ "PidsLimit": false, "CpuCfsQuota": null,
+                              "SecurityOptions": ["name=rootless"] }))
+        .unwrap();
+        assert_eq!(
+            d.notes,
+            ["this Docker doesn't enforce the container's CPU and process limit"]
+        );
+
+        // Docker Desktop is in a virtual machine on every platform, so its
+        // containers don't see this machine's sockets
+        for linux in [true, false] {
+            let s = info(json!({ "OperatingSystem": "Docker Desktop" }));
+            let d = check_docker(&s, "npipe:////./pipe/docker_engine", linux).unwrap();
+            assert!(d.desktop && d.notes.is_empty());
+            assert_eq!(docker_route(&d, linux), Route::HostAlias);
+        }
+
+        // Refused: the internal network would have the host's address
+        for old in ["27.5.1", "20.10.24", "", "dev"] {
+            let e = check(json!({ "ServerVersion": old })).unwrap_err();
+            assert!(e.contains("28.0 or later"), "{e}");
+        }
+        assert!(check(json!({ "ServerVersion": "28.0.0-rc.1" })).is_ok());
+        assert!(check(json!({ "OSType": "windows" })).is_err());
+        for far in ["tcp://192.168.1.5:2376", "ssh://me@box", ""] {
+            assert!(check_docker(&info(json!({})), far, true).is_err(), "{far}");
+        }
+        assert!(check_docker("", SOCK, true).is_err());
+    }
+
+    #[test]
+    fn engine_arguments() {
+        let (p, d) = (Engine::Podman, Engine::Docker);
+        assert_eq!(
+            p.network_args("n").join(" "),
+            "network create --internal --disable-dns n"
+        );
+        assert_eq!(
+            d.network_args("n").join(" "),
+            "network create --internal --ipv6=false \
+             -o com.docker.network.bridge.gateway_mode_ipv4=isolated n"
+        );
+        assert_eq!(
+            p.build_args("agent", "i:t", "/c", true).join(" "),
+            "build --target agent -t i:t --pull=always --no-cache /c"
+        );
+        assert_eq!(
+            d.build_args("agent", "i:t", "/c", true).join(" "),
+            "build --target agent -t i:t -f /c/Containerfile --build-arg NODE_UID=65533 \
+             --pull --no-cache /c"
+        );
+        assert!(
+            !d.build_args("agent", "i", "/c", false)
+                .contains(&"--pull".into())
+        );
+        assert_eq!(p.image_exists("i").join(" "), "image exists i");
+        assert_eq!(d.image_exists("i").join(" "), "image inspect -f {{.Id}} i");
+        assert_eq!(p.remove_args("c").join(" "), "rm -f -t 0 c");
+        assert_eq!(d.remove_args("c").join(" "), "rm -f c");
+        assert_eq!((p.outside(), d.outside()), ("podman", "bridge"));
+    }
+
+    /// Docker's containers have all of Podman's flags, and its own
+    #[test]
+    fn docker_run_arguments() {
+        let n = Names::new(Harness::Claude, "42");
+        let agent = |e| agent_args(e, &n, "i", "172.18.0.1", true, &["claude".into()]);
+        let proxy = |e| {
+            let dir = Some("/run/user/1000/pob-agent-42");
+            proxy_args(e, &n, "i", Harness::Claude, &Route::Unix, 0, dir, &[])
+        };
+        for (p, d) in [
+            (agent(Engine::Podman), agent(Engine::Docker)),
+            (proxy(Engine::Podman), proxy(Engine::Docker)),
+        ] {
+            let mut rest = d.iter();
+            for a in &p {
+                assert!(rest.any(|x| x == a), "{a} in {}", d.join(" "));
+            }
+            let s = d.join(" ");
+            assert!(s.contains("--security-opt seccomp=builtin --pull never"));
+            for not in [
+                "--privileged",
+                "docker.sock",
+                "--network host",
+                "unconfined",
+            ] {
+                assert!(!s.contains(not), "{not} in {s}");
+            }
+        }
+        let a = agent(Engine::Docker);
+        let s = a.join(" ");
+        // The user's proxies in ~/.docker/config.json stay out
+        for k in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+            assert!(
+                s.contains(&format!("--env {k}=http://pob-proxy:3128")),
+                "{k}"
+            );
+        }
+        for k in ["ALL_PROXY", "all_proxy", "FTP_PROXY", "ftp_proxy"] {
+            assert!(a.contains(&format!("{k}=")), "{k}");
+        }
+        assert!(s.contains("--env POB_TOKEN ") && !s.contains("POB_TOKEN="));
+        for (i, w) in a.iter().enumerate() {
+            if w == "-v" {
+                assert!(!a[i + 1].starts_with('/'), "{}", a[i + 1]);
+            }
+        }
+    }
+
+    #[test]
     fn the_context() {
         let tag = context_tag();
         assert_eq!(tag.len(), 16);
         assert_eq!(tag, context_tag());
         let file = CONTEXT[0].1;
         assert!(file.contains("AS proxy") && file.contains("AS agent"));
+        // What `docker run` sets again is what the image sets
+        for e in proxy_env().iter().filter(|e| e.contains("//")) {
+            assert!(file.contains(e.as_str()), "{e}");
+        }
+        assert!(file.contains("ARG NODE_UID=1000"));
     }
 }
