@@ -56,6 +56,8 @@ pub const READ_ONLY: &[&str] = &[
     "compareItemTooltip",
     "compareEquipTooltip",
     "bringOverPlan",
+    "tradeOptions",
+    "tradeLink",
 ];
 
 /// A build session answering JSON requests, as `Session::request` does.
@@ -183,6 +185,14 @@ impl<'d> Dispatcher<'d> {
             .as_ref()
             .ok_or("no build is open")?
             .read_item(raw)
+    }
+
+    /// `tradeLink`'s answer ([`TypedSession::trade_link`])
+    pub fn trade_link(&self, req: &J) -> Result<J, String> {
+        self.typed
+            .as_ref()
+            .ok_or("no build is open")?
+            .trade_link(req)
     }
 
     /// The typed engine's sidebar calculation (`outputs`), as the engine
@@ -856,6 +866,14 @@ impl<'d> Dispatcher<'d> {
             "itemTooltip" => {
                 let (i, slot) = (req["id"].as_f64()?, req["slot"].as_str());
                 let r = self.typed.as_mut()?.item_tooltip(i, slot);
+                self.view(r)
+            }
+            "tradeOptions" => {
+                self.typed.as_ref()?;
+                Some(ok(TypedSession::trade_options()))
+            }
+            "tradeLink" => {
+                let r = self.trade_link(&req);
                 self.view(r)
             }
             "previewItem" => {

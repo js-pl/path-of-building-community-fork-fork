@@ -17,6 +17,7 @@ import { listKeys, rowTab } from "./keys";
 import { Answer, Select } from "./Field";
 import { CopyButton, Empty, Loading, useLoad } from "./load";
 import { TooltipView, useTips } from "./Tooltip";
+import { TradeDialog } from "./TradeDialog";
 import { isNotPorted } from "../engine/client";
 import { NotPorted, notPortedTitle } from "./NotPorted";
 
@@ -53,6 +54,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
   const [display, setDisplay] = useState<DisplayItem | null>(null);
   const [db, setDb] = useState<{ kind: string; list: Template[] | null } | null>(null);
   const [dbSearch, setDbSearch] = useState("");
+  const [trade, setTrade] = useState(false);
 
   useEffect(() => reportContext({ selection: selected === null ? null : { item: selected } }), [selected]);
   useEffect(() => {
@@ -100,6 +102,9 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
     <Answer.Provider value={items}>
       <div class="items-tab">
         <div class="slots">
+          <button class="trade-button" title="A link to a search on the official trade site for better items for this build" onClick={() => setTrade(true)}>
+            Trade for these items
+          </button>
           {items.itemSets.length > 1 ? (
             <Select aria-label="Item set" value={String(items.activeItemSet)} onPick={(v) => act("selectItemSet", { id: Number(v) })}>
               {items.itemSets.map((s) => (
@@ -249,6 +254,7 @@ export function ItemsTab({ act, rev, setControl }: TabProps) {
             </>
           )}
         </div>
+        {trade ? <TradeDialog slots={items.slots} first={items.slots.find((s) => s.shown && s.item && s.item === selected)?.name} onClose={() => setTrade(false)} /> : null}
         {tips.view}
       </div>
     </Answer.Provider>

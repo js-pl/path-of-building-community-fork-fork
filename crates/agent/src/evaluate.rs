@@ -269,7 +269,7 @@ impl<'d, S: Store> Agent<'d, S> {
 }
 
 /// A base as answers name it: the game's, else not quoted
-fn base_label(data: &session::typed::TypedData, base: Option<&str>) -> String {
+pub(crate) fn base_label(data: &session::typed::TypedData, base: Option<&str>) -> String {
     match base {
         Some(b) if data.game.items.base(b).is_some() => b.to_string(),
         _ => "an unknown base".into(),
@@ -316,6 +316,6 @@ fn weights_json(
 }
 
 /// Rounded to 4 significant decimals, for reading
-fn round(x: f64) -> f64 {
+pub(crate) fn round(x: f64) -> f64 {
     (x * 1e4).round() / 1e4
 }
