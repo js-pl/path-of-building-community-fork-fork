@@ -164,14 +164,14 @@ fn base_lines(item: &Item) -> Vec<String> {
 }
 
 /// One slot compared
-struct Row<'a> {
-    label: String,
-    slot: String,
+pub(super) struct Row<'a> {
+    pub label: String,
+    pub slot: String,
     node: Option<u32>,
-    p: Option<&'a Item>,
-    c: Option<&'a Item>,
+    pub p: Option<&'a Item>,
+    pub c: Option<&'a Item>,
     /// Whether each side's tree has the jewel's socket allocated
-    alloc: [bool; 2],
+    pub alloc: [bool; 2],
     missing: bool,
 }
 
@@ -212,7 +212,7 @@ impl TypedSession<'_> {
     }
 
     /// `GetJewelComparisonSlots`: the sockets with a jewel in either build
-    fn compare_jewels<'a>(&'a self, entry: &'a Self) -> Vec<Row<'a>> {
+    pub(super) fn compare_jewels<'a>(&'a self, entry: &'a Self) -> Vec<Row<'a>> {
         let (ps, cs) = (&self.build.spec, &entry.build.spec);
         let jewels = ps.jewels.iter().chain(cs.jewels.iter());
         let ids: BTreeSet<u32> = jewels.filter(|(_, i)| **i > 0.0).map(|(n, _)| n).collect();
@@ -343,7 +343,7 @@ impl TypedSession<'_> {
     }
 
     /// `ItemsTab:UpdateSockets()` of both builds
-    fn compare_update_sockets(&mut self) -> Result<()> {
+    pub(super) fn compare_update_sockets(&mut self) -> Result<()> {
         self.compare_entry_mut()?.update_sockets();
         self.update_sockets();
         Ok(())
@@ -366,10 +366,7 @@ impl TypedSession<'_> {
     /// The other build's item in a slot, as copying it makes it
     pub(super) fn compared_item(&self, slot: &str) -> Result<Item> {
         let item = self.compare_entry()?.slot_item(slot);
-        let raw = &item.ok_or_else(|| format!("no item in {slot}"))?.raw;
-        let mut new = Item::new(&self.data.item_context(), raw, None, false)?;
-        new.normalise_quality();
-        Ok(new)
+        self.compared_copy(item.ok_or_else(|| format!("no item in {slot}"))?)
     }
 
     /// `compareEquipTooltip`: what equipping the other build's item in the

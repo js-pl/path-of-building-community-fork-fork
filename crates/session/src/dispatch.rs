@@ -45,6 +45,9 @@ pub const READ_ONLY: &[&str] = &[
     "compareSummary",
     "compareSkills",
     "compareItems",
+    "compareTree",
+    "comparePower",
+    "comparePowerTooltip",
     "compareConfig",
     "compareCalcs",
     "compareCalcsTooltip",
@@ -220,6 +223,11 @@ impl<'d> Dispatcher<'d> {
         {
             let e = format!("control {path} is behind a popup");
             return Some(json!({ "error": e }).to_string());
+        }
+        if req["compare"] == true
+            && let Some(r) = self.compared_tree_request(&req, json)
+        {
+            return Some(r);
         }
         match req["cmd"].as_str()? {
             "loadXml" => {
@@ -454,6 +462,19 @@ impl<'d> Dispatcher<'d> {
             }
             "compareSkills" => view(&mut self.typed_error, self.typed.as_ref()?.compare_skills()),
             "compareItems" => view(&mut self.typed_error, self.typed.as_mut()?.compare_items()),
+            "comparePower" => {
+                let r = self.typed.as_mut()?.compare_power(&req);
+                self.view(r)
+            }
+            "comparePowerTooltip" => {
+                let slot = req["slot"].as_str()?;
+                let r = self.typed.as_mut()?.compare_power_tooltip(slot);
+                self.view(r)
+            }
+            "compareTree" => {
+                let r = self.typed.as_ref()?.compare_tree(&req);
+                self.view(r)
+            }
             "compareCalcs" => {
                 let only = req["onlyDifferences"] == true;
                 view(
@@ -767,7 +788,7 @@ impl<'d> Dispatcher<'d> {
                 self.view(r)
             }
             "nodeTooltip" => {
-                let r = self.typed.as_mut()?.node_tooltip(id(&req)?);
+                let r = self.typed.as_mut()?.node_tooltip(id(&req)?, &req);
                 self.view(r)
             }
             "itemTooltip" => {
@@ -799,6 +820,38 @@ impl<'d> Dispatcher<'d> {
     /// A request that changes the typed build, recorded for a reference
     /// session with `record_replays`. A typed edit that fails leaves the
     /// build as far as the edit got.
+    /// The tree's requests with `compare`: of the build compared with, as
+    /// the Compare tab draws it next to the open one
+    fn compared_tree_request(&mut self, req: &J, json: &str) -> Option<String> {
+        let r = match req["cmd"].as_str()? {
+            "clickNode" => {
+                let id = id(req)?;
+                return self.edit(json, |s| s.compare_entry_mut()?.click_node(id));
+            }
+            "selectMastery" => {
+                let (id, effect) = (id(req)?, req["effect"].as_f64()?);
+                return self.edit(json, |s| s.compare_entry_mut()?.select_mastery(id, effect));
+            }
+            "tree" => self.typed.as_ref()?.compare_entry().and_then(|e| e.tree()),
+            "treeState" => (self.typed.as_ref()?.compare_entry()).and_then(|e| e.tree_state()),
+            "nodePath" => {
+                let id = id(req)?;
+                (self.typed.as_ref()?.compare_entry()).and_then(|e| e.node_path(id))
+            }
+            "masteryOptions" => {
+                let id = id(req)?;
+                (self.typed.as_ref()?.compare_entry()).and_then(|e| e.mastery_options(id))
+            }
+            "nodeTooltip" => {
+                let id = id(req)?;
+                (self.typed.as_mut()?.compare_entry_mut())
+                    .and_then(|e| e.node_tooltip(id, &J::Null))
+            }
+            _ => return None,
+        };
+        self.view(r)
+    }
+
     fn edit(
         &mut self,
         json: &str,

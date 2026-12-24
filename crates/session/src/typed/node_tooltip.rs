@@ -4,11 +4,14 @@
 //!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
+use super::compare_tree::{Against, same_jewel};
 use super::tooltip::{Outputs, Tooltip, cc};
 use super::{NOT_PORTED, Result, TypedSession};
 use engine::calc_override::{Override, OverrideNode};
+use engine::spec::PassiveSpec;
 use engine::tree::{NodeType, StatLine};
 use serde_json::Value as J;
+use std::sync::{Arc, OnceLock};
 
 /// `data.goldRespecPrices`, by character level
 pub(super) fn gold_respec_price(level: f64) -> Option<f64> {
@@ -35,20 +38,6 @@ impl TypedSession<'_> {
             .and_then(|p| p.child("TreeView"))
             .and_then(|t| t.attr("showStatDifferences"))
             .is_none_or(|v| v == "true")
-    }
-
-    /// The parse of a node's stat lines (`node.mods`)
-    fn node_mods(&self, i: usize) -> &[StatLine] {
-        let spec = &self.build.spec;
-        match &spec.nodes[i].stats {
-            Some(s) => &s.mods,
-            None => &spec.tree_node(i).mods,
-        }
-    }
-
-    /// `addModInfoToTooltip(node, i, line)`, from 0
-    fn add_mod_info(&self, tip: &mut Tooltip, i: usize, k: usize, line: &str) {
-        add_line_mod_info(tip, self.node_mods(i), k, line);
     }
 
     /// `PassiveTreeView:AddNodeTooltip(tooltip, node, build, true)` of a
@@ -84,6 +73,40 @@ impl TypedSession<'_> {
                 tip.add_line(FONT_BIG, &format!("{}{line}", cc("UNIQUE")));
             }
         }
+    }
+}
+
+/// The parse of a node's stat lines (`node.mods`)
+pub(super) fn node_mods<'s>(spec: &'s PassiveSpec, i: usize) -> &'s [StatLine] {
+    match &spec.nodes[i].stats {
+        Some(s) => &s.mods,
+        None => &spec.tree_node(i).mods,
+    }
+}
+
+/// A node's `reminderText`
+pub(super) fn reminder_text<'s>(spec: &'s PassiveSpec, i: usize) -> Option<&'s [Arc<str>]> {
+    static MASTERY: OnceLock<[Arc<str>; 1]> = OnceLock::new();
+    let (node, tn) = (&spec.nodes[i], spec.tree_node(i));
+    if spec.kind(i) == NodeType::Mastery {
+        // Allocated masteries have their own
+        let own = MASTERY.get_or_init(|| ["Tip: Right click to select a different effect".into()]);
+        return (node.alloc && spec.mastery_selections.get(node.id).is_some()).then_some(own);
+    }
+    if let Some(o) = &node.overlay {
+        // `ReplaceNode` leaves the replacement's reminder text, else
+        // empties the node's. `BuildAllDependsAndPaths` puts the tree
+        // node back before each tattoo: without a reminder of its own,
+        // that empties the tattoo's table, which the tattoo then brings
+        if o.is_tattoo && tn.reminder_text.is_none() {
+            None
+        } else {
+            o.reminder_text.as_deref()
+        }
+    } else if node.reminder_wiped {
+        None
+    } else {
+        tn.reminder_text.as_deref()
     }
 }
 
@@ -168,16 +191,23 @@ impl TypedSession<'_> {
         Ok(())
     }
 
-    /// `nodeTooltip`: `PassiveTreeView:AddNodeTooltip`
-    pub fn node_tooltip(&mut self, id: u32) -> Result<J> {
+    /// `nodeTooltip`: `PassiveTreeView:AddNodeTooltip`, compared with the
+    /// tree `against` names, or `AddCompareNodeTooltip` of one only that has
+    pub fn node_tooltip(&mut self, id: u32, req: &J) -> Result<J> {
         // A socketed jewel's comparison updates the sockets' labels
         if self.build.spec.jewels.contains(id) {
             self.update_sockets();
         }
-        self.node_tooltip_lines(id)
+        let other = self.against(req)?;
+        if let Some(o) = &other
+            && !self.build.spec.index.contains_key(&id)
+        {
+            return Ok(self.compare_node_tooltip(id, o)?.json());
+        }
+        self.node_tooltip_lines(id, other.as_ref())
     }
 
-    fn node_tooltip_lines(&self, id: u32) -> Result<J> {
+    fn node_tooltip_lines(&self, id: u32, other: Option<&Against>) -> Result<J> {
         let spec = &self.build.spec;
         let i = self.node_or_error(id)?;
         let node = &spec.nodes[i];
@@ -188,8 +218,28 @@ impl TypedSession<'_> {
         };
         if kind == NodeType::Socket && node.alloc {
             match spec.jewels.get(id).and_then(|j| self.build.items.item(*j)) {
-                Some(jewel) => self.add_item_tooltip(&mut tip, jewel, self.socket_slot(id))?,
-                None => self.add_node_name(&mut tip, i)?,
+                Some(jewel) => {
+                    self.add_item_tooltip(&mut tip, jewel, self.socket_slot(id))?;
+                    if let Some(o) = other
+                        && !same_jewel(Some(jewel), o.jewel(id))
+                    {
+                        self.add_compare_jewel(&mut tip, id, o, true)?;
+                    }
+                }
+                None => {
+                    let theirs = match other {
+                        Some(o) => self.add_compare_jewel(&mut tip, id, o, false)?,
+                        None => false,
+                    };
+                    if !theirs {
+                        self.add_node_name(&mut tip, i)?;
+                    }
+                }
+            }
+            if other.is_some_and(|o| o.allocated(id) && o.jewel(id).is_none()) {
+                tip.add_separator(14.0);
+                let line = "Compared build: ^7(empty socket)";
+                tip.add_line(16.0, &format!("{}{line}", cc("WARNING")));
             }
             if let Some(d) = node.distance_to_class_start.filter(|d| *d > 0.0) {
                 tip.add_separator(14.0);
@@ -205,59 +255,72 @@ impl TypedSession<'_> {
             tip_line(&mut tip, "Tip: Hold Shift or Ctrl to hide this tooltip.");
             return Ok(tip.json());
         }
+        if kind == NodeType::Socket
+            && let Some(o) = other
+            && self.add_compare_jewel(&mut tip, id, o, false)?
+        {
+            tip_line(&mut tip, "Tip: Hold Shift or Ctrl to hide this tooltip.");
+            return Ok(tip.json());
+        }
         self.add_node_name(&mut tip, i)?;
         let sd = spec.sd(i);
         let tn = spec.tree_node(i);
-        let all_options = node.all_mastery_options == Some(true);
-        if !sd.is_empty() && all_options {
+        // A mastery shows the other tree's effect where that has one
+        let (mut m_spec, mut m) = (&**spec, i);
+        let mut color = "";
+        if kind == NodeType::Mastery
+            && let Some(o) = other
+        {
+            match (o.node(id).filter(|&k| o.spec.nodes[k].alloc), node.alloc) {
+                (Some(k), alloc) => {
+                    (m_spec, m) = (o.spec, k);
+                    let differs = sd.first() != m_spec.sd(m).first();
+                    if !alloc {
+                        color = "^x70FF70";
+                    } else if differs {
+                        for (n, line) in sd.iter().enumerate() {
+                            let line = format!("<- {line}");
+                            add_line_mod_info(&mut tip, node_mods(spec, i), n, &line);
+                            color = "^x70FF70-> ";
+                        }
+                    }
+                }
+                (None, true) => color = "^xE05030",
+                (None, false) => {}
+            }
+        }
+        let m_sd = m_spec.sd(m);
+        let m_mods = node_mods(m_spec, m);
+        let all_options = m_spec.nodes[m].all_mastery_options == Some(true);
+        if !m_sd.is_empty() && all_options {
             tip.add_separator(14.0);
             tip.add_line(14.0, "^7Available Mastery node options are:");
             tip.add_line(6.0, "");
             let mut count = 0;
-            for (n, &effect) in tn.mastery_effects.iter().enumerate() {
+            for (n, &effect) in m_spec.tree_node(m).mastery_effects.iter().enumerate() {
                 let existing = spec.mastery_selections.iter().any(|(_, v)| *v == effect);
                 let data = (spec.tree.mastery_effects)
                     .get(&effect.to_bits())
                     .ok_or("no mastery effect")?;
                 for line in &data.sd {
                     if !existing {
-                        self.add_mod_info(&mut tip, i, count, line);
+                        add_line_mod_info(&mut tip, m_mods, count, line);
                     }
                     count += 1;
                 }
-                if !existing && n + 1 < tn.mastery_effects.len() {
+                if !existing && n + 1 < m_spec.tree_node(m).mastery_effects.len() {
                     tip.add_line(6.0, "");
                 }
             }
             tip.add_separator(14.0);
         }
-        if !sd.is_empty() && !all_options {
+        if !m_sd.is_empty() && !all_options {
             tip.add_line(16.0, "");
-            for (k, line) in sd.iter().enumerate() {
-                self.add_mod_info(&mut tip, i, k, line);
+            for (k, line) in m_sd.iter().enumerate() {
+                add_line_mod_info(&mut tip, m_mods, k, &format!("{color}{line}"));
             }
         }
-        // Reminder text: allocated masteries have their own
-        let mastery_reminder = ["Tip: Right click to select a different effect".into()];
-        let reminder = if kind == NodeType::Mastery {
-            (node.alloc && spec.mastery_selections.get(id).is_some())
-                .then_some(&mastery_reminder[..])
-        } else if let Some(o) = &node.overlay {
-            // `ReplaceNode` leaves the replacement's reminder text, else
-            // empties the node's. `BuildAllDependsAndPaths` puts the tree
-            // node back before each tattoo: without a reminder of its own,
-            // that empties the tattoo's table, which the tattoo then brings
-            if o.is_tattoo && tn.reminder_text.is_none() {
-                None
-            } else {
-                o.reminder_text.as_deref()
-            }
-        } else if node.reminder_wiped {
-            None
-        } else {
-            tn.reminder_text.as_deref()
-        };
-        if let Some(r) = reminder {
+        if let Some(r) = reminder_text(spec, i) {
             tip.add_separator(14.0);
             for line in r {
                 tip.add_line(14.0, &format!("^xA0A080{line}"));

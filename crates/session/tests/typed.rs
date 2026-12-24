@@ -1612,6 +1612,45 @@ fn align_keystone_lines(typed: &J, tr: &mut J, tree: &engine::tree::PassiveTree)
     aligned
 }
 
+/// The lines of a `compareCalcsTooltip` the oracle shows without their
+/// item's name take the typed ones: an item made anew without an id (the
+/// power report's) leaves `Item:-1` as the source of the mods it shares
+/// with the build's own
+fn align_unnamed_items(typed: &J, tr: &mut J) {
+    let theirs = tr["ok"]["lines"].as_array_mut().into_iter().flatten();
+    let ours = typed["ok"]["lines"].as_array().into_iter().flatten();
+    for (a, b) in ours.zip(theirs) {
+        if let (Some(x), Some(y)) = (a["text"].as_str(), b["text"].as_str())
+            && let Some((value, stat)) = y.split_once("^7Item   ^7  ")
+            && let Some(rest) = x.strip_prefix(value)
+            && rest.starts_with("^7Item   ^7^x")
+            && rest.ends_with(&format!("  {stat}"))
+        {
+            b["text"] = a["text"].clone();
+        }
+    }
+}
+
+/// Leaves a node's reminder text out when the oracle has none: a tattoo's
+/// `ReplaceNode` wipes the tree node's own table, which the builds on the
+/// tree share, where the typed session keeps each build's to itself
+fn drop_wiped_reminder(typed: &mut J, tr: &J) {
+    let reminder = |l: &J| {
+        (l["text"].as_str()).is_some_and(|t| t.starts_with("^xA0A080") && !t.contains("Tip:"))
+    };
+    let theirs = tr["ok"]["lines"].as_array();
+    if theirs.is_none_or(|l| l.iter().any(reminder)) {
+        return;
+    }
+    if let Some(lines) = typed["ok"]["lines"].as_array_mut()
+        && let Some(i) = lines.iter().position(reminder)
+    {
+        let n = lines[i..].iter().take_while(|l| reminder(l)).count();
+        // With the separator before it
+        lines.drain(i.saturating_sub(1)..i + n);
+    }
+}
+
 /// Two builds imported to compare each build with, changes of the
 /// Compare tab's selectors and of the open build, and the removal of one
 /// give the oracle's Compare tab after each step
@@ -1676,6 +1715,15 @@ fn compare_tab_matches(data: &TypedData, d: &mut Dispatcher) {
                     }
                 {
                     Some(json!({"cmd": "compareCopyItem", "slot": slot, "use": rng.below(3) > 0}))
+                } else if rng.below(6) == 0 {
+                    // A click in the tree of the build compared with
+                    let tree = r#"{"cmd":"compareTree","against":"build"}"#;
+                    let tree = answer(d.request(tree), "tree");
+                    let ids: Vec<u32> = (tree["ok"]["nodes"].as_object().into_iter().flatten())
+                        .filter_map(|(id, _)| id.parse().ok())
+                        .collect();
+                    let id = ids.get(rng.below(ids.len()));
+                    id.map(|id| json!({"cmd": "clickNode", "id": id, "compare": true}))
                 } else if rng.below(3) == 0 {
                     compare_option_edit(d, &mut rng)
                 } else if rng.below(8) == 0 {
@@ -1722,6 +1770,54 @@ fn compare_tab_matches(data: &TypedData, d: &mut Dispatcher) {
                     json!({"cmd": "compareConfig", "search": search, "showAll": true})
                 }
             });
+            // The power report of a stat, some of its categories (the slowest
+            // view: not at every step)
+            let mut power = json!({"cmd": "comparePower", "index": 1 + rng.below(75)});
+            if rng.below(3) == 0 {
+                power["index"] = json!(1);
+            }
+            for k in ["tree", "items", "skillGems", "supportGems", "config"] {
+                if rng.below(3) == 0 {
+                    power[k] = json!(false);
+                }
+            }
+            if !mirage && rng.below(3) == 0 {
+                queries.push(power);
+                if slot.get("c").is_some() {
+                    queries.push(json!({"cmd": "comparePowerTooltip", "slot": slot["slot"]}));
+                }
+            }
+            // The trees over each other and side by side, with nodes that
+            // differ and any others
+            let against = match rng.below(3) {
+                0 => json!(rng.below(3) + 1),
+                _ => json!("build"),
+            };
+            let tree = json!({"cmd": "compareTree", "against": against});
+            let view = answer(d.request(&tree.to_string()), "tree");
+            queries.push(tree);
+            queries.push(json!({"cmd": "treeState", "compare": true}));
+            if rng.below(4) == 0 {
+                queries.push(json!({"cmd": "tree", "compare": true}));
+            }
+            let mut ids: Vec<(u32, &J)> = (view["ok"]["nodes"].as_object().into_iter().flatten())
+                .map(|(id, change)| (id.parse().unwrap(), change))
+                .collect();
+            let picked = |rng: &mut Lcg, l: &[(u32, &J)]| l.get(rng.below(l.len())).map(|n| n.0);
+            let mut nodes: Vec<u32> = (0..2).filter_map(|_| picked(&mut rng, &ids)).collect();
+            ids.retain(|n| n.1 == "changed");
+            nodes.extend(picked(&mut rng, &ids));
+            let only: Vec<(u32, &J)> =
+                (view["ok"]["only"]["nodes"].as_array().into_iter().flatten())
+                    .map(|n| (n["id"].as_u64().unwrap() as u32, n))
+                    .collect();
+            nodes.extend(picked(&mut rng, &only));
+            for id in nodes.iter().filter(|_| !mirage) {
+                queries.push(json!({"cmd": "nodeTooltip", "id": id, "against": against}));
+            }
+            if let Some(id) = nodes.first() {
+                queries.push(json!({"cmd": "nodePath", "id": id, "compare": true}));
+            }
             // The calcs, a few of their rows' tooltips and a build's buffs
             let only = rng.below(2) == 0;
             let calcs = json!({"cmd": "compareCalcs", "onlyDifferences": only});
@@ -1759,8 +1855,23 @@ fn compare_tab_matches(data: &TypedData, d: &mut Dispatcher) {
                         }
                     }
                 }
+                if cmd == "comparePower" {
+                    // Upstream's rows of jewels are without their slot
+                    let rows = typed["ok"]["rows"].as_array().into_iter().flatten();
+                    let theirs = tr["ok"]["rows"].as_array_mut().into_iter().flatten();
+                    for (a, b) in rows.zip(theirs) {
+                        let jewel = a["slot"].as_str().is_some_and(|s| s.starts_with("Jewel "));
+                        if jewel && b["slot"] == "?" {
+                            b["slot"] = a["slot"].clone();
+                        }
+                    }
+                }
+                if cmd == "nodeTooltip" {
+                    drop_wiped_reminder(&mut typed, &tr);
+                }
                 if cmd == "compareCalcsTooltip" {
                     aligned += align_keystone_lines(&typed, &mut tr, latest);
+                    align_unnamed_items(&typed, &mut tr);
                     sort_equal_mods(&mut typed);
                     sort_equal_mods(&mut tr);
                 }

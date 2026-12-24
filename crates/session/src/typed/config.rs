@@ -1024,7 +1024,7 @@ impl ConfigUi {
 }
 
 /// `StripEscapes`: colour codes out
-fn strip_escapes(s: &str) -> String {
+pub(super) fn strip_escapes(s: &str) -> String {
     engine::pat::gsub(&engine::pat::gsub(s, "%^%d", ""), "%^x%x%x%x%x%x%x", "")
 }
 

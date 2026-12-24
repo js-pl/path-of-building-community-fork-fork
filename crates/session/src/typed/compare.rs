@@ -132,7 +132,7 @@ impl<'d> TypedSession<'d> {
     }
 
     /// `GetActiveCompare()`
-    pub(super) fn compare_entry(&self) -> Result<&TypedSession<'d>> {
+    pub(crate) fn compare_entry(&self) -> Result<&TypedSession<'d>> {
         self.compare
             .as_ref()
             .and_then(|t| t.entries.get(t.active))
@@ -140,7 +140,7 @@ impl<'d> TypedSession<'d> {
     }
 
     /// The active build to compare with, to change it
-    pub(super) fn compare_entry_mut(&mut self) -> Result<&mut TypedSession<'d>> {
+    pub(crate) fn compare_entry_mut(&mut self) -> Result<&mut TypedSession<'d>> {
         self.compare
             .as_mut()
             .and_then(|t| t.entries.get_mut(t.active))
