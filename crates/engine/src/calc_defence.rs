@@ -10,7 +10,7 @@
 
 use crate::actor::OutVal;
 use crate::breakdown::{Breakdown, Chain, Slot, f, f2, multi_chain};
-use crate::calc::{ENEMY, PLAYER, floor, m_max, m_min, number, round};
+use crate::calc::{PLAYER, floor, m_max, m_min, number, round};
 use crate::calc_perform::{Perform, converted_tags, field_num, new_mod, src};
 use crate::config::Val;
 use crate::mods::{Cfg, ModType, ModValue, Tag};
@@ -1451,7 +1451,6 @@ impl<'a> Perform<'a> {
                 self_mod * enemy_mod * 100.0,
             );
         }
-        let _ = ENEMY;
         Ok(())
     }
 

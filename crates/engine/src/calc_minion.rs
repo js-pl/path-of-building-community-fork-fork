@@ -295,6 +295,14 @@ impl<'a> Perform<'a> {
                 }
             });
         let index = chosen.unwrap_or(1.0).min(n).max(1.0);
+        // The Calcs tab leaves out a disabled group that isn't its own
+        let calcs_group =
+            (self.env.groups.len() as f64).min(self.input.calcs_group.max(1.0)) as usize;
+        let in_calcs = gem.is_some_and(|(g, _)| {
+            let enabled = self.env.groups.get(g).is_some_and(|x| x.enabled);
+            let slot = self.env.skills.slot_enabled.get(g).copied();
+            g + 1 == calcs_group || (enabled && slot.unwrap_or(false))
+        });
         // The copied skill's own calculation wrote the same selection back
         if let Some((g, k)) = gem.filter(|_| external.is_none())
             && let Some(g) = self
@@ -308,8 +316,10 @@ impl<'a> Perform<'a> {
             } else {
                 g.skill_minion_skill = Some(index);
                 // The Calcs tab's calculation picks from the same skills
-                let calcs = g.skill_minion_skill_calcs.unwrap_or(1.0).min(n).max(1.0);
-                g.skill_minion_skill_calcs = Some(calcs);
+                if in_calcs {
+                    let calcs = g.skill_minion_skill_calcs.unwrap_or(1.0).min(n).max(1.0);
+                    g.skill_minion_skill_calcs = Some(calcs);
+                }
             }
         }
         let main = self.minions[m].skills[index as usize - 1];

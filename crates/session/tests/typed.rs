@@ -1441,7 +1441,7 @@ fn tooltips_match(data: &'static TypedData, d: &mut Dispatcher) {
             }
         }
         if d.typed_active() {
-            compare_saves(d, "after the notes", &mut out);
+            compare_saves_after_hovers(d, "after the notes", &mut out);
             compare(d, json!({"cmd": "notes"}));
         }
         // Upstream changes shared skill data for good (`ProcessSocketGroup`
@@ -2954,12 +2954,43 @@ fn compare_saves(d: &mut Dispatcher, label: &str, out: &mut Vec<String>) {
     compare_saves_with(d, label, out, |_| {});
 }
 
+/// [`compare_saves`] after item tooltips. Upstream's comparison without an
+/// item calculates on the build's own gems: a skill only usable then gets its
+/// first minion written on its gem, which the save shows. The typed engine's
+/// tooltips change no build, so the oracle's `skillMinion` is left out where
+/// the typed line is the same but for it.
+fn compare_saves_after_hovers(d: &mut Dispatcher, label: &str, out: &mut Vec<String>) {
+    let mut typed: Option<Vec<String>> = None;
+    compare_saves_with(d, label, out, |save| {
+        let Some(xml) = save["ok"]["xml"].as_str() else {
+            return;
+        };
+        let lines: Vec<String> = xml.split('\n').map(String::from).collect();
+        let Some(typed) = &typed else {
+            typed = Some(lines);
+            return;
+        };
+        let lines: Vec<String> = lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let without = line.split_once(" skillMinion=\"").and_then(|(a, b)| {
+                    let (_, b) = b.split_once('"')?;
+                    Some(format!("{a}{b}"))
+                });
+                without.filter(|w| typed.get(i) == Some(w)).unwrap_or(line)
+            })
+            .collect();
+        save["ok"]["xml"] = json!(lines.join("\n"));
+    });
+}
+
 /// [`compare_saves`], with both files put through `canon` first
 fn compare_saves_with(
     d: &mut Dispatcher,
     label: &str,
     out: &mut Vec<String>,
-    canon: impl Fn(&mut J),
+    mut canon: impl FnMut(&mut J),
 ) {
     let mut typed = answer(d.request(r#"{"cmd":"saveXml"}"#), "typed save");
     let mut tr = answer(d.reference_request(r#"{"cmd":"saveXml"}"#), "oracle save");

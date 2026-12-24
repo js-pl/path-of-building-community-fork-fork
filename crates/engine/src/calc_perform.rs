@@ -42,6 +42,8 @@ pub struct PerformInput<'a> {
     pub placeholder: &'a Inputs,
     /// `build.spectreList`
     pub spectre_list: &'a [String],
+    /// The Calcs tab's socket group, from 1
+    pub calcs_group: f64,
     pub class_id: i64,
     /// `build.characterLevel`
     pub character_level: f64,
@@ -7142,6 +7144,7 @@ impl<'a> PerformInput<'a> {
             config: &build.config.active().input,
             placeholder: &build.config.active().placeholder,
             spectre_list: &build.info.spectre_list,
+            calcs_group: build.calcs.skill_number,
             class_id,
             character_level: build.info.character_level,
             class_stats: [stat(0), stat(1), stat(2)],
