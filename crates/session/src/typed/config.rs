@@ -35,7 +35,7 @@ fn val_json(v: &Val) -> J {
 }
 
 /// `tostring(v)`
-fn val_text(v: &Val) -> String {
+pub(super) fn val_text(v: &Val) -> String {
     match v {
         Val::Number(n) => lua::value::format_number(*n),
         v => v.text(),
@@ -43,7 +43,7 @@ fn val_text(v: &Val) -> String {
 }
 
 /// Lua's `a == b` on option values
-fn val_eq(a: &Val, b: &Val) -> bool {
+pub(super) fn val_eq(a: &Val, b: &Val) -> bool {
     match (a, b) {
         (Val::Bool(x), Val::Bool(y)) => x == y,
         (Val::Number(x), Val::Number(y)) => x == y,
@@ -223,7 +223,7 @@ impl TypedSession<'_> {
 
     /// Whether the option's rules pass on the sidebar's calculation (the
     /// control's `shownFuncs`)
-    fn config_rules_pass(&self, v: &ConfigVar) -> Result<bool> {
+    pub(super) fn config_rules_pass(&self, v: &ConfigVar) -> Result<bool> {
         let used = &self.sidebar()?.used;
         let main = &self.sidebar()?.main_skill;
         let input = &self.build.config.active().input;
@@ -551,7 +551,7 @@ impl TypedSession<'_> {
     }
 
     /// The option control's `tooltipText()`
-    fn config_tooltip(&self, v: &ConfigVar) -> Result<Option<String>> {
+    pub(super) fn config_tooltip(&self, v: &ConfigVar) -> Result<Option<String>> {
         if v.tooltip_fn {
             let out = &self.main.player;
             let get = |k: &str| {
@@ -1030,7 +1030,7 @@ fn strip_escapes(s: &str) -> String {
 
 /// `configVisibility.isShowAllExcluded`: options Show All Configurations
 /// leaves hidden
-fn show_all_excluded(v: &ConfigVar) -> bool {
+pub(super) fn show_all_excluded(v: &ConfigVar) -> bool {
     if v.legacy
         || v.rules.iter().any(|(r, _)| {
             matches!(
