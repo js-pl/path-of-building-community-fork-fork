@@ -19,6 +19,14 @@ fn src() -> PathBuf {
 
 /// The XML builds of `corpus/corpus.toml`, by id
 fn corpus() -> Vec<(String, PathBuf)> {
+    let filter = std::env::var("SESSION_FILTER").unwrap_or_default();
+    let mut out = corpus_files();
+    out.retain(|(id, _)| filter.split(',').any(|f| id.contains(f)));
+    out
+}
+
+/// Every build file of the corpus
+fn corpus_files() -> Vec<(String, PathBuf)> {
     let text = std::fs::read_to_string(root().join("corpus/corpus.toml")).unwrap();
     let value = |l: &str| {
         l.split_once('=')
@@ -42,10 +50,7 @@ fn corpus() -> Vec<(String, PathBuf)> {
             root().join(format!("corpus/generated/gen-{seed:04}.xml")),
         ));
     }
-    let filter = std::env::var("SESSION_FILTER").unwrap_or_default();
-    out.retain(|(id, p)| {
-        p.extension().is_some_and(|e| e == "xml") && filter.split(',').any(|f| id.contains(f))
-    });
+    out.retain(|(_, p)| p.extension().is_some_and(|e| e == "xml"));
     out
 }
 
@@ -471,7 +476,7 @@ fn session() -> Session {
 
 /// The phases of `typed_session_matches_oracle`, with the number of
 /// shards each splits the corpus into
-const PHASES: [(&str, usize); 16] = [
+const PHASES: [(&str, usize); 17] = [
     ("commands", 2),
     ("geometry", 3),
     ("calcs", 3),
@@ -488,6 +493,7 @@ const PHASES: [(&str, usize); 16] = [
     ("variants", 2),
     ("nodepower", 2),
     ("specs", 3),
+    ("compare", 3),
 ];
 
 /// The typed engine's commands against the oracle's: the
@@ -554,6 +560,7 @@ fn typed_session_matches_oracle() {
         "new" => new_build_matches(&mut d),
         "power" => power_sorts_match(&mut d),
         "nodepower" => node_power_match(data, &mut d),
+        "compare" => compare_tab_matches(&mut d),
         _ => panic!("unknown phase {phase}"),
     }
     at_build(&mut d, "");
@@ -1500,6 +1507,127 @@ fn compare_views(d: &mut Dispatcher, cmds: &[&str], label: &str, out: &mut Vec<S
         let tr = answer(d.reference_request(&q), cmd);
         diff(&typed, &tr, &format!("{label} {cmd}"), out);
     }
+}
+
+/// The Compare tab's views
+const COMPARE_VIEWS: [&str; 2] = ["compare", "compareSummary"];
+
+/// A random change of the Compare tab's selectors: another set, spec, main
+/// skill or part of it on the build compared with, or another build
+fn compare_edit(d: &mut Dispatcher, rng: &mut Lcg) -> Option<J> {
+    let c = answer(d.request(r#"{"cmd":"compare"}"#), "compare");
+    let shown: Vec<(&String, &J)> = c["ok"]["controls"]
+        .as_object()?
+        .iter()
+        .filter(|(_, c)| {
+            c["shown"] == true
+                && (c["class"] == "EditControl"
+                    || c["list"].as_array().is_some_and(|l| l.len() > 1))
+        })
+        .collect();
+    let (path, c) = shown.get(rng.below(shown.len()))?;
+    Some(if c["class"] == "EditControl" {
+        let text = ["1", "3", "10", ""][rng.below(4)];
+        json!({"cmd": "control", "path": path, "text": text})
+    } else {
+        let n = c["list"].as_array().map_or(1, Vec::len);
+        json!({"cmd": "control", "path": path, "sel": rng.below(n) + 1})
+    })
+}
+
+/// Two builds imported to compare each build with, changes of the
+/// Compare tab's selectors and of the open build, and the removal of one
+/// give the oracle's Compare tab after each step
+fn compare_tab_matches(d: &mut Dispatcher) {
+    let (mut failures, mut steps, mut times) = (Vec::new(), 0, [Duration::ZERO; 2]);
+    let steps_per_build: usize = std::env::var("SESSION_STEPS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(4);
+    // The builds to compare with come from the whole corpus, whatever
+    // `SESSION_FILTER` leaves
+    let all = corpus_files();
+    for (id, path) in mine(corpus()) {
+        at_build(d, &id);
+        let xml = std::fs::read_to_string(&path).unwrap();
+        let load = json!({"cmd": "loadXml", "xml": xml}).to_string();
+        answer(d.request(&load), "load");
+        if !d.typed_active() {
+            continue;
+        }
+        let mut rng = Lcg(seed(&id) + 17);
+        let mut out = Vec::new();
+        let mut log = Vec::new();
+        for label in [Some("Imported - A - B"), None] {
+            let (other, file) = &all[rng.below(all.len())];
+            let xml = std::fs::read_to_string(file).unwrap();
+            let mut r = json!({"cmd": "compareImport", "xml": xml});
+            if let Some(l) = label {
+                r["label"] = json!(l);
+            }
+            let t = Instant::now();
+            let typed = answer(d.request(&r.to_string()), "import");
+            times[0] += t.elapsed();
+            log.push(format!("import {other}"));
+            if !d.typed_active() {
+                break;
+            }
+            assert_eq!(typed["ok"]["imported"], true, "{id} with {other}: {typed}");
+        }
+        for step in 0..=steps_per_build {
+            if !d.typed_active() || !out.is_empty() {
+                break;
+            }
+            if step > 0 {
+                let r = if step == steps_per_build {
+                    Some(json!({"cmd": "control", "path": "compare.removeBtn", "click": true}))
+                } else if rng.below(5) == 0 {
+                    // The open build changes under the comparison
+                    Some(json!({"cmd": "control", "path": "build.mainSocketGroup",
+                        "sel": rng.below(6) + 1}))
+                } else {
+                    compare_edit(d, &mut rng)
+                };
+                let Some(r) = r else { continue };
+                log.push(r.to_string());
+                answer(d.request(&r.to_string()), "compare edit");
+                if !d.typed_active() {
+                    break;
+                }
+            }
+            let label = format!("step {step}");
+            for cmd in COMPARE_VIEWS {
+                let q = json!({ "cmd": cmd }).to_string();
+                let t = Instant::now();
+                let typed = answer(d.request(&q), cmd);
+                times[0] += t.elapsed();
+                let t = Instant::now();
+                let tr = answer(d.reference_request(&q), cmd);
+                times[1] += t.elapsed();
+                diff(&typed, &tr, &format!("{label} {cmd}"), &mut out);
+            }
+            steps += 1;
+        }
+        if !out.is_empty() {
+            let n = out.len();
+            out.truncate(10);
+            failures.push(format!(
+                "{id}: {n} differences\n    {}\n    {}",
+                log.join("\n    "),
+                out.join("\n    ")
+            ));
+        }
+    }
+    eprintln!(
+        "{steps} compare edits, typed {:.1?}, oracle {:.1?}",
+        times[0], times[1]
+    );
+    assert!(
+        failures.is_empty(),
+        "{} builds differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 /// A random edit of the Configuration tab's shown options, the class,
