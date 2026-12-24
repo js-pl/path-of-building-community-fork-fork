@@ -15,10 +15,12 @@ use std::collections::{BTreeMap, HashMap};
 
 const GENERATED: &str = "Data/Uniques/Special/Generated.lua";
 
+#[track_caller]
 fn text(v: &Value) -> Result<String> {
+    let at = std::panic::Location::caller();
     v.as_str()
         .map(|s| s.to_str_lossy().into_owned())
-        .ok_or_else(|| format!("expected a string, got {v:?}"))
+        .ok_or_else(|| format!("expected a string, got {v:?} at {at}"))
 }
 
 fn table(v: &Value) -> Result<TableRef> {
@@ -106,7 +108,8 @@ impl Source {
             .collect()
     }
 
-    /// `data.vestigialModMappings`: each mod id's unique title, by id
+    /// `data.vestigialModMappings`: each mod id's unique title, by id,
+    /// where it has one
     pub fn vestigial_mod_mappings(&self) -> Result<Vec<(String, String)>> {
         let mut im = self.importer();
         let t = im
@@ -114,8 +117,11 @@ impl Source {
             .map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for (k, v) in sorted_by_key(&table(&t)?)? {
+            // Without one, no unique has the mod
             let title = table(&v)?.get_int(1);
-            out.push((k, text(&title)?));
+            if title.truthy() {
+                out.push((k, text(&title)?));
+            }
         }
         Ok(out)
     }
@@ -550,6 +556,11 @@ fn pearl_describer(src: &Source) -> Result<PearlDescriber> {
         &im.load1("Data/StatDescriptions/stat_descriptions", vec![])
             .map_err(|e| e.to_string())?,
     )?;
+    // Functions that name a value (`Data/StatDescriptionFormatters.lua`)
+    let formatters = table(
+        &im.load1("Data/StatDescriptionFormatters", vec![])
+            .map_err(|e| e.to_string())?,
+    )?;
     if scope.get_str("parent").truthy() {
         return Err("stat_descriptions has a parent scope".into());
     }
@@ -617,7 +628,15 @@ fn pearl_describer(src: &Source) -> Result<PearlDescriber> {
                     shown[v - 1] = gem.map(|g| gsub(g, " Support", "")).unwrap_or_default();
                 }
                 "reminderstring" | "canonical_line" | "canonical_stat" | "_stat" => {}
-                k => return Err(format!("Pearl of Tsoatha: description function {k}")),
+                k => {
+                    let names = formatters.get_str(k);
+                    let names = names
+                        .as_table()
+                        .ok_or_else(|| format!("Pearl of Tsoatha: description function {k}"))?;
+                    if let Some(name) = names.get(&Value::Number(vals[v - 1])).as_str() {
+                        shown[v - 1] = name.to_str_lossy().into_owned();
+                    }
+                }
             }
         }
         let out = gsub_fn(text, "{(%d)}", |c| {
