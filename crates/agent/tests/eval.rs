@@ -553,9 +553,11 @@ fn best_rares(d: &'static TypedData) {
     );
     let first = &r["rows"][0]["apply"][0];
     assert_eq!(first["mods"].as_array().unwrap().len(), 4, "{r}");
-    assert!(r["rows"][0]["gain"].as_f64().unwrap() > 0.0, "{r}");
     let one = ok(&mut a, &g, req(1));
     let best = &one["rows"][0];
+    // Each affix put on adds, whatever the build wears now
+    let gain = |r: &J| r["gain"].as_f64().unwrap();
+    assert!(gain(&r["rows"][0]) > gain(best), "{r} {one}");
     let base = best["apply"][0]["base"].as_str().unwrap();
     let mut s = session::Dispatcher::typed(d);
     s.request(&json!({ "cmd": "loadXml", "xml": corpus(BUILD), "name": "x" }).to_string())
