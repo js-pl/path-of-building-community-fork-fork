@@ -864,12 +864,18 @@ impl<'d> Dispatcher<'d> {
         // What a reference replays, as the build was before
         let req = serde_json::from_str::<J>(json).unwrap_or_default();
         let replay = (self.typed.as_ref()).and_then(|t| t.reference_replay(&req));
+        // An edit that fails for a data file still to be added is asked
+        // again, on the build as it was
+        let before = self.data.lazy_files.then(|| self.typed.clone()).flatten();
         let typed = self.typed.as_mut()?;
         typed.keep_groups();
         let r = f(typed).or_else(|e| match req["cmd"] == "control" {
             true => typed.unhandled_control(&req, e),
             false => Err(e),
         });
+        if before.is_some() && matches!(&r, Err(e) if e.contains("missing data file")) {
+            self.typed = before;
+        }
         match r {
             // Upstream fails the same way
             Err(e) if e.starts_with(UPSTREAM_ERROR) => Some(upstream_error(&e)),

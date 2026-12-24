@@ -448,8 +448,11 @@ pub fn timeless(src_dir: &Path, parser: &ModParser) -> Result<engine::timeless::
         .load1("Data/TimelessJewelData/AbyssNotableNames", vec![])
         .map_err(|e| e.to_string())?;
     let src_dir = src_dir.to_path_buf();
-    let loader = move |name: &str| -> Option<Vec<u8>> {
-        miniz_oxide::inflate::decompress_to_vec_zlib(&timeless_lut_packed(&src_dir, name)?).ok()
+    let loader = move |name: &str| {
+        let packed = timeless_lut_packed(&src_dir, name)
+            .ok_or_else(|| format!("no timeless jewel data for {name}"))?;
+        miniz_oxide::inflate::decompress_to_vec_zlib(&packed)
+            .map_err(|e| format!("timeless jewel data for {name}: {e:?}"))
     };
     engine::timeless::Timeless::from_lua(&legion, &mapping, &names, parser, Box::new(loader))
 }

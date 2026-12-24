@@ -299,7 +299,7 @@ impl<'d> TypedSession<'d> {
         let b = &mut self.build;
         let specs = std::iter::once(&mut b.spec).chain(self.other_specs.iter_mut().flatten());
         for spec in specs {
-            if !spec.jewels.values().any(|j| *j == id) {
+            if !spec.jewels.iter().any(|(_, j)| *j == id) {
                 continue;
             }
             let spec = Arc::make_mut(spec);
@@ -307,7 +307,7 @@ impl<'d> TypedSession<'d> {
                 .jewels
                 .iter()
                 .filter(|(_, j)| **j == id)
-                .map(|(n, _)| *n)
+                .map(|(n, _)| n)
                 .collect::<Vec<_>>()
             {
                 spec.jewels.insert(node, 0.0);
