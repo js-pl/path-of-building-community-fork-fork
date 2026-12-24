@@ -76,13 +76,15 @@ export function VersionName(_: { rev: number }) {
   const name = host.versionName;
   // Before the first commit it is only a count
   if (!/^[0-9a-f]{10}/.test(name)) return null;
-  const waiting = name.split("+")[1];
+  // The word after the dot is only for agents: it tells the host's runs apart
+  const shown = name.split(".")[0];
+  const waiting = shown.split("+")[1];
   const title = waiting
-    ? `Version ${name}: ${waiting} ${waiting === "1" ? "change" : "changes"} after the last one in the history`
-    : `Version ${name}, in the build's history`;
+    ? `Version ${shown}: ${waiting} ${waiting === "1" ? "change" : "changes"} after the last one in the history`
+    : `Version ${shown}, in the build's history`;
   return (
     <code class="version-name" title={title}>
-      {name}
+      {shown}
     </code>
   );
 }

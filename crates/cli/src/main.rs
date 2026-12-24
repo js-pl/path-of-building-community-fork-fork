@@ -1660,7 +1660,7 @@ mod tests {
         assert_eq!(field_value("level", "90"), json!(90));
         assert_eq!(field_value("nodes", "[1]"), json!([1]));
         assert_eq!(field_value("name", "try"), json!("try"));
-        for v in ["1234567890", "12345e6789", "1a2b3c4d5e+2"] {
+        for v in ["1234567890", "12345e6789", "1a2b3c4d5e+2.4k2p9x"] {
             assert_eq!(field_value("version", v), json!(v));
             assert_eq!(field_value("expect", v), json!(v));
         }

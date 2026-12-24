@@ -44,7 +44,7 @@ fn build() -> J {
 fn expect() -> J {
     json!({
         "type": "string",
-        "description": "the version the change was planned on, as answers give it (`1a2b3c4d5e+2`); refused if the build changed since",
+        "description": "the version the change was planned on, as answers give it (`1a2b3c4d5e+2.4k2p9x`); refused if the build changed since",
     })
 }
 

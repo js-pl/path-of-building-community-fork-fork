@@ -108,8 +108,8 @@ class EngineWorker implements PoolWorker {
 }
 
 // A change to the build, from the host: its new version, counted and by
-// name (the last commit and the changes after it, `1a2b3c4d5e+2`), the undo step's
-// label and who made it (`user`, `agent <name>`, `outside` for another
+// name (the last commit, the changes after it and the run's word,
+// `1a2b3c4d5e+2.4k2p9x`), the undo step's label and who made it (`user`, `agent <name>`, `outside` for another
 // program that wrote the build's file)
 export type Change = { build: string; version: number; name?: string; label: string; source: string; commit?: string | null };
 

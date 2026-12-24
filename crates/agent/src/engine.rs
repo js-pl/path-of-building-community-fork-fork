@@ -152,7 +152,7 @@ impl<'d, S: Store> Agent<'d, S> {
     }
 
     /// A build's version, counted since the host opened it, and its name
-    /// (`1a2b3c4d5e+2`); opens it
+    /// (`1a2b3c4d5e+2.4k2p9x`); opens it
     pub fn version(&mut self, id: &BuildId) -> R<(u64, String)> {
         let v = &self.open(id)?.version;
         Ok((v.count(), v.name()))
