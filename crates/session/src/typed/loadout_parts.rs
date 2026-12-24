@@ -1,11 +1,17 @@
 //! Loadouts as wholes, beyond upstream's: Duplicate Loadout copies the open
-//! loadout under a new name (`build.duplicateLoadout`).
+//! loadout under a new name (`build.duplicateLoadout`), and `bringOver`
+//! replaces the tree, gear, gems or options of the open loadout with a copy
+//! of another's (`bringOverPlan` says what each would change).
 //!
 //! Upstream's Copy in Manage Loadouts copies all four sets. A set that is
 //! the only one of its kind is every loadout's, so a second one of the kind
 //! takes the loadouts that shared it off the list. Here such a set stays
 //! shared, and the popup says so. Upstream's copy of a tree has no
 //! bloodline; this one keeps it.
+//!
+//! Bringing a part over changes the open loadout alone. Where others use the
+//! same set by its link ids (`{1,2}`), they keep it and the open one gets a
+//! set of its own.
 //!
 //! What is made are sets named as upstream names a loadout's, so a build
 //! with them opens there with the same loadouts.
@@ -15,6 +21,7 @@ use super::item_sets::SetKind;
 use super::loadouts::LoadoutIds;
 use super::{Result, TypedSession};
 use engine::spec::PassiveSpec;
+use serde_json::{Value as J, json};
 use std::sync::Arc;
 
 pub(super) const SETS: [SetKind; 3] = [SetKind::Item, SetKind::Skill, SetKind::Config];
@@ -26,6 +33,32 @@ pub(super) fn part_name(kind: SetKind) -> &'static str {
         SetKind::Skill => "gems",
         SetKind::Config => "config",
     }
+}
+
+/// The part of a loadout a request names, in the order they are listed;
+/// `None` is the tree
+const PARTS: [(&str, Option<SetKind>); 4] = [
+    ("tree", None),
+    ("gear", Some(SetKind::Item)),
+    ("gems", Some(SetKind::Skill)),
+    ("config", Some(SetKind::Config)),
+];
+
+/// What bringing a part over does
+enum Bring {
+    /// Both loadouts use it already
+    Same,
+    /// The open loadout's is replaced
+    Replace { from: f64, to: f64 },
+    /// It is these loadouts' too: they keep it under a title without the
+    /// open one's link id, which a copy takes
+    Split {
+        from: f64,
+        to: f64,
+        others: Vec<String>,
+        kept: String,
+        own: String,
+    },
 }
 
 impl LoadoutIds {
@@ -196,5 +229,211 @@ impl<'d> TypedSession<'d> {
                 config,
             }))
         })
+    }
+
+    /// A part's set, or the tree's number
+    fn part(l: &LoadoutIds, part: Option<SetKind>) -> Option<f64> {
+        match part {
+            None => l.spec.map(|i| i as f64),
+            Some(k) => l.set(k),
+        }
+    }
+
+    fn part_title(&self, part: Option<SetKind>, id: f64) -> String {
+        match part {
+            None => self.spec_title(id as usize),
+            Some(k) => self.set_title(k, id),
+        }
+    }
+
+    /// What bringing a part over from the loadout `from` to the open one
+    /// `to` does
+    fn bring(&self, from: &str, to: &str, part: Option<SetKind>) -> Result<Bring> {
+        let find = |name: &str| -> Result<f64> {
+            let l = self.loadout_by_name(name)?;
+            l.and_then(|l| Self::part(&l, part))
+                .ok_or_else(|| format!("no loadout {name}"))
+        };
+        let (source, target) = (find(from)?, find(to)?);
+        if source == target {
+            return Ok(Bring::Same);
+        }
+        let mut others = Vec::new();
+        for name in &self.loadout.synced.list {
+            if name != to && find(name)? == target {
+                others.push(name.clone());
+            }
+        }
+        if others.is_empty() {
+            return Ok(Bring::Replace {
+                from: source,
+                to: target,
+            });
+        }
+        // Only link ids put one set in several loadouts
+        let title = self.part_title(part, target);
+        let split = link_of(to).and_then(|(own, _)| {
+            let (ids, _) = link_of(&title)?;
+            let rest: Vec<&str> = (ids.split(','))
+                .filter(|x| !x.is_empty() && *x != own)
+                .collect();
+            let old = format!("{{{ids}}}");
+            let has = ids.split(',').any(|x| x == own) && !rest.is_empty();
+            has.then(|| {
+                (
+                    title.replacen(&old, &format!("{{{}}}", rest.join(",")), 1),
+                    title.replacen(&old, &format!("{{{own}}}"), 1),
+                )
+            })
+        });
+        let (kept, own) = split.ok_or_else(|| {
+            format!(
+                "'{title}' is used by {} too, and has no link id to part them by",
+                others.join(", ")
+            )
+        })?;
+        Ok(Bring::Split {
+            from: source,
+            to: target,
+            others,
+            kept,
+            own,
+        })
+    }
+
+    /// Whether a minion wears the item set, by its gem's choice
+    fn worn_by_minion(&self, set: f64) -> bool {
+        let sets = self.build.skills.iter().flat_map(|t| t.skill_sets.values());
+        let gems = sets
+            .flat_map(|s| &s.socket_group_list)
+            .flat_map(|g| &g.gem_list);
+        let mut worn = gems.flat_map(|g| [g.skill_minion_item_set, g.skill_minion_item_set_calcs]);
+        worn.any(|id| id == Some(set))
+    }
+
+    /// The open loadout and another one to bring something over from
+    fn bring_names(&mut self, from: &str) -> Result<String> {
+        self.loadout.synced = self.compute_loadouts();
+        self.check_active_spec()?;
+        if !self.loadout.synced.list.iter().any(|n| n == from) {
+            return Err(format!("no loadout {from}"));
+        }
+        let to = self.open_loadout();
+        to.ok_or_else(|| "the open sets are of no loadout: choose one first".to_string())
+    }
+
+    /// `bringOverPlan`: what bringing each part over from a loadout to the
+    /// open one would do
+    pub fn bring_over_plan(&mut self, from: &str) -> Result<J> {
+        let to = self.bring_names(from)?;
+        let mut parts = Vec::new();
+        for (name, part) in PARTS {
+            let mut notes = Vec::new();
+            let mut can = true;
+            match self.bring(from, &to, part) {
+                Ok(Bring::Same) => {
+                    can = false;
+                    notes.push("Both loadouts use the same one.".to_string());
+                }
+                Ok(Bring::Replace { to: id, .. }) => {
+                    notes.push(format!("Replaces '{}'.", self.part_title(part, id)));
+                    if part == Some(SetKind::Item) && self.worn_by_minion(id) {
+                        notes.push("Minions that wear this item set change with it.".into());
+                    }
+                }
+                Ok(Bring::Split {
+                    to: id,
+                    others,
+                    kept,
+                    own,
+                    ..
+                }) => notes.push(format!(
+                    "{} {} '{}' too and will keep it, as '{kept}'. '{to}' gets its own, '{own}'.",
+                    others.join(", "),
+                    if others.len() == 1 { "uses" } else { "use" },
+                    self.part_title(part, id),
+                )),
+                Err(e) => {
+                    can = false;
+                    notes.push(format!("Can't be brought over: {e}."));
+                }
+            }
+            parts.push(json!({ "part": name, "can": can, "notes": notes }));
+        }
+        Ok(json!({ "from": from, "to": to, "parts": parts }))
+    }
+
+    /// `bringOver`: the open loadout's part replaced by a copy of another's
+    pub fn bring_over(&mut self, from: &str, part: &str) -> Result<J> {
+        let to = self.bring_names(from)?;
+        let named = PARTS.iter().find(|p| p.0 == part);
+        let part = named
+            .ok_or_else(|| format!("no part {part} of a loadout"))?
+            .1;
+        let bring = self.bring(from, &to, part)?;
+        if matches!(bring, Bring::Same) {
+            return Err("both loadouts use the same one".into());
+        }
+        self.change_loadouts(|s| {
+            match part {
+                None => s.bring_tree(&bring)?,
+                Some(kind) => s.bring_set(kind, &bring)?,
+            }
+            s.sync_loadouts()
+        })?;
+        Ok(json!([]))
+    }
+
+    fn bring_tree(&mut self, bring: &Bring) -> Result<()> {
+        match bring {
+            Bring::Same => {}
+            Bring::Replace { from, to } => {
+                let to = *to as usize;
+                let mut spec = self.whole_spec(*from as usize);
+                spec.title = self.spec_at(to).title.clone();
+                self.build.spec = Arc::new(spec);
+                self.start_undo(to);
+                self.spec_activated();
+                self.rebuild()?;
+            }
+            Bring::Split {
+                from,
+                to,
+                kept,
+                own,
+                ..
+            } => {
+                let mut spec = self.whole_spec(*from as usize);
+                spec.title = Some(own.clone());
+                self.write_spec_title(*to as usize, kept);
+                self.push_spec(Arc::new(spec), own);
+                let at = self.specs.1.len();
+                self.start_undo(at);
+                self.switch_spec(at)?;
+                self.rebuild()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn bring_set(&mut self, kind: SetKind, bring: &Bring) -> Result<()> {
+        let id = match bring {
+            Bring::Same => return Ok(()),
+            Bring::Replace { from, to } => {
+                self.overwrite_set(kind, *from, *to)?;
+                *to
+            }
+            Bring::Split {
+                from,
+                to,
+                kept,
+                own,
+                ..
+            } => {
+                self.write_set_title(kind, *to, kept.clone());
+                self.copy_set(kind, *from, own)?
+            }
+        };
+        self.activate_set(kind, Some(id))
     }
 }

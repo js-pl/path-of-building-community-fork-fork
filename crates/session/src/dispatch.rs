@@ -54,6 +54,7 @@ pub const READ_ONLY: &[&str] = &[
     "compareBuffs",
     "compareItemTooltip",
     "compareEquipTooltip",
+    "bringOverPlan",
 ];
 
 /// A build session answering JSON requests, as `Session::request` does.
@@ -62,6 +63,9 @@ pub const READ_ONLY: &[&str] = &[
 pub struct Dispatcher<'d> {
     data: &'d TypedData,
     typed: Option<TypedSession<'d>>,
+    /// The build before each part just brought over from a loadout, which
+    /// `undo` goes back to until another edit
+    brought: Vec<TypedSession<'d>>,
     /// Why the typed engine last did not answer a request
     pub typed_error: Option<String>,
     /// Whether the typed sessions still know the shared item lists: not
@@ -96,6 +100,7 @@ impl<'d> Dispatcher<'d> {
         Dispatcher {
             data,
             typed: None,
+            brought: Vec::new(),
             shared_known: true,
             typed_error: None,
             typed_answered: false,
@@ -108,6 +113,7 @@ impl<'d> Dispatcher<'d> {
     /// build and does not know the shared item lists until given them
     pub fn drop_build(&mut self) {
         self.typed = None;
+        self.brought.clear();
         self.shared_known = false;
     }
 
@@ -613,6 +619,34 @@ impl<'d> Dispatcher<'d> {
             "saveXml" => self.edit(json, |s| Ok(json!({ "xml": s.save_xml()? }))),
             "saveCode" => self.edit(json, |s| Ok(json!({ "code": s.save_code()? }))),
             "config" => view(&mut self.typed_error, self.typed.as_ref()?.config()),
+            "bringOverPlan" => {
+                let r = self.typed.as_mut()?.bring_over_plan(req["from"].as_str()?);
+                self.view(r)
+            }
+            "bringOver" => {
+                let from = req["from"].as_str()?.to_string();
+                let part = req["part"].as_str()?.to_string();
+                let mut before = self.typed.clone()?;
+                let earlier = std::mem::take(&mut self.brought);
+                let r = self.edit(json, |s| s.bring_over(&from, &part));
+                self.brought = earlier;
+                if r.is_some() {
+                    before.compare = None;
+                    self.brought.push(before);
+                } else {
+                    // Failed halfway: the build as it was
+                    self.typed = Some(before);
+                }
+                r
+            }
+            "undo" if !self.brought.is_empty() => {
+                let mut before = self.brought.pop()?;
+                let now = self.typed.take()?;
+                before.compare = now.compare;
+                before.compared_stale = true;
+                self.typed = Some(before);
+                Some(ok(json!([])))
+            }
             "undo" => self.edit(json, |s| s.undo()),
             "newBuild" => self.open(TypedSession::new_build(data), json),
             "popupButton" if self.typed.as_ref()?.has_item_popup() => {
@@ -898,7 +932,10 @@ impl<'d> Dispatcher<'d> {
         // again, on the build as it was
         let before = self.data.lazy_files.then(|| self.typed.clone()).flatten();
         let typed = self.typed.as_mut()?;
-        typed.compared_stale |= changes_build(&req);
+        if changes_build(&req) {
+            typed.compared_stale = true;
+            self.brought.clear();
+        }
         typed.keep_groups();
         let r = f(typed).or_else(|e| match req["cmd"] == "control" {
             true => typed.unhandled_control(&req, e),
@@ -952,6 +989,7 @@ impl<'d> Dispatcher<'d> {
                     s.forget_shared();
                 }
                 self.typed = Some(s);
+                self.brought.clear();
                 if self.record_replays {
                     self.replays.push(Replay::Load(json.to_string()));
                 }
