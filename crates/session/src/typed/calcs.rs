@@ -6,6 +6,8 @@
 //!
 //! In sync with upstream `440bbac6f362c08eaa53d3488f64f2a9e95ee645`.
 
+mod compare;
+
 use super::sidebar::Drop;
 use super::{NOT_PORTED, Result, TypedSession, num};
 use engine::actor::OutVal;

@@ -6,6 +6,7 @@
 mod build_controls;
 mod calcs;
 mod compare;
+mod compare_config;
 mod compare_items;
 mod compare_skills;
 mod config;

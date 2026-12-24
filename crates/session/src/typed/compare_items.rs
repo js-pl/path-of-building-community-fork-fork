@@ -127,33 +127,33 @@ fn base_lines(item: &Item) -> Vec<String> {
                 }
             }
         }
-    } else if base.flask.is_some() {
-        if let Some(f) = &item.flask_data {
-            let duration = get(f, "duration");
-            let (life, mana) = (get(f, "lifeTotal"), get(f, "manaTotal"));
-            for (v, label) in [(life, "Life"), (mana, "Mana")] {
-                if let Some(v) = v {
-                    out.push(sf!(
-                        &format!("^x7F7F7F{label}: {magic}%d ^x7F7F7F(%.1fs)"),
-                        v,
-                        duration.unwrap_or(0.0)
-                    ));
-                }
+    } else if base.flask.is_some()
+        && let Some(f) = &item.flask_data
+    {
+        let duration = get(f, "duration");
+        let (life, mana) = (get(f, "lifeTotal"), get(f, "manaTotal"));
+        for (v, label) in [(life, "Life"), (mana, "Mana")] {
+            if let Some(v) = v {
+                out.push(sf!(
+                    &format!("^x7F7F7F{label}: {magic}%d ^x7F7F7F(%.1fs)"),
+                    v,
+                    duration.unwrap_or(0.0)
+                ));
             }
-            if let (None, None, Some(d)) = (life, mana, duration) {
-                out.push(line("Duration", "%.2fs", d));
-            }
-            if let (Some(used), Some(max)) = (get(f, "chargesUsed"), get(f, "chargesMax")) {
-                out.push(sf!(&format!("^x7F7F7FCharges: {magic}%d/%d"), used, max));
-            }
-            for ml in &item.buff_mod_lines {
-                let color = if ml.extra.is_some() {
-                    cc("UNSUPPORTED")
-                } else {
-                    magic
-                };
-                out.push(format!("{color}{}", ml.line));
-            }
+        }
+        if let (None, None, Some(d)) = (life, mana, duration) {
+            out.push(line("Duration", "%.2fs", d));
+        }
+        if let (Some(used), Some(max)) = (get(f, "chargesUsed"), get(f, "chargesMax")) {
+            out.push(sf!(&format!("^x7F7F7FCharges: {magic}%d/%d"), used, max));
+        }
+        for ml in &item.buff_mod_lines {
+            let color = if ml.extra.is_some() {
+                cc("UNSUPPORTED")
+            } else {
+                magic
+            };
+            out.push(format!("{color}{}", ml.line));
         }
     }
     let typed = base.weapon.is_some() || base.armour.is_some() || base.flask.is_some();

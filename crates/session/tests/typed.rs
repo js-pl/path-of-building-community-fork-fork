@@ -560,7 +560,7 @@ fn typed_session_matches_oracle() {
         "new" => new_build_matches(&mut d),
         "power" => power_sorts_match(&mut d),
         "nodepower" => node_power_match(data, &mut d),
-        "compare" => compare_tab_matches(&mut d),
+        "compare" => compare_tab_matches(&data, &mut d),
         _ => panic!("unknown phase {phase}"),
     }
     at_build(&mut d, "");
@@ -1510,7 +1510,13 @@ fn compare_views(d: &mut Dispatcher, cmds: &[&str], label: &str, out: &mut Vec<S
 }
 
 /// The Compare tab's views
-const COMPARE_VIEWS: [&str; 4] = ["compare", "compareSummary", "compareSkills", "compareItems"];
+const COMPARE_VIEWS: [&str; 5] = [
+    "state",
+    "compare",
+    "compareSummary",
+    "compareSkills",
+    "compareItems",
+];
 
 /// A random change of the Compare tab's selectors: another set, spec, main
 /// skill or part of it on the build compared with, or another build
@@ -1535,11 +1541,83 @@ fn compare_edit(d: &mut Dispatcher, rng: &mut Lcg) -> Option<J> {
     })
 }
 
+/// A random change of an option in the Compare tab's configuration, on
+/// either build
+fn compare_option_edit(d: &mut Dispatcher, rng: &mut Lcg) -> Option<J> {
+    let q = json!({"cmd": "compareConfig", "showAll": rng.below(2) == 0}).to_string();
+    let c = answer(d.request(&q), "compareConfig");
+    let rows: Vec<&J> = (c["ok"]["sections"].as_array()?.iter())
+        .flat_map(|s| s["rows"].as_array().into_iter().flatten())
+        .collect();
+    let row = rows.get(rng.below(rows.len()))?;
+    let side = ["p", "c"][rng.below(2)];
+    let path = format!("compare.cfg_{side}_{}", row["var"].as_str()?);
+    let c = &row[side];
+    Some(if let Some(state) = c["state"].as_bool() {
+        json!({"cmd": "control", "path": path, "state": !state})
+    } else if let Some(list) = c["list"].as_array() {
+        json!({"cmd": "control", "path": path, "sel": rng.below(list.len()) + 1})
+    } else {
+        let text = ["", "0", "5", "100", "-10", "3.5"][rng.below(6)];
+        json!({"cmd": "control", "path": path, "text": text})
+    })
+}
+
+/// The mods of a `compareCalcsTooltip` with the same value, which come in
+/// the order the calculation added them (as [`unordered`]'s breakdown
+/// rows), by text. The order by value stays.
+fn sort_equal_mods(tooltip: &mut J) {
+    // The open build's value, or the only one
+    fn value(l: &J) -> Option<&str> {
+        let t = l["text"].as_str()?.strip_prefix("    ^")?;
+        let t = t.strip_prefix("x33FF77").or(t.strip_prefix('7'))?;
+        Some(t.split("^7").next()?.trim_end())
+    }
+    let Some(lines) = tooltip["ok"]["lines"].as_array_mut() else {
+        return;
+    };
+    for run in lines.chunk_by_mut(|a, b| value(a).is_some() && value(a) == value(b)) {
+        run.sort_by_key(|l| l["text"].to_string());
+    }
+}
+
+/// [`align_keystone_sources`] for the lines of a `compareCalcsTooltip`:
+/// one of a tree keystone's mods that the oracle shows with another source,
+/// alike otherwise, takes the typed one. The number of lines so aligned.
+fn align_keystone_lines(typed: &J, tr: &mut J, tree: &engine::tree::PassiveTree) -> usize {
+    let texts = |t: &J| -> Vec<String> {
+        (t["ok"]["lines"].as_array().into_iter().flatten())
+            .map(|l| l["text"].as_str().unwrap_or("").to_string())
+            .collect()
+    };
+    let (ours, theirs) = (texts(typed), texts(tr));
+    let mut aligned = 0;
+    for a in ours.iter().filter(|a| !theirs.contains(a)) {
+        let Some((value, source)) = a.split_once("^7Tree   ^7") else {
+            continue;
+        };
+        let name = source.split("  ").next().unwrap_or("");
+        if !tree.keystone_map.contains_key(name) {
+            continue;
+        }
+        let stat = &source[name.len()..];
+        let other = (theirs.iter()).position(|b| {
+            b.starts_with(value) && b.ends_with(stat) && !b.contains("^7Tree ") && !ours.contains(b)
+        });
+        if let Some(i) = other {
+            tr["ok"]["lines"][i]["text"] = json!(a);
+            aligned += 1;
+        }
+    }
+    aligned
+}
+
 /// Two builds imported to compare each build with, changes of the
 /// Compare tab's selectors and of the open build, and the removal of one
 /// give the oracle's Compare tab after each step
-fn compare_tab_matches(d: &mut Dispatcher) {
-    let mut mirages = 0;
+fn compare_tab_matches(data: &TypedData, d: &mut Dispatcher) {
+    let latest = data.tree(data.game.latest_tree_version()).unwrap();
+    let (mut mirages, mut aligned) = (0, 0);
     let (mut failures, mut steps, mut times) = (Vec::new(), 0, [Duration::ZERO; 2]);
     let steps_per_build: usize = std::env::var("SESSION_STEPS")
         .ok()
@@ -1598,6 +1676,12 @@ fn compare_tab_matches(d: &mut Dispatcher) {
                     }
                 {
                     Some(json!({"cmd": "compareCopyItem", "slot": slot, "use": rng.below(3) > 0}))
+                } else if rng.below(3) == 0 {
+                    compare_option_edit(d, &mut rng)
+                } else if rng.below(8) == 0 {
+                    let copy = ["copySpecBtn", "copySpecUseBtn", "copyConfigBtn"][rng.below(3)];
+                    let path = format!("compare.{copy}");
+                    Some(json!({"cmd": "control", "path": path, "click": true}))
                 } else if rng.below(5) == 0 {
                     // The open build changes under the comparison
                     Some(json!({"cmd": "control", "path": "build.mainSocketGroup",
@@ -1630,16 +1714,56 @@ fn compare_tab_matches(d: &mut Dispatcher) {
                 queries.push(json!({"cmd": "compareItemTooltip", "slot": slot, "compare": true}));
                 queries.push(json!({"cmd": "compareEquipTooltip", "slot": slot}));
             }
+            queries.push(match rng.below(3) {
+                0 => json!({"cmd": "compareConfig"}),
+                1 => json!({"cmd": "compareConfig", "showAll": true}),
+                _ => {
+                    let search = ["enemy", "is it", "life|mana", "%", "charges"][rng.below(5)];
+                    json!({"cmd": "compareConfig", "search": search, "showAll": true})
+                }
+            });
+            // The calcs, a few of their rows' tooltips and a build's buffs
+            let only = rng.below(2) == 0;
+            let calcs = json!({"cmd": "compareCalcs", "onlyDifferences": only});
+            let view = answer(d.request(&calcs.to_string()), "calcs");
+            queries.push(calcs);
+            let rows: Vec<&J> = (view["ok"]["sections"].as_array().into_iter().flatten())
+                .flat_map(|s| s["subs"].as_array().into_iter().flatten())
+                .flat_map(|s| s["rows"].as_array().into_iter().flatten())
+                .collect();
+            for _ in 0..if mirage || rows.is_empty() { 0 } else { 6 } {
+                let cell = &rows[rng.below(rows.len())]["cell"];
+                queries.push(json!({"cmd": "compareCalcsTooltip", "cell": cell}));
+            }
+            let key = ["SkillBuffs", "SkillDebuffs"][rng.below(2)];
+            let compare = rng.below(2) == 0;
+            queries.push(json!({"cmd": "compareBuffs", "key": key, "compare": compare}));
             for q in queries {
                 let cmd = q["cmd"].as_str().unwrap_or("");
                 let text = q.to_string();
                 let t = Instant::now();
-                let typed = answer(d.request(&text), cmd);
+                let mut typed = answer(d.request(&text), cmd);
                 times[0] += t.elapsed();
                 assert!(d.typed_active(), "{id} {text}: {:?}", d.typed_error);
                 let t = Instant::now();
-                let tr = answer(d.reference_request(&text), cmd);
+                let mut tr = answer(d.reference_request(&text), cmd);
                 times[1] += t.elapsed();
+                if cmd == "compareBuffs" {
+                    // A mod's table as its value, by address
+                    let rows = typed["ok"]["rows"].as_array().into_iter().flatten();
+                    let theirs = tr["ok"]["rows"].as_array_mut().into_iter().flatten();
+                    for (a, b) in rows.zip(theirs) {
+                        if b[0].as_str().is_some_and(|v| v.starts_with("table: 0x")) {
+                            assert!(a[0].as_str().is_some_and(|v| v.starts_with("Modifier: ")));
+                            b[0] = a[0].clone();
+                        }
+                    }
+                }
+                if cmd == "compareCalcsTooltip" {
+                    aligned += align_keystone_lines(&typed, &mut tr, latest);
+                    sort_equal_mods(&mut typed);
+                    sort_equal_mods(&mut tr);
+                }
                 diff(&typed, &tr, &format!("{label} {text}"), &mut out);
             }
             steps += 1;
@@ -1655,7 +1779,7 @@ fn compare_tab_matches(d: &mut Dispatcher) {
         }
     }
     eprintln!(
-        "{steps} compare edits ({mirages} without tooltips for a mirage), typed {:.1?}, oracle {:.1?}",
+        "{steps} compare edits ({mirages} without tooltips for a mirage, {aligned} keystone sources aligned), typed {:.1?}, oracle {:.1?}",
         times[0], times[1]
     );
     assert!(
