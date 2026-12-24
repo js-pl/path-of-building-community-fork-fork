@@ -6,6 +6,8 @@
 mod build_controls;
 mod calcs;
 mod compare;
+mod compare_items;
+mod compare_skills;
 mod config;
 pub mod display_stats;
 mod gem_select;

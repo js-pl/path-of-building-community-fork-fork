@@ -1708,26 +1708,36 @@ function compareView(mode)
 	return tab, entry
 end
 
--- The texts `f` draws, in order, with their position and the viewport (by
--- count) they are in; the cursor is away
-local function drawnTexts(f)
-	local drawString, setViewport, getCursorPos = DrawString, SetViewport, GetCursorPos
-	local texts, viewport = { }, 0
+-- What `f` draws, in order: texts and plain boxes, with their position,
+-- the boxes' colour and the viewport (by count, and where it starts); the
+-- cursor is away or where it is given
+local function drawn(f, cursorX, cursorY)
+	local saved = { DrawString, DrawImage, SetDrawColor, SetViewport, GetCursorPos }
+	local ops, viewport, top, color = { }, 0, 0, nil
 	DrawString = function(x, y, align, size, font, text)
-		t_insert(texts, { x = x, y = y, align = align, text = text, viewport = viewport })
+		t_insert(ops, { x = x, y = y, align = align, size = size, text = text, viewport = viewport, top = top })
 	end
-	SetViewport = function()
+	DrawImage = function(handle, x, y, w, h)
+		if not handle then
+			t_insert(ops, { box = true, x = x, y = y, w = w, h = h, color = color, viewport = viewport, top = top })
+		end
+	end
+	SetDrawColor = function(r, g, b, a)
+		color = a and table.concat({ r, g, b, a }, ",") or nil
+	end
+	SetViewport = function(x, y)
 		viewport = viewport + 1
+		top = y or 0
 	end
 	GetCursorPos = function()
-		return -1e6, -1e6
+		return cursorX or -1e6, cursorY or -1e6
 	end
 	local ok, err = pcall(f)
-	DrawString, SetViewport, GetCursorPos = drawString, setViewport, getCursorPos
+	DrawString, DrawImage, SetDrawColor, SetViewport, GetCursorPos = unpack(saved)
 	if not ok then
 		error(err, 0)
 	end
-	return texts
+	return ops
 end
 
 -- A viewport every view fits in
@@ -1772,10 +1782,10 @@ function api.compareSummary()
 	local tab, entry = compareView("SUMMARY")
 	local stats = setmetatable({ }, { __jsontype = "array" })
 	local row, y
-	for _, t in ipairs(drawnTexts(function() tab:DrawSummary(compareViewport, entry) end)) do
+	for _, t in ipairs(drawn(function() tab:DrawSummary(compareViewport, entry) end)) do
 		if t.text == "^7Compare Power Report" then
 			break
-		elseif t.viewport == 2 then
+		elseif t.text and t.viewport == 2 then
 			if t.y ~= y then
 				if t.y > (y and y + 17 or 0) then
 					t_insert(stats, { gap = true })
@@ -1788,6 +1798,154 @@ function api.compareSummary()
 		end
 	end
 	return { stats = stats }
+end
+
+-- The socket groups as DrawSkills pairs and aligns them: each side's header
+-- and gems, with the rows it highlights when a gem is hovered
+function api.compareSkills()
+	local tab, entry = compareView("SKILLS")
+	local function draw(x, y)
+		return drawn(function() tab:DrawSkills(compareViewport, entry) end, x, y)
+	end
+	local pairList = setmetatable({ }, { __jsontype = "array" })
+	local pair = { }
+	local rows = { }
+	for _, op in ipairs(draw()) do
+		if op.viewport == 1 then
+			if op.box and op.w == compareViewport.width then
+				pair = { }
+			elseif op.text then
+				local side = op.x == 28 and "p" or "c"
+				if op.size == 18 then
+					if not next(pair) then
+						t_insert(pairList, pair)
+					end
+					pair[side] = { label = op.text, gems = setmetatable({ }, { __jsontype = "array" }) }
+				else
+					local gems = pair[side].gems
+					local gem = { text = op.text }
+					t_insert(gems, gem)
+					t_insert(rows, { op = op, gem = gem, index = #gems })
+				end
+			end
+		end
+	end
+	for _, row in ipairs(rows) do
+		local lit = { }
+		for _, op in ipairs(draw(row.op.x + 0.5, row.op.top + row.op.y + 1)) do
+			if op.box and op.color == "0.33,1,0.33,0.25" then
+				lit[op.x .. "," .. op.y] = true
+			end
+		end
+		for _, other in ipairs(rows) do
+			if other ~= row and lit[other.op.x .. "," .. other.op.y] then
+				row.gem.links = row.gem.links or { }
+				t_insert(row.gem.links, other.index)
+			end
+		end
+	end
+	return { pairs = pairList }
+end
+
+-- Draws the items view, expanded or not, and gives what it draws by row:
+-- the label, the difference, each side's texts and the buttons
+local function compareItemRows(expanded, x, y)
+	local tab, entry = compareView("ITEMS")
+	tab.itemsExpandedMode = expanded
+	tab.itemTooltip:Clear()
+	local ops = drawn(function() tab:DrawItems(compareViewport, entry) end, x, y)
+	local rows = { }
+	local row
+	for _, op in ipairs(ops) do
+		if op.text and op.viewport == 1 then
+			if op.x == 10 and op.size == 16 then
+				if op.text ~= "^7-- Jewels --" then
+					row = { label = op.text, p = { }, c = { }, buttons = { } }
+					t_insert(rows, row)
+				end
+			elseif op.align == "CENTER_X" then
+				t_insert(row.buttons, op)
+			elseif op.size == 14 and not row.diff then
+				row.diff = op.text
+			else
+				t_insert(op.x < tab.itemsColWidth and row.p or row.c, op)
+			end
+		end
+	end
+	local jewels = tab:GetJewelComparisonSlots(entry)
+	for i, r in ipairs(rows) do
+		local jewel = jewels[i - #rows + #jewels]
+		r.slot = jewel and jewel.pSlotName or r.label:match("^%^7(.-):")
+		r.node = jewel and jewel.nodeId
+	end
+	return rows, tab
+end
+
+-- The sockets' labels, which the Items tab's draw keeps up to date
+local function updateCompareSockets()
+	local _, entry = compareView("ITEMS")
+	build().itemsTab:UpdateSockets()
+	entry.itemsTab:UpdateSockets()
+end
+
+function api.compareItems()
+	updateCompareSockets()
+	local compact = compareItemRows(false)
+	local slots = setmetatable({ }, { __jsontype = "array" })
+	for i, r in ipairs((compareItemRows(true))) do
+		local short = compact[i]
+		local out = { label = short.label:match("^%^7(.*):$"), slot = r.slot, node = r.node, diff = r.diff }
+		for _, b in ipairs(short.buttons) do
+			if b.text:lower():match("missing") then
+				out.missing = true
+			end
+		end
+		for _, side in ipairs({ "p", "c" }) do
+			if r[side][1].text ~= "^8(empty)" then
+				local d = { name = r[side][1].text, lines = setmetatable({ }, { __jsontype = "array" }) }
+				for k = 2, #r[side] do
+					t_insert(d.lines, r[side][k].text)
+				end
+				if short[side][1].text ~= d.name then
+					d.unallocated = true
+				end
+				out[side] = d
+			end
+		end
+		t_insert(slots, out)
+	end
+	return { slots = slots }
+end
+
+-- The tooltip the items view shows with the cursor at what `at` picks of a
+-- slot's row
+local function compareRowTooltip(slot, at)
+	updateCompareSockets()
+	for _, r in ipairs((compareItemRows(false))) do
+		if r.slot == slot then
+			local op = at(r)
+			if not op then
+				break
+			end
+			local _, tab = compareItemRows(false, op.x, op.top + op.y + 1)
+			return { lines = tooltipLines(tab.itemTooltip) }
+		end
+	end
+	error("no item in " .. tostring(slot), 0)
+end
+
+function api.compareItemTooltip(req)
+	return compareRowTooltip(req.slot, function(r) return (req.compare and r.c or r.p)[1] end)
+end
+
+function api.compareEquipTooltip(req)
+	return compareRowTooltip(req.slot, function(r) return r.buttons[3] end)
+end
+
+function api.compareCopyItem(req)
+	local tab, entry = compareView("ITEMS")
+	tab:CopyCompareItemToPrimary(req.slot, entry, req.use)
+	return { }
 end
 
 -- Dispatch: one JSON request {cmd, ...}, one JSON response. Each command is

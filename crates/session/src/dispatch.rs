@@ -43,6 +43,10 @@ pub const READ_ONLY: &[&str] = &[
     "saveCode",
     "compare",
     "compareSummary",
+    "compareSkills",
+    "compareItems",
+    "compareItemTooltip",
+    "compareEquipTooltip",
 ];
 
 /// A build session answering JSON requests, as `Session::request` does.
@@ -428,6 +432,21 @@ impl<'d> Dispatcher<'d> {
                 let xml = req["xml"].as_str()?.to_string();
                 let label = req["label"].as_str().map(String::from);
                 self.edit(json, |s| s.compare_import(&xml, label.as_deref()))
+            }
+            "compareSkills" => view(&mut self.typed_error, self.typed.as_ref()?.compare_skills()),
+            "compareItems" => view(&mut self.typed_error, self.typed.as_mut()?.compare_items()),
+            "compareItemTooltip" => {
+                let (slot, compare) = (req["slot"].as_str()?, req["compare"] == true);
+                let r = self.typed.as_mut()?.compare_item_tooltip(slot, compare);
+                view(&mut self.typed_error, r)
+            }
+            "compareEquipTooltip" => {
+                let r = (self.typed.as_mut()?).compare_equip_tooltip(req["slot"].as_str()?);
+                view(&mut self.typed_error, r)
+            }
+            "compareCopyItem" => {
+                let (slot, equip) = (req["slot"].as_str()?.to_string(), req["use"] == true);
+                self.edit(json, |s| s.compare_copy_item(&slot, equip))
             }
             "compare" => view(&mut self.typed_error, self.typed.as_ref()?.compare()),
             "compareSummary" => view(
