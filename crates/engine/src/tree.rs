@@ -276,6 +276,9 @@ pub struct PassiveTree {
     pub class_notables: HashMap<Arc<str>, Vec<Arc<str>>>,
     /// Jewel sockets, in the data's order
     pub sockets: Vec<u32>,
+    /// `jewelSlots`: the sockets by the place a character's jewel gives as
+    /// its `x`
+    pub jewel_slots: Vec<u32>,
     /// `blightcoreLayouts`: by Large Jewel Socket, the proxies a Putrid
     /// Seed grows from it
     pub blightcore_layouts: HashMap<u32, Vec<u32>>,
@@ -529,6 +532,33 @@ pub(crate) fn process_stats_from(
 }
 
 impl PassiveTree {
+    /// The class and ascendancy ids of a class or ascendancy name, as
+    /// `ImportFromNodeList` looks up a character's class (`classNameMap`,
+    /// `ascendNameMap`, by id or name; no tree has an `internalId`)
+    pub fn class_by_name(&self, name: &str) -> Option<(i64, i64)> {
+        let class = self.classes.iter().rfind(|(_, c)| &*c.name == name);
+        let ascend = self.classes.iter().rev().find_map(|(id, c)| {
+            let (a, _) = c
+                .ascendancies
+                .iter()
+                .skip(1)
+                .rfind(|(_, a)| a.id.as_deref() == Some(name) || &*a.name == name)?;
+            Some((*id, *a))
+        });
+        let id = class.map(|(id, _)| *id).or(ascend.map(|(id, _)| id))?;
+        Some((id, ascend.map_or(0, |(_, a)| a)))
+    }
+
+    /// `secondaryAscendNameMap[id]`: the alternate ascendancy (bloodline)
+    /// of an id
+    pub fn bloodline_by_id(&self, name: &str) -> Option<i64> {
+        self.alternate_ascendancies
+            .iter()
+            .flatten()
+            .find(|(_, a)| a.id.as_deref() == Some(name))
+            .map(|(id, _)| *id)
+    }
+
     /// Adds the keystones of the timeless jewels' passives
     /// (`Data/TimelessJewelData/LegionPassives`) the tree has no keystone
     /// of the same name for
@@ -738,6 +768,14 @@ impl PassiveTree {
             cluster_node_map: HashMap::new(),
             class_notables: HashMap::new(),
             sockets: Vec::new(),
+            jewel_slots: match get(data, "jewelSlots") {
+                Value::Table(t) => t
+                    .array()
+                    .iter()
+                    .map(|x| number(x).map(|x| x as u32))
+                    .collect::<std::result::Result<_, _>>()?,
+                _ => Vec::new(),
+            },
             blightcore_layouts: HashMap::new(),
             mastery_effects: HashMap::new(),
             alternate_ascendancies: None,
@@ -1333,6 +1371,7 @@ crate::codec_struct!(PassiveTree {
     cluster_node_map,
     class_notables,
     sockets,
+    jewel_slots,
     blightcore_layouts,
     skills_per_orbit,
     mastery_effects,

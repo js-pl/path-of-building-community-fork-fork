@@ -19,17 +19,18 @@
 //! ```
 //!
 //! On connecting, a client is sent `{"event": "hello", ...}` with the
-//! build it shows. `loadXml`, `loadCode` and `newBuild` open a new build
-//! (they never replace one), and the client is sent `{"event": "open"}`.
-//! The host request `import` (`code` or `xml`) replaces the build shown,
-//! as one step on top of its history.
+//! build it shows. `loadXml`, `loadCode`, `newBuild` and
+//! `importCharacter` with `new` open a new build (they never replace one),
+//! and the client is sent `{"event": "open"}`. The host request `import`
+//! (`code` or `xml`) and `importCharacter` without `new` replace the build
+//! shown or parts of it, as one step on top of its history.
 
 use crate::FsStore;
 use crate::backup::{Backup, News};
 use crate::control::Call;
 use crate::store::{AGENTS_DIR, Page};
 use crate::ws::Out;
-use agent::engine::{OPENS_A_BUILD, committed_json, event_json};
+use agent::engine::{committed_json, event_json, label_of, opens_a_build};
 use agent::{Agent, BuildId, Owner, Store};
 use online::prices::Prices;
 use serde_json::{Value as J, json};
@@ -476,15 +477,16 @@ impl<'d> Host<'d> {
         }
         let id = match newest {
             Some((_, name)) => BuildId::user(name),
-            None => self.new_build(&json!({ "cmd": "newBuild" }))?,
+            None => self.new_build(&json!({ "cmd": "newBuild" }))?.0,
         };
         self.default_build = Some(id.name.clone());
         Ok(id)
     }
 
-    /// Makes a new user build from a `loadXml`, `loadCode` or `newBuild`
-    /// request, under a name no build has
-    fn new_build(&mut self, req: &J) -> R<BuildId> {
+    /// Makes a new user build from a request that opens one
+    /// ([`opens_a_build`]), under a name no build has; the build and the
+    /// engine's answer
+    fn new_build(&mut self, req: &J) -> R<(BuildId, J)> {
         let mut s = Dispatcher::typed(self.data);
         let a: J =
             serde_json::from_str(&s.request(&req.to_string())?).map_err(|e| e.to_string())?;
@@ -508,12 +510,13 @@ impl<'d> Host<'d> {
         let store = self.agent.store_mut();
         let id = store.free_name(name);
         let label = match req["cmd"].as_str() {
-            Some("newBuild") => "new build",
-            _ => "import",
+            Some("newBuild") => "new build".to_string(),
+            Some("importCharacter") => label_of(req),
+            _ => "import".to_string(),
         };
-        store.add(&id, &xml, label)?;
+        store.add(&id, &xml, &label)?;
         self.backup.touched(&id.name);
-        Ok(id)
+        Ok((id, a))
     }
 
     /// Answers a client's message
@@ -558,11 +561,15 @@ impl<'d> Host<'d> {
             .and_then(|c| c.build.clone())
             .ok_or("no build is open")?;
         if let Some(req) = msg.get("req") {
-            let c = req["cmd"].as_str().unwrap_or_default();
-            if OPENS_A_BUILD.contains(&c) {
-                let id = self.new_build(req)?;
+            if opens_a_build(req) {
+                let (id, answer) = self.new_build(req)?;
                 self.open(client, id.clone())?;
-                return Ok(json!({ "ok": { "build": ui_name(&id) } }));
+                let mut opened = json!({ "build": ui_name(&id) });
+                // What of a character was left out
+                if let Some(skipped) = answer["ok"].get("skipped") {
+                    opened["skipped"] = skipped.clone();
+                }
+                return Ok(json!({ "ok": opened }));
             }
             let mut a = self.agent.engine(&build, req);
             let (version, name) = self.agent.version(&build).unwrap_or_default();

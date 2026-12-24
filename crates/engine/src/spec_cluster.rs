@@ -262,7 +262,9 @@ impl<'t> PassiveSpec<'t> {
                     self.order.remove(id);
                     if self.alloc_nodes.contains(id) {
                         self.alloc_nodes.remove(id);
-                        self.alloc_subgraph_nodes.push(id);
+                        if !self.ignore_allocating_subgraph {
+                            self.alloc_subgraph_nodes.push(id);
+                        }
                     }
                 }
             }
@@ -277,6 +279,7 @@ impl<'t> PassiveSpec<'t> {
             n.linked.retain(|&j| j < base);
         }
         self.sub_graphs.clear();
+        self.ignore_allocating_subgraph = false;
         self.build_cluster_jewel_graphs(tab, data)?;
         // Upstream's shared tree data is left broken by the collision: its
         // next build of the subgraphs fails, in this build or the next
@@ -800,7 +803,21 @@ impl<'t> PassiveSpec<'t> {
             };
             self.sub_graphs.insert(key, sg);
         }
+        let proxy = match parent {
+            Parent::Spec(i) => self.tree_node(i),
+            Parent::Pending(id) => &b.pending[b.by_id[&id]].node,
+        }
+        .expansion_jewel
+        .as_ref()
+        .and_then(|e| e.proxy.clone());
         for s in nodes {
+            // `addToAllocatedSubgraphNodes(node)`
+            if let (Some(g), Some(proxy)) = (&self.imported_graphs, &proxy)
+                && !self.alloc_subgraph_nodes.contains(&s.id)
+                && g.allocated(proxy, s.kind == NodeType::Keystone, s.oidx)
+            {
+                self.alloc_subgraph_nodes.push(s.id);
+            }
             let node = self.synthetic_node(&s, inc_effect, group)?;
             let is_socket = s.kind == NodeType::Socket;
             b.by_id.insert(s.id, b.pending.len());

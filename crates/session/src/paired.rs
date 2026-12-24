@@ -80,7 +80,8 @@ impl<'d> Paired<'d> {
     pub fn request(&mut self, json: &str) -> Result<String, String> {
         let req = serde_json::from_str::<J>(json).unwrap_or_default();
         let cmd = req["cmd"].as_str().unwrap_or_default().to_string();
-        let load = matches!(cmd.as_str(), "loadXml" | "loadCode" | "newBuild");
+        let load = matches!(cmd.as_str(), "loadXml" | "loadCode" | "newBuild")
+            || cmd == "importCharacter" && req["new"] == true;
         let held = self.typed_active();
         if held || load {
             self.typed_error = None;

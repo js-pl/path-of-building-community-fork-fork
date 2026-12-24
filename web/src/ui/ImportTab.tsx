@@ -1,6 +1,6 @@
 // Import and export: build codes (as upstream's import tab reads and writes
-// them), PoB XML files, links with the code in the URL, and builds saved in
-// this browser.
+// them), PoB XML files, links with the code in the URL, characters as JSON
+// (CharacterImport), and builds saved in this browser.
 
 import { useEffect, useState } from "preact/hooks";
 import type { TabProps } from "../app";
@@ -9,6 +9,7 @@ import type { Engine } from "../engine/client";
 import { type BuildLink, CannotDownload, downloadBuild } from "../engine/buildSites";
 import { type Import, readImport } from "../engine/importCode";
 import { BuildLinkNote } from "./BuildLinkNote";
+import { CharacterImport } from "./CharacterImport";
 import { CopyButton, Empty } from "./load";
 import { type Choice, ConfirmDialog } from "./Dialog";
 
@@ -245,6 +246,7 @@ export function ImportTab({ act, state, rev, openTab }: TabProps) {
           </button>
         </div>
       </section>
+      <CharacterImport leaving={leaving} changed={() => void act("state")} />
       <section>
         <h3>Export</h3>
         <div class="buttons">

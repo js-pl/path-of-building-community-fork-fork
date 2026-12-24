@@ -569,6 +569,16 @@ impl TypedSession<'_> {
 
     /// The level `EstimatePlayerProgress` estimates from the points used
     pub fn estimated_level(&self) -> f64 {
+        self.estimated_progress().0
+    }
+
+    /// `Act`: the act it estimates, `None` in the endgame
+    pub(super) fn estimated_act(&self) -> Option<usize> {
+        let (level, act) = self.estimated_progress();
+        (level < 90.0 && act <= 10).then_some(act)
+    }
+
+    fn estimated_progress(&self) -> (f64, usize) {
         let (used, _, _) = self.count_alloc_nodes();
         let extra = self.extra_points().unwrap_or(0.0);
         let mut act = 0;
@@ -578,7 +588,7 @@ impl TypedSession<'_> {
             let act_extra = if act > 2 { extra } else { 0.0 };
             let level = (used + 1.0 - quest - act_extra).max(lvl).min(100.0);
             if act == 11 || level <= ACTS[act].0 {
-                return level;
+                return (level, act);
             }
         }
     }

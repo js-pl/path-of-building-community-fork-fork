@@ -113,6 +113,15 @@ impl TypedSession<'_> {
             g.display_skill_list |= listed;
             // The calculations write back the main group's active skill
             let n = counts.get(gi).copied().unwrap_or(0) as f64;
+            if gi + 1 == calcs_group && n == 0.0 && g.main_active_skill_calcs.is_none() {
+                // The Calcs tab's calculation has the skills of its own
+                // group even where the main one leaves them out
+                let active =
+                    |gem: &GemInstance| gem.enabled && gem.effect().is_some_and(|e| !e.support);
+                if g.gem_list.iter().any(active) {
+                    g.main_active_skill_calcs = Some(1.0);
+                }
+            }
             if n > 0.0 {
                 if gi + 1 == main {
                     g.main_active_skill = Some(n.min(g.main_active_skill.unwrap_or(1.0)));

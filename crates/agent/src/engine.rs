@@ -11,11 +11,18 @@ use crate::write::stats;
 use crate::{Agent, BuildId, Committed, Event, R, Store, Who, cmd};
 use serde_json::{Value as J, json};
 use session::dispatch::READ_ONLY;
+use session::typed::character_import::Character;
 
 /// Commands that replace the session's build: a host opens a new build
 /// for them instead ([`Agent::import_by_user`] replaces a build's
 /// content, as a step)
-pub const OPENS_A_BUILD: &[&str] = &["loadXml", "loadCode", "newBuild"];
+pub fn opens_a_build(req: &J) -> bool {
+    match req["cmd"].as_str() {
+        Some("loadXml" | "loadCode" | "newBuild") => true,
+        Some("importCharacter") => req["new"] == true,
+        _ => false,
+    }
+}
 
 impl<'d, S: Store> Agent<'d, S> {
     /// Answers the UI's engine API request `{"cmd": ...}` on a build:
@@ -41,7 +48,7 @@ impl<'d, S: Store> Agent<'d, S> {
             let r = self.redo(Who::User, id, id.name.clone(), None)?;
             return Ok(json!({ "ok": r }));
         }
-        if OPENS_A_BUILD.contains(&c) {
+        if opens_a_build(req) {
             return Err(format!("{c} opens a new build on the host"));
         }
         self.with_open(id, |agent, o| {
@@ -70,6 +77,12 @@ impl<'d, S: Store> Agent<'d, S> {
             } else {
                 label_of(req)
             };
+            // An import over the build is a version of its own, as
+            // [`Agent::import_by_user`]'s
+            let kind = match c {
+                "importCharacter" if answer.get("error").is_none() => crate::write::Kind::Import,
+                _ => crate::write::Kind::Step,
+            };
             agent.finish(
                 Who::User,
                 id,
@@ -78,7 +91,7 @@ impl<'d, S: Store> Agent<'d, S> {
                 before,
                 label,
                 vec![],
-                crate::write::Kind::Step,
+                kind,
             )?;
             Ok(answer)
         })
@@ -199,7 +212,7 @@ fn allocated(s: &mut session::Dispatcher) -> usize {
 }
 
 /// An undo step's label for a UI command
-fn label_of(req: &J) -> String {
+pub fn label_of(req: &J) -> String {
     let c = req["cmd"].as_str().unwrap_or_default();
     let label = match c {
         "control" => {
@@ -236,6 +249,15 @@ fn label_of(req: &J) -> String {
         "editItem" => "edit item".into(),
         "deleteItem" => "delete item".into(),
         "setNotes" => "notes".into(),
+        // The name is from outside: only one the game could have given
+        "importCharacter" => {
+            let text = req["character"].as_str().unwrap_or_default();
+            let character = Character::parse(text).ok();
+            match character.as_ref().and_then(Character::plain_name) {
+                Some(name) => format!("import character {name}"),
+                None => "import character".into(),
+            }
+        }
         "bringOver" => {
             let part = req["part"].as_str().unwrap_or_default();
             let parts = ["tree", "gear", "gems", "config"];

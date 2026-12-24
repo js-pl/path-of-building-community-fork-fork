@@ -1017,6 +1017,26 @@ label.inline {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+.character-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 32px;
+  margin: 8px 0;
+}
+
+.character-options label {
+  display: block;
+  padding: 2px 0;
+}
+
+.character-options .sub {
+  margin-left: 22px;
+}
+
+.character-options .off {
+  opacity: 0.5;
+}
+
 .import-state {
   min-height: 1.4em;
   margin: 4px 0;

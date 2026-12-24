@@ -236,6 +236,48 @@ impl SpecNode {
     }
 }
 
+/// The cluster jewels' subgraphs as a character's data has them
+/// (`jewel_data`, with `extended_hashes`), by which an import finds the
+/// nodes its own subgraphs have for the allocated ones
+#[derive(Clone, Debug, Default)]
+pub struct ImportedGraphs {
+    /// The groups: id, `proxy` and the ids of their `nodes`
+    pub groups: Vec<(String, String, Vec<String>)>,
+    pub nodes: Vec<ImportedNode>,
+    /// `extended_hashes`: the allocated ones
+    pub allocated: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ImportedNode {
+    pub id: String,
+    pub group: String,
+    pub orbit_index: Option<f64>,
+    pub is_mastery: bool,
+    pub is_keystone: bool,
+}
+
+impl ImportedGraphs {
+    /// `addToAllocatedSubgraphNodes(node)`: whether the character has
+    /// allocated the node at this place of the proxy's group
+    pub(crate) fn allocated(&self, proxy: &str, keystone: bool, oidx: i64) -> bool {
+        let Some((group, _, nodes)) = self.groups.iter().find(|(_, p, _)| p == proxy) else {
+            return false;
+        };
+        let node = self.nodes.iter().find(|n| {
+            n.group == *group
+                && (keystone && n.is_keystone
+                    || n.orbit_index == Some(oidx as f64) && !n.is_mastery)
+        });
+        node.is_some_and(|n| {
+            nodes.contains(&n.id)
+                && n.id
+                    .parse::<u32>()
+                    .is_ok_and(|id| self.allocated.contains(&id))
+        })
+    }
+}
+
 /// A cluster jewel subgraph (`subGraphs[id]`)
 #[derive(Clone, Debug, Default)]
 pub struct SubGraph {
@@ -264,6 +306,12 @@ pub struct PassiveSpec<'t> {
     /// allocated again, which `ImportFromNodeList` (loads, undo) allocates
     /// whatever its list says; upstream never empties it
     pub alloc_extended_nodes: Vec<u32>,
+    /// `ignoreAllocatingSubgraph`: the next rebuild of the subgraphs forgets
+    /// which of their nodes are allocated
+    pub ignore_allocating_subgraph: bool,
+    /// While a character is imported: its cluster jewels' nodes. Upstream
+    /// keeps them, and allocates its nodes again with every later rebuild
+    pub imported_graphs: Option<Arc<ImportedGraphs>>,
     /// `subGraphs`: each cluster jewel subgraph, by its id
     pub sub_graphs: LjMap<SubGraph>,
     /// Whether two subgraphs were built with the same id: upstream keeps
@@ -320,6 +368,8 @@ impl<'t> PassiveSpec<'t> {
             mastery_selections: LjMap::default(),
             alloc_subgraph_nodes: Vec::new(),
             alloc_extended_nodes: Vec::new(),
+            ignore_allocating_subgraph: false,
+            imported_graphs: None,
             sub_graphs: LjMap::default(),
             sub_graph_collision: false,
             cur_class_id: None,

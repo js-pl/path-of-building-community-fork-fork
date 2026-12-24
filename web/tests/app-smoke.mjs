@@ -378,6 +378,38 @@ async function sidebar(page, touch) {
   if (touch && !(await page.locator(".sidebar.open").count())) await page.locator(".stats-toggle").click();
 }
 
+// A character's JSON: broken it says why, whole it is imported into the
+// build, and one undo takes it back
+async function character(page, width) {
+  await page.getByRole("tab", { name: "Import/Export" }).click();
+  const form = page.locator(".character-import");
+  const go = form.getByRole("button", { name: "Import character" });
+  assert.ok(await go.isDisabled());
+  await form.locator("textarea").fill('{"class": ');
+  await form.getByText("This is not JSON.").waitFor();
+  assert.ok(await go.isDisabled());
+  const ring = { id: "a", inventoryId: "Ring", frameType: 2, name: "Made Up Loop", typeLine: "Ruby Ring", ilvl: 5, explicitMods: ["+20 to maximum Life"] };
+  const c = { name: "MadeUp_Exile", class: "Witch", level: 12, equipment: [ring], passives: { hashes: [] } };
+  const points = await page.locator(".points").textContent();
+  await form.locator("textarea").fill(JSON.stringify({ ...c, equipment: 7 }));
+  await go.click();
+  await form.getByText("no items").waitFor({ timeout: 60_000 });
+  assert.equal(await page.locator(".points").textContent(), points);
+  await form.locator("textarea").fill(JSON.stringify(c));
+  if (process.env.SHOTS) {
+    await form.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(process.env.SHOTS, `character-${width}.png`) });
+  }
+  await go.click();
+  await form.getByText("Imported MadeUp_Exile, level 12, Witch.").waitFor({ timeout: 60_000 });
+  await page.waitForFunction((t) => document.querySelector(".points").textContent !== t, points, { timeout: 30_000 });
+  await page.getByRole("tab", { name: "Items" }).click();
+  await page.locator(".item-list .row", { hasText: "Made Up Loop" }).waitFor();
+  await page.getByRole("tab", { name: "Tree" }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.waitForFunction((t) => document.querySelector(".points").textContent === t, points, { timeout: 30_000 });
+}
+
 // Whether the popup shows whole
 async function whole(page, what) {
   const box = await page.locator("dialog .modal-body").boundingBox();
@@ -508,6 +540,7 @@ try {
       await spectres(page, false);
       await compareLoadouts(page, 1440);
       await compare(page, 1440);
+      await character(page, 1440);
     })(),
     (async () => {
       const page = await open(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -524,6 +557,7 @@ try {
       await spectres(page, true);
       await compareLoadouts(page, 390);
       await compare(page, 390);
+      await character(page, 390);
     })(),
   ]);
   console.log("ok: every tab fits at desktop and phone width, the keyboard works them, failures show, and loadouts and spectres are managed");

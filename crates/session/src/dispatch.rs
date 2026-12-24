@@ -66,8 +66,8 @@ pub const READ_ONLY: &[&str] = &[
 pub struct Dispatcher<'d> {
     data: &'d TypedData,
     typed: Option<TypedSession<'d>>,
-    /// The build before each part just brought over from a loadout, which
-    /// `undo` goes back to until another edit
+    /// The build before each part just brought over from a loadout, or before
+    /// a character imported, which `undo` goes back to until another edit
     brought: Vec<TypedSession<'d>>,
     /// Why the typed engine last did not answer a request
     pub typed_error: Option<String>,
@@ -660,6 +660,7 @@ impl<'d> Dispatcher<'d> {
             }
             "undo" => self.edit(json, |s| s.undo()),
             "newBuild" => self.open(TypedSession::new_build(data), json),
+            "importCharacter" => self.import_character(&req, json),
             "popupButton" if self.typed.as_ref()?.has_item_popup() => {
                 let name = req["name"].as_str()?.to_string();
                 self.edit(json, |s| s.item_popup_button(&name))
@@ -980,6 +981,53 @@ impl<'d> Dispatcher<'d> {
                 None
             }
         }
+    }
+
+    /// `importCharacter`: a character's JSON (`character`, a text) into the
+    /// open build or, with `new`, into a new one, which `undo` takes back
+    /// as a whole. An error leaves the build as it was.
+    fn import_character(&mut self, req: &J, json: &str) -> Option<String> {
+        use crate::typed::character_import::{Character, ImportOptions, build_name};
+        let new = req["new"] == true;
+        let read = || -> crate::typed::Result<_> {
+            let options = ImportOptions::read(req)?;
+            let text = req["character"].as_str();
+            let text = text.ok_or("importCharacter takes the character's JSON (`character`)")?;
+            Ok((Character::parse(text)?, options))
+        };
+        let imported = read().and_then(|(character, options)| {
+            let mut s = if new {
+                TypedSession::new_build(self.data)?.named(build_name(req, &character))
+            } else {
+                self.typed.clone().ok_or("no build is open")?
+            };
+            s.keep_groups();
+            let answer = s.import_character(&character, &options)?;
+            Ok((s, answer))
+        });
+        let (s, answer) = match imported {
+            Ok(r) => r,
+            // Asked again once the data file is added
+            Err(e) if e.contains("missing data file") => {
+                self.typed_error = Some(e);
+                return None;
+            }
+            Err(e) => return Some(json!({ "error": e }).to_string()),
+        };
+        if new {
+            self.open(Ok(s), json)?;
+            return Some(ok(answer));
+        }
+        let mut before = self.typed.replace(s)?;
+        if let Some(t) = &mut self.typed {
+            t.compared_stale = true;
+        }
+        before.compare = None;
+        self.brought = vec![before];
+        if self.record_replays {
+            self.replays.push(Replay::Edit(json.to_string()));
+        }
+        Some(ok(answer))
     }
 
     fn load(

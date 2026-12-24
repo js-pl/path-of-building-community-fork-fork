@@ -749,6 +749,11 @@ step and commit, taken by `apply` and `eval`.
   history the dialog warns as upstream does. "Import as comparison"
   (`compareImport`) puts the build beside this one for the Compare tab:
   no change of the build, so no step, and not saved with it.
+  A character's JSON (the engine API's `importCharacter`, with upstream's
+  options) is imported into the build the same way, without asking, with
+  the label `import character <name>`, or with `new` into a new build. The
+  name is from outside, so the label has only one the game could have
+  given: up to 23 letters, digits and underscores.
 - **Change events.** `{"event": "change", "build", "version", "name",
   "label", "source", "commit"}`, `version` counting the changes since the
   host opened the build and `name` being the version as agents see it, `source` being `user`, `agent <connection>` or
