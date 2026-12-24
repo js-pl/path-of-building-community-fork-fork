@@ -463,6 +463,44 @@ fn best_anoints(d: &'static TypedData) {
     assert_eq!(items.matches("Allocates ").count(), 2, "{items}");
 }
 
+/// The uniques of one slot: ranked equals exhaustive, and exact
+fn best_uniques(d: &'static TypedData) {
+    let mut a = agent(d, corpus(BUILD));
+    let g = grant();
+    let req = |n: u64| json!({ "verb": "best", "generator": "uniques", "slot": "Belt", "candidates": n, "limit": 5, "stats": ["FullDPS", "TotalEHP"] });
+    let all = ok(&mut a, &g, req(500));
+    let n = all["search"]["evaluated"].as_u64().unwrap();
+    assert!(n > 50, "{all}");
+    assert_eq!(all["search"]["moves_possible"], n, "{all}");
+    assert_eq!(all["search"]["effort"]["failed"], 0, "{all}");
+    check_rows(d, &all, &["FullDPS", "TotalEHP"], 2);
+    let few = ok(&mut a, &g, req(12));
+    assert_eq!(few["search"]["evaluated"], 12, "{few}");
+    for (x, y) in all["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(few["rows"].as_array().unwrap())
+    {
+        assert_eq!(x["apply"], y["apply"]);
+        assert_eq!(x["values"], y["values"]);
+        // The template read without its other variants' lines is the item
+        // the change adds
+        let (gain, estimate) = (y["gain"].as_f64().unwrap(), y["estimate"].as_f64().unwrap());
+        assert!((gain - estimate).abs() < 0.01, "{y}");
+    }
+    // Requirements: none a character of level 10 can't wear
+    ok(&mut a, &g, json!({ "verb": "set_level", "level": 10 }));
+    let low = ok(&mut a, &g, req(500));
+    let m = low["search"]["evaluated"].as_u64().unwrap();
+    assert!(m > 0 && m < n / 2, "{low}");
+    let r = a.call(
+        &g,
+        &json!({ "verb": "best", "generator": "uniques", "slot": "Pocket" }),
+    );
+    assert!(r["error"].as_str().unwrap().contains("no slot"), "{r}");
+}
+
 fn improve_proposes_steps(d: &'static TypedData) {
     let mut a = agent(d, corpus(BUILD));
     let g = grant();
@@ -516,6 +554,11 @@ fn eval_and_assumptions() {
 #[test]
 fn anoints() {
     best_anoints(data());
+}
+
+#[test]
+fn uniques() {
+    best_uniques(data());
 }
 
 #[test]

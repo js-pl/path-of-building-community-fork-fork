@@ -397,6 +397,81 @@ fn anointed_by_the_editor(d: &'static TypedData, notables: &[&str]) -> String {
         .to_string()
 }
 
+/// `add_item` with a unique's name: the unique list's item, as adding its
+/// text does
+fn add_uniques(d: &'static TypedData) {
+    let g = grant();
+    let db = d.unique_db().unwrap();
+    let with = |text: &str, slot: &str| {
+        let mut a = agent(d, corpus(BUILD));
+        ok(
+            &mut a,
+            &g,
+            json!({ "verb": "add_item", "text": text, "slot": slot }),
+        );
+        xml_of(&mut a)
+    };
+    let mut a = agent(d, corpus(BUILD));
+    let r = ok(
+        &mut a,
+        &g,
+        json!({ "verb": "add_item", "unique": "ryslatha's coil", "slot": "Belt" }),
+    );
+    assert!(
+        r["label"]
+            .as_str()
+            .unwrap()
+            .starts_with("add Ryslatha's Coil, Studded Belt in Belt"),
+        "{r}"
+    );
+    assert_eq!(
+        r["done"][0]["unique"], "Ryslatha's Coil, Studded Belt",
+        "{r}"
+    );
+    let coil = &db["Ryslatha's Coil, Studded Belt"];
+    assert_eq!(xml_of(&mut a), with(&coil.raw, "Belt"));
+    // A variant, by name and by number
+    let hyper = &db["Hyperboreus, Leather Belt"];
+    let list = hyper.variant_list.as_ref().unwrap();
+    let mut made = Vec::new();
+    for v in [json!(list[0]), json!(1)] {
+        let mut a = agent(d, corpus(BUILD));
+        ok(
+            &mut a,
+            &g,
+            json!({ "verb": "add_item", "unique": hyper.name, "variant": v, "slot": "Belt" }),
+        );
+        made.push(xml_of(&mut a));
+    }
+    let mut first = (**hyper).clone();
+    first.variant = Some(1.0);
+    assert_eq!(made[0], with(&first.build_raw(), "Belt"));
+    assert_eq!(made[0], made[1]);
+    let mut a = agent(d, corpus(BUILD));
+    for (req, why) in [
+        (
+            json!({ "verb": "add_item", "unique": hyper.name, "slot": "Helmet" }),
+            "doesn't go in Helmet",
+        ),
+        (
+            json!({ "verb": "add_item", "unique": hyper.name, "variant": 999 }),
+            "has the variants: 1 ",
+        ),
+        (
+            json!({ "verb": "add_item", "unique": coil.name, "text": "x" }),
+            "text or unique",
+        ),
+        (
+            json!({ "verb": "add_item", "unique": "nothing" }),
+            "no unique",
+        ),
+        (json!({ "verb": "add_item" }), "text or unique"),
+    ] {
+        let e = err(&mut a, &g, req);
+        assert!(e.contains(why), "{e}");
+    }
+}
+
 fn craft_anoints(d: &'static TypedData) {
     let mut a = agent(d, corpus(BUILD));
     let g = grant();
@@ -933,6 +1008,7 @@ fn verbs() {
     apply_is_one_step_or_none(d);
     items_and_config(d);
     craft_anoints(d);
+    add_uniques(d);
     agent_directories(d);
     author_text_only_where_marked(d);
     undo_and_redo_across_sources(d);

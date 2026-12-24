@@ -51,13 +51,17 @@ pub(crate) const GENERATORS: &[(&str, &str)] = &[
         "anoints",
         "anoints each notable not allocated or anointed yet on each equipped item that takes an anoint, in place of its anoint or beside it while there is room; ranked by the objective, the best `candidates` kept",
     ),
+    (
+        "uniques",
+        "each unique that still drops, in each slot it fits and with each variant, that the character's level and attributes allow; ranked by the objective, the best `candidates` kept",
+    ),
 ];
 
 /// Why no generator changes the configuration
 pub(crate) const NO_CONFIG: &str = "the configuration is no move: it sets up the conditions the numbers assume (the enemy, buffs, charges), and changing it makes any build look stronger without changing the build; no search changes it. `assumptions` with a `stat` shows how much a number depends on it";
 
 /// Not generated yet, with where they come
-pub(crate) const NOT_YET: &str = "uniques, crafts and rares have no generator yet; evaluate_item evaluates a pasted item and its slot's mod weights";
+pub(crate) const NOT_YET: &str = "crafts other than anoints and rares have no generator yet; evaluate_item evaluates a pasted item and its slot's mod weights";
 
 /// A move: changes as `apply` takes them
 #[derive(Clone, Debug)]
@@ -104,6 +108,8 @@ pub(crate) struct Options {
     pub candidates: usize,
     pub group: Option<u64>,
     pub gem: Option<u64>,
+    /// The one slot the generators of items change
+    pub slot: Option<String>,
     /// The power stat the tree is ranked by, and whether lower is wanted
     pub rank: StatWeight,
     /// What the generators of item changes rank by: the best of each are
@@ -124,8 +130,9 @@ pub(crate) fn generate(
         "masteries" => masteries(s),
         "supports" => supports(names, s, o),
         "gem_levels" => gem_levels(s),
-        "items_remove" => items_remove(s),
+        "items_remove" => items_remove(s, o),
         "anoints" => anoints(data, s, o),
+        "uniques" => uniques(data, s, o),
         "config" => Err(NO_CONFIG.into()),
         k => Err(format!(
             "no generator {:?}; the generators: {}",
@@ -353,15 +360,10 @@ fn gem_levels(s: &mut Dispatcher) -> R<Generated> {
     })
 }
 
-fn items_remove(s: &mut Dispatcher) -> R<Generated> {
-    let items = cmd(s, json!({ "cmd": "items" }))?;
-    let moves: Vec<Move> = items["slots"]
-        .as_array()
+fn items_remove(s: &mut Dispatcher, o: &Options) -> R<Generated> {
+    let moves: Vec<Move> = equipped(s, o)?
         .into_iter()
-        .flatten()
-        .filter(|x| x["shown"] == true && x["item"].is_number())
-        .filter_map(|x| x["name"].as_str())
-        .map(|slot| Move::new(json!({ "verb": "equip", "slot": slot, "item": null }), None))
+        .map(|(slot, _)| Move::new(json!({ "verb": "equip", "slot": slot, "item": null }), None))
         .collect();
     if moves.is_empty() {
         return Err("no item is equipped".into());
@@ -469,7 +471,7 @@ fn how_kept(what: &str, possible: usize, kept: usize, o: &Options) -> String {
 }
 
 fn anoints(data: &TypedData, s: &mut Dispatcher, o: &Options) -> R<Generated> {
-    let slots = equipped(s)?;
+    let slots = equipped(s, o)?;
     let build = s.typed_build().ok_or("no build is open")?;
     let ctx = data.item_context();
     let notables = anointable(build.spec.tree);
@@ -550,14 +552,65 @@ fn anoints(data: &TypedData, s: &mut Dispatcher, o: &Options) -> R<Generated> {
     })
 }
 
-/// The slots shown of the active item set that hold an item, with its id
-fn equipped(s: &mut Dispatcher) -> R<Vec<(String, f64)>> {
+/// Each unique the character can use in each slot it fits, but not over
+/// the same one
+fn uniques(data: &TypedData, s: &mut Dispatcher, o: &Options) -> R<Generated> {
+    let slots = slots(s, o)?;
+    let names: Vec<&str> = slots.iter().map(|(n, _)| n.as_str()).collect();
+    let usable = crate::uniques::usable(data, s, &names)?;
+    let build = s.typed_build().ok_or("no build is open")?;
+    let mut moves = Vec::new();
+    for (slot, id) in slots {
+        let worn = id
+            .and_then(|id| build.items.item(id))
+            .and_then(|i| i.title.clone());
+        for u in &usable {
+            if (worn.is_some() && u.title == worn) || !crate::uniques::fits(data, s, &u.item, &slot)
+            {
+                continue;
+            }
+            let mut change = json!({ "verb": "add_item", "unique": u.name, "slot": slot });
+            if let Some(v) = u.variant {
+                change["variant"] = json!(v);
+            }
+            moves.push((Move::new(change, None), slot.clone(), u.item.clone()));
+        }
+    }
+    if moves.is_empty() {
+        return Err("no unique the character can use fits".into());
+    }
+    let possible = moves.len();
+    let moves = keep_best(data, s, o, moves)?;
+    let what = "each unique that still drops, with rolls in the middle and each variant of now (the first choice, where it has several), in each slot it fits, that the character's level and attributes allow now";
+    let how = how_kept(what, possible, moves.len(), o);
+    Ok(Generated {
+        moves,
+        possible,
+        how,
+    })
+}
+
+/// The slots shown of the active item set, or the one asked for, with the
+/// id of the item each holds
+fn slots(s: &mut Dispatcher, o: &Options) -> R<Vec<(String, Option<f64>)>> {
+    if let Some(slot) = &o.slot {
+        crate::write::check_slot(s, slot)?;
+    }
     let items = cmd(s, json!({ "cmd": "items" }))?;
     Ok(items["slots"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|x| x["shown"] == true)
-        .filter_map(|x| Some((x["name"].as_str()?.to_string(), x["item"].as_f64()?)))
+        .filter_map(|x| Some((x["name"].as_str()?.to_string(), x["item"].as_f64())))
+        .filter(|(n, _)| o.slot.as_ref().is_none_or(|w| w == n))
+        .collect())
+}
+
+/// Those that hold an item
+fn equipped(s: &mut Dispatcher, o: &Options) -> R<Vec<(String, f64)>> {
+    Ok(slots(s, o)?
+        .into_iter()
+        .filter_map(|(n, id)| Some((n, id?)))
         .collect())
 }
