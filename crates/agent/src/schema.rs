@@ -19,6 +19,7 @@ pub const READING: &[&str] = &[
     "history",
     "changes_since",
     "ui_context",
+    "prices",
     "evaluate_item",
     "eval",
     "assumptions",
@@ -275,6 +276,14 @@ const CHANGES: &[&str] = &[
 pub fn input_schema(verb: &str) -> Option<J> {
     let (props, required): (J, &[&str]) = match verb {
         "builds" | "ui_context" => (json!({}), &[]),
+        "prices" => (
+            json!({
+                "league": { "type": "string", "description": "a league by name; default: the one with the most trades. The answer's `leagues` lists those there are" },
+                "names": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "type": "string" }, "description": "only these currencies, by name (`Divine Orb`) or a part of it; default: the most traded ones" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "how many prices to list; default 30" },
+            }),
+            &[],
+        ),
         "summary" | "tree" | "skills" | "config" | "notes" => (json!({ "build": build() }), &[]),
         "items" => (
             json!({

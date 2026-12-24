@@ -470,6 +470,7 @@ as compact text (JSON with `--json`).
 | `export(build, format)` | the build as XML or JSON for the agent's own scripts; author text marked untrusted |
 | `search(kind, query)` | nodes (by name or stat text), gems, uniques, mods for a slot, bases: the agent never guesses ids |
 | `ui_context`, `changes_since(v)` | see [Live sync](#live-sync) |
+| `prices(league, names)` | currency prices, hourly, with their age ([below](#built-currency-prices)); none of items |
 
 ### Changing
 
@@ -1682,16 +1683,82 @@ What's left:
   localhost server as easily as pages can, so the token and the `Origin`
   check matter all the more.
 
-## Deferred: trade and prices
+## Online: GGG's API
 
-Not built until decided otherwise: trade search with upstream's query
-(`TradeQueryGenerator`'s `FinishQuery`) and a port of its rate limiter,
-real listings evaluated exactly, prices from the currency exchange and
-poe.ninja, build links, character import. That would live in its own
-crate, the only one with network access, and would follow the rules in
-[design.md](design.md#prior-art-pobcool): never a `POESESSID`, an honest
-`User-Agent`, upstream's rate limits, no automated buying. Before it
-starts: read GGG's developer docs and terms from the source.
+`crates/online` makes every request of the host to another machine: one
+HTTPS client (`online::http`, with a time and a size limit and no redirects
+followed), which the build code downloads use too, and GGG's API. GGG's
+developer docs and terms were read from the source on 2026-12-24; what they
+mean here:
+
+- **Only the documented API.** The trade site's own API
+  (`api/trade/...`) and `character-window/...` are internal: using them is
+  against the terms (7i), though upstream does. Nothing here asks for them,
+  so there is no trade search and there are no prices of ordinary items.
+- **poe.ninja is left out**: it refuses automated requests, and we have no
+  permission.
+- Never a `POESESSID`, no automated buying, no key in the code.
+
+### Built: currency prices
+
+GGG's public Currency Exchange API says what the game's currency exchange
+traded in each past hour, per league and pair of currencies. From it:
+
+- **Off by default.** Nothing is asked for until the user sets
+  `online.prices` and `online.contact` ([settings.md](settings.md)), in the
+  Options or with `pob settings`. GGG wants a contact in the `User-Agent`
+  (`path-of-building-fork-fork/<version> (contact: <contact>)`); we make
+  none up and send only what the user entered there.
+- **At most one answer an hour.** When someone looks at prices and the last
+  full hour isn't here, the host asks for that hour, on a thread of its
+  own, and answers with what it has meanwhile. Whatever GGG answers, an
+  error too, the next request is in the next hour, over restarts as well;
+  without an answer, as offline, it is tried again after a minute, then
+  after longer and longer.
+- **The rate limits** (`online::limits`, after upstream's
+  `TradeQueryRateLimiter`): one request at a time, the `X-Rate-Limit-*`
+  limits with one request left free of each, `Retry-After`, and a wait
+  after every 4xx that doubles, as those count against the user. The
+  exchange's answers carry no such headers today.
+- **A price** is the volume-weighted average of an hour: all orbs paid over
+  all items bought, trades against divine orbs counted in chaos at the
+  hour's own rate. The smaller side of the volume is the most trades there
+  can have been; under 20 the price is `thin`, and the hours before it (of
+  those kept) are added until it isn't. An odd trade so counts for its size
+  only.
+- **The cache** is `prices/` in the data directory: the last 24 hours that
+  were fetched, and when to ask next. The newest stays however old it is,
+  so prices show offline, always with their age.
+- **Names** are upstream's `Data/CurrencyNames.lua`, read from the
+  submodule at build time. What it has no name for, mostly divination
+  cards and map fragments, is shown by the last part of GGG's id and marked
+  `unnamed`.
+- **Private leagues are left out**: a player wrote their names, which would
+  put author text in front of an agent. PC only, the API's default realm.
+
+The host request `prices` (`league`) feeds the web app's Prices dialog; the
+event `prices` tells the pages that newer ones came. Agents have the verb
+`prices`:
+
+```text
+{"verb": "prices", "league": "Standard", "names": ["Divine Orb", "Exalted"], "limit": 30}
+```
+
+It answers with `rates` (`chaos`, `divine`, `lowest` and `highest` in
+chaos, `traded`, `hours`, `thin`), `chaos_per_divine`, the `league` and
+`leagues`, the `age`, whether newer ones are being fetched, and
+`not_traded`: names without a price there. An agent can make the host ask
+for the one next hour, and nothing else: no address, hour or header comes
+from it, and it never sees the contact.
+
+Tests run against a fake server on this machine
+(`crates/online/tests/fake`). Its address goes in through
+`Endpoints::fake`, which no setting, flag or variable reaches.
+
+### Deferred
+
+Trade search (upstream's `TradeQueryGenerator.FinishQuery`) and the prices
+of real listings: GGG documents no API for them.
 
 ## Testing
 
@@ -1781,7 +1848,8 @@ Each one a PR, as usual:
    with progress and cancelling. Done (#212, #222).
 10. The port of the mod weights with its oracle test; `evaluate_item`.
     Done (#189, #195).
-11. Later: trade and prices, cloud sessions, an agent in the browser, a
+11. Currency prices. Done ([above](#built-currency-prices)).
+12. Later: trade search, cloud sessions, an agent in the browser, a
     desktop app.
 
 ## Decided
@@ -1800,7 +1868,9 @@ Each one a PR, as usual:
 - PoB embeds no terminal and no chat.
 - The build lives in a native host; the browser renders from it.
 - `core.bin` is never published.
-- Trade and prices are deferred.
+- Prices come from GGG's documented Currency Exchange API only, off until
+  the user turns them on; trade search is deferred, as GGG documents no API
+  for it.
 - `pob agent` uses the default Podman container; `--no-container` is the
   explicit override. Its token is for the run alone, revoked when it ends.
 - The default container's allowlists add PyPI to the harness's own hosts;

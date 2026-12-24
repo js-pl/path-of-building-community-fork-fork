@@ -20,6 +20,7 @@ fn a_missing_file_reads_as_the_defaults() {
     let s = Settings::load(&scratch("missing").join("settings.json")).unwrap();
     assert_eq!(s, Settings::default());
     assert!(s.history.enabled);
+    assert!(!s.online.prices, "nothing is asked for unless turned on");
     assert_eq!(s.history.git_options(), history::GitOptions::default());
 }
 
@@ -96,6 +97,13 @@ fn every_key_reads_and_writes_and_others_are_refused() {
     assert!(matches!(
         s.set("history.gti", "x"),
         Err(Error::UnknownKey(_))
+    ));
+    // A contact goes into a header
+    s.set("online.contact", " me@example.org ").unwrap();
+    assert_eq!(s.get("online.contact").unwrap(), "me@example.org");
+    assert!(matches!(
+        s.set("online.contact", "me\r\nCookie: x"),
+        Err(Error::Invalid(_))
     ));
     assert!(matches!(s.get("nope"), Err(Error::UnknownKey(_))));
     assert!(matches!(

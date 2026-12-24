@@ -9,5 +9,6 @@ publish.workspace = true
 
 [dependencies]
 history = { path = "../history" }
+online = { path = "../online" }
 serde.workspace = true
 serde_json.workspace = true

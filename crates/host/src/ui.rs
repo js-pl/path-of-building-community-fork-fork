@@ -15,6 +15,7 @@
 //! ← {"event": "change", "build": "RF", "version": 4, "name": "2b3c4d5e6f", "label": "...", "source": "agent claude", "commit": "2b3c4d5e6f"}
 //! ← {"event": "commit", "build": "RF", "version": 4, "name": "2b3c4d5e6f"}   your edits were committed: another name
 //! ← {"event": "history", "build": "RF", "error": "git ...: ..."}   the history fails (`null`: works again)
+//! ← {"event": "prices"}   newer currency prices came, or why none did: `prices` has them
 //! ```
 //!
 //! On connecting, a client is sent `{"event": "hello", ...}` with the
@@ -30,10 +31,13 @@ use crate::store::{AGENTS_DIR, Page};
 use crate::ws::Out;
 use agent::engine::{OPENS_A_BUILD, committed_json, event_json};
 use agent::{Agent, BuildId, Owner, Store};
+use online::prices::Prices;
 use serde_json::{Value as J, json};
 use session::Dispatcher;
 use session::typed::TypedData;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -103,6 +107,8 @@ pub struct Host<'d> {
     pub tokens: Option<crate::tokens::Tokens>,
     /// The settings file, for the UI's Options
     pub settings: Option<std::path::PathBuf>,
+    /// The currency prices, shared with the agents' verb
+    prices: Rc<RefCell<Prices>>,
 }
 
 type R<T> = Result<T, String>;
@@ -136,9 +142,19 @@ pub fn parse_name(name: &str) -> R<BuildId> {
 
 impl<'d> Host<'d> {
     pub fn new(data: &'d TypedData, store: FsStore) -> Host<'d> {
+        let backup = Backup::new(store.git().cloned());
+        // Off until `set_online`
+        let prices = Rc::new(RefCell::new(Prices::new("")));
+        let mut agent = Agent::new(data, store);
+        let p = prices.clone();
+        agent.set_prices(Box::new(move |q| {
+            p.borrow_mut()
+                .answer(q.league, q.names, q.limit, online::now())
+        }));
         Host {
-            backup: Backup::new(store.git().cloned()),
-            agent: Agent::new(data, store),
+            backup,
+            agent,
+            prices,
             data,
             clients: BTreeMap::new(),
             active: None,
@@ -167,6 +183,7 @@ impl<'d> Host<'d> {
             self.agent.look_outside();
             self.broadcast();
             self.poll_backup();
+            self.poll_prices();
         }
         self.agent.store_mut().close();
         // The commits just made too
@@ -179,6 +196,42 @@ impl<'d> Host<'d> {
     pub fn set_backup(&mut self, remote: &str) -> R<()> {
         let names = self.agent.store().list(&Owner::User)?;
         self.backup.set_remote(remote, names)
+    }
+
+    /// Keeps the currency prices in `dir`; none are asked for until
+    /// [`Host::set_online`]
+    pub fn set_prices_dir(&mut self, dir: impl Into<std::path::PathBuf>) {
+        *self.prices.borrow_mut() = Prices::new(dir);
+    }
+
+    /// Asks GGG for what the settings say from now on, which is nothing
+    /// without a contact
+    pub fn set_online(&mut self, s: &settings::OnlineSettings) -> R<()> {
+        self.prices.borrow_mut().set(None);
+        if s.prices {
+            let source = online::prices::source(&s.contact)?;
+            self.prices.borrow_mut().set(Some(source));
+        }
+        Ok(())
+    }
+
+    /// The prices from another source: a test's
+    pub fn set_prices_source(&mut self, source: std::sync::Arc<online::ggg::Ggg>) {
+        self.prices.borrow_mut().set(Some(source));
+    }
+
+    /// Tells the clients when prices came
+    pub fn poll_prices(&mut self) {
+        let news = {
+            let mut p = self.prices.borrow_mut();
+            p.poll(online::now());
+            p.take_news()
+        };
+        if news {
+            for k in self.clients.keys() {
+                self.send(*k, &json!({ "event": "prices" }));
+            }
+        }
     }
 
     /// Goes on with the backup and tells the clients how it went
@@ -692,11 +745,14 @@ impl<'d> Host<'d> {
                 let path = self.settings.clone().ok_or("no settings file")?;
                 let mut s = settings::Settings::load(&path).map_err(|e| e.to_string())?;
                 let backup = s.history.backup.clone();
+                let online = s.online.clone();
                 for (key, field) in [
                     ("history.enabled", "enabled"),
                     ("history.git", "git"),
                     ("history.gitConfig", "gitConfig"),
                     ("history.backup", "backup"),
+                    ("online.prices", "prices"),
+                    ("online.contact", "contact"),
                 ] {
                     let v = match &req[field] {
                         J::Null => continue,
@@ -704,6 +760,9 @@ impl<'d> Host<'d> {
                         v => v.to_string(),
                     };
                     s.set(key, &v).map_err(|e| e.to_string())?;
+                }
+                if s.online.prices {
+                    online::ggg::check_contact(&s.online.contact)?;
                 }
                 s.save(&path).map_err(|e| e.to_string())?;
                 // At once, unless it is as it was: `--backup` may differ
@@ -718,7 +777,22 @@ impl<'d> Host<'d> {
                         }
                     }
                 }
+                if s.online != online {
+                    self.set_online(&s.online)?;
+                }
                 self.settings_json(&path, &s)?
+            }
+            // Newer ones being fetched are told of with an event, `prices`
+            "prices" => {
+                let league = req["league"].as_str();
+                let mut p = self.prices.borrow_mut();
+                if p.on() {
+                    let mut v = p.answer(league, None, usize::MAX, online::now())?;
+                    v["on"] = json!(true);
+                    v
+                } else {
+                    json!({ "on": false })
+                }
             }
             // How it went comes as an event, `backupTry`
             "tryBackup" => {
@@ -759,6 +833,8 @@ impl<'d> Host<'d> {
             "git": h.git,
             "gitConfig": h.git_config,
             "backup": h.backup,
+            "prices": s.online.prices,
+            "contact": s.online.contact,
             "found": git,
             "active": self.agent.store().has_history(),
         }))

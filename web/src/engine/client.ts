@@ -126,6 +126,8 @@ export type HostEvent =
   | { event: "backup"; build: string; error: string | null }
   // How `tryBackup` went
   | { event: "backupTry"; error: string | null }
+  // Newer currency prices came, or a request for them failed
+  | { event: "prices" }
   // The connection is gone, from this end
   | { event: "closed" };
 

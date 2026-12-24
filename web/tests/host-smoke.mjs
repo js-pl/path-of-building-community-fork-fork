@@ -27,9 +27,32 @@ const socket = join(dir, "run/control.sock");
 mkdirSync(join(builds, "RF"), { recursive: true });
 copyFileSync(join(root, "corpus/generated/gen-0003.xml"), join(builds, "RF/build.xml"));
 
+// Made-up currency prices, as the host keeps them, with the next request
+// hours away; and no way out, so that GGG is never asked from here
+const data = join(dir, "data");
+const prices = join(data, "path-of-building-fork-fork/prices");
+const now = Math.floor(Date.now() / 1000);
+const hour = Math.floor(now / 3600) * 3600 - 3600;
+const [chaos, divine, vaal] = ["RerollRare", "ModValues", "Corrupt"].map((c) => `Metadata/Items/Currency/Currency${c}`);
+mkdirSync(prices, { recursive: true });
+writeFileSync(join(prices, "state.json"), JSON.stringify({ next: now + 12 * 3600 }));
+writeFileSync(
+  join(prices, `${hour}.json`),
+  JSON.stringify({
+    hour,
+    leagues: {
+      "Made Up": [
+        { item: divine, divine: false, items: 100, orbs: 15000, range: [140, 160] },
+        { item: vaal, divine: false, items: 4, orbs: 2, range: null },
+      ],
+      Other: [{ item: divine, divine: false, items: 100, orbs: 9000, range: null }],
+    },
+  }),
+);
+
 const host = spawn(pob, ["host", "--builds", builds, "--socket", socket, "--listen", "none", "--web", "127.0.0.1:0", "--app", join(web, "dist"), "--build", "RF", "--no-open"], {
   stdio: ["ignore", "ignore", "pipe"],
-  env: { ...process.env, POB_SETTINGS: join(dir, "settings.json") },
+  env: { ...process.env, POB_SETTINGS: join(dir, "settings.json"), XDG_DATA_HOME: data, HTTPS_PROXY: "http://127.0.0.1:9", ALL_PROXY: "http://127.0.0.1:9", NO_PROXY: "" },
 });
 let log = "";
 const url = await new Promise((resolve, reject) => {
@@ -379,6 +402,36 @@ try {
     await page.locator(".history-tab .versions tr").first().waitFor();
     await page.screenshot({ path: join(process.env.SHOTS, "history.png") });
   }
+
+  // Currency prices: off until turned on, which wants a contact; then the
+  // same for an agent
+  await page.getByRole("button", { name: "Prices" }).click();
+  const pricesDialog = page.getByRole("dialog", { name: "Currency prices" });
+  await pricesDialog.getByText("nothing is asked for until you turn them on").waitFor();
+  await pricesDialog.getByRole("button", { name: "Open the Options" }).click();
+  await dialog.getByLabel("Currency prices:").check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.locator(".error", { hasText: "contact" }).waitFor();
+  await dialog.getByLabel("Your contact for GGG:").fill("me@example.org");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Prices" }).click();
+  const row = pricesDialog.locator("tbody tr", { hasText: "Divine Orb" });
+  await row.waitFor();
+  assert.match(await row.innerText(), /150\s+1\s+100/);
+  assert.match(await pricesDialog.locator("tbody tr.thin").innerText(), /Vaal Orb\s+0\.5\s+0\.003333\s+few: 4/);
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "prices.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.deepEqual((await cut()).filter((c) => c === "modal-body"), [], "Prices on a phone");
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "prices-phone.png") });
+  await page.setViewportSize(desktop);
+  await pricesDialog.getByLabel("League").selectOption("Other");
+  await pricesDialog.locator("tbody tr", { hasText: "90" }).waitFor();
+  await page.keyboard.press("Escape");
+  const rates = ctl("prices", 'names=["divine"]');
+  assert.equal(rates.chaos_per_divine, 150, JSON.stringify(rates));
+  assert.equal(rates.fetching, false);
+
   // The host gone: the page says so
   host.kill();
   await page.getByText("The connection to pob host closed.").waitFor({ timeout: 30_000 });
