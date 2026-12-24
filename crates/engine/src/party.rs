@@ -939,7 +939,7 @@ fn entries(v: &ModValue) -> Result<Option<Vec<(String, ModValue)>>> {
         ModValue::Mod(m) => {
             if !m.tags.is_empty() {
                 // `table.sort` of the tags' keys and the fields' names
-                return Err("attempt to compare number with string".into());
+                return Err("attempt to compare string with number".into());
             }
             let number = |n: u32| ModValue::Number(f64::from(n));
             let mut f = vec![
@@ -1267,6 +1267,36 @@ mod tests {
             .into_iter()
             .map(|(k, v)| (k.to_string(), v))
             .collect()
+    }
+
+    /// The texts `modLib.formatSourceMod` gives on LuaJIT for values that
+    /// `tests/format_mods.rs` finds no mod of upstream's data with
+    #[test]
+    fn table_values_format_as_upstream() {
+        let f = flags();
+        let fl = Flags {
+            mod_flags: &f,
+            keyword_flags: &f,
+        };
+        let list = |v: ModValue| Mod::new("Foo", ModType::List, v, Some("s"));
+        let inner = Mod::new("Damage", ModType::Inc, 5.0, Some("src"));
+        let tagged = inner.clone().tag(Tag::condition("X"));
+        assert_eq!(
+            format_source_mod(&list(ModValue::Mod(Box::new(inner))), &fl).unwrap(),
+            "{type=INC/flags=0/keywordFlags=0/name=Damage/source=src/value=5}|s|Foo|LIST|-|-|-"
+        );
+        assert_eq!(
+            format_source_mod(&list(ModValue::Mod(Box::new(tagged))), &fl).unwrap_err(),
+            "attempt to compare string with number"
+        );
+        let ramp = list(ModValue::Number(1.0)).tag(Tag {
+            kind: TagKind::DistanceRamp(vec![(35.0, 0.0), (70.0, 1.0)]),
+            global_limit: None,
+        });
+        assert_eq!(
+            format_source_mod(&ramp, &fl).unwrap(),
+            "1|s|Foo|LIST|-|-|type=DistanceRamp/ramp={1=35/2=0,1=70/2=1}"
+        );
     }
 
     #[test]

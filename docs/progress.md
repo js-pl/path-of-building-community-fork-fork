@@ -156,8 +156,9 @@ State at the handoff:
   Zorath's eye jewels): the legion passives and `NodeIndexMapping`
   (`engine::timeless::Timeless`, made by `gamedata::Source::timeless`),
   the look-up tables decompressed from the submodule's `.zip` files when
-  a build first needs them (a loader the caller gives; a table it lacks is
-  a `missing data file` error, and the loader is asked again next time), the rest in `engine::codec`'s binary form (`Timeless::encode`,
+  a build first needs them (a loader the caller gives; a table it lacks
+  is a `missing data file` error, and the loader is asked again next
+  time), the rest in `engine::codec`'s binary form (`Timeless::encode`,
   shipped in the bundle), and the conquered nodes of
   `BuildAllDependsAndPaths` (replacements, additions, rolled values,
   `ReconnectNodeToClassStart`). The Abyss jewels' tables are read by
@@ -1206,8 +1207,6 @@ What the engine and the session answer `not ported: ...` for, by area
 
 ### In `initEnv`
 
-- `initial_node_mods_match_upstream` skips the builds with cluster jewel
-  subgraphs, as it loads no items
 - `override.extraJewelFuncs` given by the caller: upstream has no caller
   that gives it
 - `limitDisabled` (a jewel over its limit gives the tree nothing from the
