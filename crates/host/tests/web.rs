@@ -466,8 +466,18 @@ fn xml_at(builds: &std::path::Path, version: &str) -> String {
 /// A client's answer to a host request, straight through the engine
 /// thread's messages
 fn host_req(h: &mut Host, out: &mpsc::Receiver<host::ws::Out>, what: &str, args: J) -> J {
+    client_req(h, 1, out, what, args)
+}
+
+fn client_req(
+    h: &mut Host,
+    client: u64,
+    out: &mpsc::Receiver<host::ws::Out>,
+    what: &str,
+    args: J,
+) -> J {
     h.handle(Msg::Ui {
-        client: 1,
+        client,
         text: json!({ "id": 1, "host": what, "args": args }).to_string(),
     });
     loop {
@@ -803,12 +813,44 @@ fn ui_context_and_the_default_build() {
     let r = agent_call_h(&mut h, &grant, json!({ "verb": "ui_context" }));
     assert_eq!(r["ok"]["tab"], J::Null, "{r}");
 
+    // What the pointer is over: an id of an item or a gem, nothing else
+    let hover = |h: &mut Host, client: u64, out: &mpsc::Receiver<host::ws::Out>, hovered: J| {
+        let args = json!({ "tab": "Skills", "selection": { "group": 1 }, "hovered": hovered });
+        let a = client_req(h, client, out, "context", args);
+        assert!(a.get("error").is_none(), "{a}");
+        agent_call_h(h, &grant, json!({ "verb": "ui_context" }))["ok"].clone()
+    };
+    let r = hover(
+        &mut h,
+        1,
+        &out,
+        json!({ "group": 1, "gem": 1, "name": "ignored" }),
+    );
+    assert_eq!(r["hovered"]["hovered_gem"], "Siege Ballista 20/0", "{r}");
+    assert_eq!(r["selection"]["group"], 1, "{r}");
+    assert!(!r.to_string().contains("ignored"), "{r}");
+    let r = hover(&mut h, 1, &out, json!({ "node": 36634 }));
+    assert_eq!(r["hovered"], J::Null, "{r}");
+    // The pointer went from this page to another, whose report came first:
+    // that one stays the page the user uses
+    hover(&mut h, 1, &out, json!({ "group": 1, "gem": 1 }));
+    let (tx, second) = mpsc::channel();
+    h.handle(Msg::Open { client: 2, out: tx });
+    let r = hover(&mut h, 2, &second, json!({ "group": 1 }));
+    assert_eq!(r["hovered"]["group"], 1, "{r}");
+    let r = hover(&mut h, 1, &out, J::Null);
+    assert_eq!(r["hovered"]["group"], 1, "{r}");
+    h.handle(Msg::Close { client: 2 });
+    let r = hover(&mut h, 1, &out, json!({ "group": 1 }));
+    assert_eq!(r["hovered"]["group"], 1, "{r}");
+
     // Another build shown: the selection goes; requests naming no build
     // stay on the grant's first
     host_req(&mut h, &out, "open", json!({ "build": "Other" }));
     let r = agent_call_h(&mut h, &grant, json!({ "verb": "ui_context" }));
     assert_eq!(r["ok"]["build"], "Other", "{r}");
     assert_eq!(r["ok"]["selection"], J::Null, "{r}");
+    assert_eq!(r["ok"]["hovered"], J::Null, "{r}");
     let r = agent_call_h(&mut h, &grant, json!({ "verb": "summary" }));
     assert_eq!(r["ok"]["build"], "RF", "{r}");
 

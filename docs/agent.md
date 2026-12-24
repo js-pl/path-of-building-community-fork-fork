@@ -862,13 +862,13 @@ Step 7's second part:
 {"verb": "ui_context"}
 → {"ui": true, "build": "RF", "tab": "Tree", "version": "1a2b3c4d5e+2.4k2p9x", "clients": 1,
    "reported": "2 s ago", "selection": {"node": "Heart of Thunder #36634",
-   "kind": "Notable", "allocated": false}, "untrusted"?: {...}, "names": "..."}
+   "kind": "Notable", "allocated": false}, "hovered": null, "untrusted"?: {...}, "names": "..."}
    | {"ui": true, "build": null, "note": "the UI shows a build this connection wasn't granted"}
    | {"ui": false, "note": "no UI shows a build now"}
 ```
 
 - **What the UI reports.** Each client sends `{"host": "context",
-  "args": {"tab", "selection"}}`, debounced (300 ms, and only when it
+  "args": {"tab", "selection", "hovered"}}`, debounced (300 ms, and only when it
   changed): the tab when it is picked, the node hovered last on the
   Tree tab, the item selected on Items (`{"item": id}`; `{"slot": name}`
   is taken too), the socket group selected on Skills (`{"group": n,
@@ -878,6 +878,18 @@ Step 7's second part:
   (`{"option": var}`). Ids only: the host keeps a tab of the UI's own and a
   selection of those shapes (`agent::ui::selection`), and drops
   anything else. Showing another build clears the selection.
+- **What the pointer is over** is `hovered`, beside the selection and in
+  its form: an item of the Items tab's list (`{"item": id}`), a slot with
+  an item (`{"slot": name}`), a gem (`{"group": n, "gem": n}`) or a group
+  (`{"group": n}`) on Skills; `null` once the pointer leaves it, or
+  another tab or build is shown. The host takes these four shapes only
+  (`agent::ui::hovered`); the Tree tab's node is its selection, as above.
+  The page marks such rows with an attribute and has one listener for them
+  (`web/src/ui/context.ts`), so nothing renders and the engine isn't asked;
+  the report waits for the pointer to rest, so a sweep over a list sends
+  one. A report that only says the pointer left doesn't make its page the
+  one used last, as the pointer may have gone to another page. A finger
+  doesn't hover.
 - **"The build the UI shows"** is the build of the client the user used
   last (the one that sent a message last), else of the client heard
   from last; none without a client.
@@ -887,11 +899,13 @@ Step 7's second part:
   a group as `skills` gives it, with whether it is the main one; a calcs
   cell by its row and section with its value and the breakdown's formula,
   not the breakdown's tables, which name items; an option as `config`
-  gives it (value, choices) and whether it is set. The
+  gives it (value, choices) and whether it is set. What is hovered is
+  named the same way, a gem as `hovered_gem` where the selection has
+  `selected_gem`, its author's text under `untrusted.hovered`. The
   author's text (the item's name, the group's label, text typed into an
   option) only under
   `untrusted`. A build outside the caller's grant is not named, nor is
-  its tab or selection.
+  its tab, its selection or what is hovered.
 - **The UI moves no grant (decided by the owner: the builds an agent
   may edit are chosen when its session or token is made).**
   `ui_context` reports what the UI shows, but a request naming no build
@@ -908,12 +922,12 @@ Step 7's second part:
   widens no grant: an agent reaches another build only when the user
   grants it (`--build`, a new token).
 - Tests: `ui_context` in `crates/agent/tests/verbs.rs` (each selection,
+  what is hovered,
   the author's text under `untrusted` only, a build outside the grant,
   requests naming no build staying on the grant's first), `ui_context_and_the_default_build` in
   `crates/host/tests/web.rs` (the reports, the hellos with and without
-  `ui_build`, the admin request), and the Skills tab's context in
-  `web/tests/host-smoke.mjs`.
-- Not yet: a hovered item or gem (only the selected ones).
+  `ui_build`, the admin request), and the tabs' context in
+  `web/tests/host-smoke.mjs` (also how many reports hovering sends).
 
 ### Built: MCP
 

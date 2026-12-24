@@ -2,7 +2,7 @@
 // tab edits them
 
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { reportContext } from "./context";
+import { hoverable, reportContext } from "./context";
 import type { TabProps } from "../app";
 import { engine } from "../app";
 import type { Control, Gem, Skills, TooltipLine } from "../engine/types";
@@ -84,7 +84,7 @@ export function SkillsTab({ act, rev }: TabProps) {
           </div>
           <ul onKeyDown={listKeys}>
             {skills.groups.map((g, i) => (
-              <li key={i} class={(i + 1 === sel ? "selected " : "") + (g.enabled ? "" : "disabled")}>
+              <li key={i} class={(i + 1 === sel ? "selected " : "") + (g.enabled ? "" : "disabled")} {...hoverable({ group: i + 1 })}>
                 <input
                   type="radio"
                   name="main"
@@ -187,7 +187,7 @@ export function SkillsTab({ act, rev }: TabProps) {
               </thead>
               <tbody>
                 {group.gems.map((g, i) => (
-                  <tr key={`${sel}.${i}.${g.name}`}>
+                  <tr key={`${sel}.${i}.${g.name}`} {...hoverable({ group: sel, gem: i + 1 })}>
                     <td>
                       <Text
                         aria-label="Gem"
